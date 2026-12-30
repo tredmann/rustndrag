@@ -1,10 +1,12 @@
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::Context;
 use image::imageops::FilterType;
 
+use crate::cache_dir::{check_id, for_each_name, ignore_missing, own_dir};
 use crate::library::Entry;
 
 const MAX_EDGE: u32 = 512;
@@ -55,7 +57,43 @@ pub fn thumbnail(entry: &Entry, cache: &Path) -> anyhow::Result<PathBuf> {
         }
         return Err(err);
     }
+    // Wurde der Eintrag inzwischen gelöscht, lief das Aufräumen vielleicht schon.
+    if !original.exists() {
+        ignore_missing(fs::remove_file(&target))
+            .with_context(|| format!("{} entfernen", target.display()))?;
+        anyhow::bail!("{} gibt es nicht mehr", original.display());
+    }
     Ok(target)
+}
+
+/// Entfernt das Vorschaubild eines gelöschten Eintrags.
+pub fn remove_thumbnail(id: &str, cache: &Path) -> io::Result<()> {
+    check_id(id)?;
+    match own_dir(cache, THUMBS_DIR)? {
+        Some(dir) => ignore_missing(fs::remove_file(dir.join(format!("{id}.png")))),
+        None => Ok(()),
+    }
+}
+
+/// Entfernt Vorschaubilder und liegen gebliebene Temp-Dateien, deren Eintrag es
+/// laut `exists` nicht mehr gibt. Alles andere im Ordner bleibt liegen.
+pub fn sweep_thumbnails(cache: &Path, exists: impl Fn(&str) -> bool) -> io::Result<()> {
+    let Some(dir) = own_dir(cache, THUMBS_DIR)? else {
+        return Ok(());
+    };
+    for_each_name(&dir, |name| match entry_id(name) {
+        Some(id) if !exists(id) => ignore_missing(fs::remove_file(dir.join(name))),
+        _ => Ok(()),
+    })
+}
+
+/// Die Id aus `<id>.png` oder `.<id>.<pid>.<nr>.tmp`.
+fn entry_id(name: &str) -> Option<&str> {
+    let id = match name.strip_prefix('.') {
+        Some(tmp) => tmp.strip_suffix(".tmp")?.rsplitn(3, '.').nth(2)?,
+        None => name.strip_suffix(".png")?,
+    };
+    (!id.is_empty()).then_some(id)
 }
 
 /// Zielmaße: längste Kante höchstens `MAX_EDGE`, keine Kante unter 1 Pixel.
@@ -70,4 +108,20 @@ fn fit(width: u32, height: u32) -> (u32, u32) {
         (scaled as u32).max(1)
     };
     (scale(width), scale(height))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::entry_id;
+
+    #[test]
+    fn id_is_read_from_own_file_names_only() {
+        assert_eq!(entry_id("a-1.png"), Some("a-1"));
+        assert_eq!(entry_id("mit.punkt.png"), Some("mit.punkt"));
+        assert_eq!(entry_id(".a-1.123.0.tmp"), Some("a-1"));
+        assert_eq!(entry_id(".mit.punkt.123.0.tmp"), Some("mit.punkt"));
+        for other in [".DS_Store", "notiz.txt", ".png", ".1.2.tmp"] {
+            assert_eq!(entry_id(other), None, "{other}");
+        }
+    }
 }

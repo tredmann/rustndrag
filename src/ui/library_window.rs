@@ -99,6 +99,13 @@ impl LibraryWindow {
         };
         this.focus_grid(window, cx);
         this.model_changed(window, cx);
+        let view = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            // Scheitert nur, wenn die Ansicht schon weg ist.
+            view.update(cx, |this, cx| this.commit_name(window, cx))
+                .ok();
+            true
+        });
         this
     }
 
@@ -165,7 +172,11 @@ impl LibraryWindow {
     }
 
     /// Schreibt den Inhalt des Namensfelds zu dem Eintrag, für den es gefüllt wurde.
-    fn commit_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn commit_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Beim Beenden ist das Feld gesperrt und schon geschrieben.
+        if self.model.read(cx).jobs().is_closed() {
+            return;
+        }
         let Some(target) = self.name_target.clone() else {
             return;
         };
@@ -428,7 +439,12 @@ impl LibraryWindow {
 
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let model = self.model.read(cx);
-        let status = strings::selection_status(model.selected().len(), model.visible().len());
+        let quitting = model.jobs().is_closed();
+        let status = if quitting {
+            strings::QUITTING.to_string()
+        } else {
+            strings::selection_status(model.selected().len(), model.visible().len())
+        };
         let theme = cx.theme();
         div()
             .flex()
@@ -448,7 +464,7 @@ impl LibraryWindow {
                         Input::new(&self.name)
                             .small()
                             .aria_label(strings::NAME)
-                            .disabled(self.name_target.is_none())
+                            .disabled(quitting || self.name_target.is_none())
                             .context_menu(text_menu),
                     ),
             )

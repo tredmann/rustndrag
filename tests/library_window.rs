@@ -1,9 +1,12 @@
 //! App-Zustand und Library-Fenster auf der GPUI-Testplattform: keine echten
 //! Fenster, keine echte Zwischenablage, Dateien nur in Temp-Ordnern.
 
-use std::path::PathBuf;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use chrono::{DateTime, Local, TimeZone};
 use gpui::{
@@ -15,7 +18,7 @@ use rustndrag::capture::{CaptureBackend, CaptureError, DisplayInfo, WindowInfo};
 use rustndrag::geometry::RectF;
 use rustndrag::library::{CaptureMode, Meta, NewEntry, Store, StoreError};
 use rustndrag::settings::{AfterCapture, Settings};
-use rustndrag::ui::{AppState, Paths, strings};
+use rustndrag::ui::{AppState, Job, Paths, strings};
 use tempfile::TempDir;
 
 struct FakeBackend {
@@ -70,7 +73,10 @@ struct App {
 
 /// Der Zustand ohne Fenster, mit den Einträgen `names`; der letzte ist der neueste.
 fn start_with(names: &[&str], settings: Settings, cx: &mut TestAppContext) -> App {
-    let dir = tempfile::tempdir().unwrap();
+    start_in(tempfile::tempdir().unwrap(), names, settings, cx)
+}
+
+fn start_in(dir: TempDir, names: &[&str], settings: Settings, cx: &mut TestAppContext) -> App {
     let paths = Paths::resolve(Some(dir.path().into())).unwrap();
     let store = Store::open(paths.library.clone()).unwrap();
     for (index, name) in names.iter().enumerate() {
@@ -479,6 +485,339 @@ fn failed_drag_file_stops_the_drag_and_is_reported(cx: &mut TestAppContext) {
         errors(cx),
         ["Herausziehen von „a“ fehlgeschlagen: Datei oder Ordner nicht gefunden"]
     );
+}
+
+/// Statt das Programm zu beenden, merkt sich jeder Aufruf die Namen auf der Platte.
+fn watch_exit(app: &App, cx: &mut TestAppContext) -> Rc<RefCell<Vec<Vec<String>>>> {
+    let exits = Rc::new(RefCell::new(Vec::new()));
+    let (store, seen) = (app.store.clone(), exits.clone());
+    cx.update(|cx| {
+        AppState::set_exit(
+            move |_| {
+                let entries = store.load().unwrap().entries;
+                let mut names: Vec<_> = entries.into_iter().map(|e| e.meta.name).collect();
+                names.sort();
+                seen.borrow_mut().push(names);
+            },
+            cx,
+        )
+    });
+    exits
+}
+
+fn quit(cx: &mut TestAppContext) {
+    cx.update(AppState::quit);
+    cx.run_until_parked();
+}
+
+fn select(name: &str, cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        AppState::model(cx).update(cx, |model, cx| {
+            let entry = model.entries().iter().find(|e| e.meta.name == name);
+            let id = entry.unwrap().id.clone();
+            model.select(&id, false, cx);
+        })
+    });
+}
+
+#[gpui::test]
+fn quit_without_pending_work_is_immediate(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let exits = watch_exit(&app, cx);
+    let mut window = open_library(cx);
+    window.simulate_keystrokes("cmd-q");
+    assert_eq!(*exits.borrow(), [["a"]]);
+}
+
+#[gpui::test]
+fn quit_during_a_save_keeps_the_capture(cx: &mut TestAppContext) {
+    let app = start(&[], cx);
+    let exits = watch_exit(&app, cx);
+    cx.update(|cx| {
+        AppState::start_capture(CaptureMode::Screen, cx);
+        AppState::quit(cx);
+    });
+    // Während des Wartens beginnt nichts Neues.
+    cx.update(|cx| {
+        AppState::start_capture(CaptureMode::Screen, cx);
+        AppState::quit(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(*exits.borrow(), [["screenshot_1"]]);
+    assert_eq!(names_on_disk(&app), ["screenshot_1"]);
+}
+
+#[gpui::test]
+fn quit_during_queued_renames_keeps_the_last_name(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let exits = watch_exit(&app, cx);
+    select("a", cx);
+    cx.update(|cx| {
+        AppState::model(cx).update(cx, |model, cx| {
+            model.rename_selected("erst", cx).unwrap();
+            model.rename_selected("Karte", cx).unwrap();
+        });
+        AppState::quit(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(*exits.borrow(), [["Karte"]]);
+}
+
+#[gpui::test]
+fn quit_commits_the_name_being_typed(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let exits = watch_exit(&app, cx);
+    let mut window = open_library(cx);
+    window.simulate_keystrokes("right enter");
+    window.simulate_input("Karte");
+    window.simulate_keystrokes("cmd-q");
+    assert_eq!(*exits.borrow(), [["Karte"]]);
+}
+
+#[gpui::test]
+fn quit_waits_for_the_zoom_to_be_saved(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let settings = app.dir.path().join(".settings.json");
+    let saved = Rc::new(RefCell::new(Vec::new()));
+    let mut window = open_library(cx);
+    let at_exit = saved.clone();
+    window.update(|_, cx| {
+        AppState::set_exit(move |_| at_exit.borrow_mut().push(settings.exists()), cx);
+        AppState::set_thumb_size(250., cx);
+        AppState::quit(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(*saved.borrow(), [true]);
+}
+
+#[gpui::test]
+fn failed_job_prevents_the_first_quit(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let exits = watch_exit(&app, cx);
+    cx.update(|cx| {
+        AppState::model(cx).update(cx, |model, _| {
+            model.set_delete(|entry| {
+                Err(StoreError::Io {
+                    path: entry.dir.clone(),
+                    source: std::io::ErrorKind::PermissionDenied.into(),
+                })
+            })
+        })
+    });
+    select("a", cx);
+    cx.update(|cx| {
+        AppState::model(cx)
+            .update(cx, |model, cx| model.delete_selected(cx))
+            .unwrap();
+        AppState::quit(cx);
+    });
+    cx.run_until_parked();
+    assert!(exits.borrow().is_empty());
+    only_window(cx);
+    let errors = errors(cx);
+    assert!(
+        errors[0].starts_with("„a“ konnte nicht gelöscht werden"),
+        "{errors:?}"
+    );
+    assert_eq!(errors[1], strings::QUIT_AFTER_FAILURE);
+    assert_eq!(errors.len(), 2);
+
+    quit(cx);
+    assert_eq!(*exits.borrow(), [["a"]]);
+}
+
+/// Nach dem Hinweis geht die Arbeit weiter, neue Aufträge sind wieder geschützt.
+#[gpui::test]
+fn work_after_a_prevented_quit_is_waited_for_again(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let exits = watch_exit(&app, cx);
+    app.backend.permission.store(false, Ordering::SeqCst);
+    cx.update(|cx| {
+        AppState::start_capture(CaptureMode::Screen, cx);
+        AppState::quit(cx);
+    });
+    cx.run_until_parked();
+    assert!(exits.borrow().is_empty());
+
+    app.backend.permission.store(true, Ordering::SeqCst);
+    cx.update(|cx| {
+        AppState::start_capture(CaptureMode::Screen, cx);
+        AppState::quit(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(*exits.borrow(), [["a", "screenshot_1"]]);
+}
+
+#[gpui::test]
+fn quit_cancels_an_open_overlay(cx: &mut TestAppContext) {
+    let app = start(&[], cx);
+    let exits = watch_exit(&app, cx);
+    capture(CaptureMode::Region, cx);
+    let overlay = only_window(cx);
+    cx.simulate_keystrokes(overlay, "cmd-q");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 0);
+    assert_eq!(*exits.borrow(), [[""; 0]]);
+}
+
+/// Der Abbruch trifft auch eine Auswahl, die noch nicht zu sehen ist, und gibt
+/// die Aufnahme wieder frei.
+#[gpui::test]
+fn quit_before_the_overlay_opens_cancels_it_too(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let exits = watch_exit(&app, cx);
+    cx.update(|cx| {
+        AppState::start_capture(CaptureMode::Region, cx);
+        AppState::quit(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 0);
+    assert_eq!(*exits.borrow(), [["a"]]);
+}
+
+#[gpui::test]
+fn quit_gives_up_waiting_and_names_what_is_pending(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let exits = watch_exit(&app, cx);
+    let stuck = cx.update(|cx| {
+        let model = AppState::model(cx);
+        let jobs = model.read(cx).jobs().clone();
+        jobs.start(Job::Delete)
+    });
+    quit(cx);
+    cx.executor().advance_clock(Duration::from_secs(9));
+    cx.run_until_parked();
+    assert_eq!(errors(cx), [""; 0]);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert!(exits.borrow().is_empty());
+    only_window(cx);
+    assert_eq!(errors(cx), [strings::quit_timeout(&[Job::Delete])]);
+
+    quit(cx);
+    assert_eq!(exits.borrow().len(), 1);
+    drop(stuck);
+}
+
+/// Das Netz für ein Ende an `AppState::quit` vorbei.
+#[gpui::test]
+fn sudden_end_still_writes_the_name_being_typed(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let mut window = open_library(cx);
+    window.simulate_keystrokes("right enter");
+    window.simulate_input("Karte");
+    cx.quit();
+    assert_eq!(names_on_disk(&app), ["Karte"]);
+}
+
+#[gpui::test]
+fn closing_the_window_keeps_the_name_being_typed(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let mut window = open_library(cx);
+    window.simulate_keystrokes("right enter");
+    window.simulate_input("Karte");
+    assert!(window.simulate_close());
+    cx.run_until_parked();
+    assert_eq!(names_on_disk(&app), ["Karte"]);
+}
+
+fn put(path: PathBuf) -> PathBuf {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "x").unwrap();
+    path
+}
+
+fn cached(cache: &Path, id: &str) -> [PathBuf; 2] {
+    [
+        put(cache.join("thumbs").join(format!("{id}.png"))),
+        put(cache.join("drag").join(id).join("Bild.png")),
+    ]
+}
+
+#[gpui::test]
+fn deleting_removes_the_cached_copies(cx: &mut TestAppContext) {
+    let app = start(&["a", "b"], cx);
+    let cache = app.dir.path().join(".cache");
+    let entries = app.store.load().unwrap().entries;
+    let id = |name: &str| {
+        let entry = entries.iter().find(|e| e.meta.name == name);
+        entry.unwrap().id.clone()
+    };
+    let (gone, kept) = (cached(&cache, &id("a")), cached(&cache, &id("b")));
+    select("a", cx);
+    cx.update(|cx| AppState::model(cx).update(cx, |model, cx| model.delete_selected(cx)))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(names_on_disk(&app), ["b"]);
+    assert_eq!(gone.map(|path| path.exists()), [false, false]);
+    assert_eq!(kept.map(|path| path.exists()), [true, true]);
+    assert_eq!(errors(cx), [""; 0]);
+}
+
+/// Während des Ziehens bleibt die Datei liegen und verschwindet danach.
+#[gpui::test]
+fn dragged_file_outlives_the_deletion_until_the_drag_ends(cx: &mut TestAppContext) {
+    let app = start(&["a", "b"], cx);
+    let mut window = open_library(cx);
+    drag_out("cell-a", &mut window);
+    assert_eq!(drag_files(&app), ["a.png"]);
+    cx.update(|cx| AppState::model(cx).update(cx, |model, cx| model.delete_selected(cx)))
+        .unwrap();
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    assert_eq!(names_on_disk(&app), ["b"]);
+    assert_eq!(drag_files(&app), ["a.png"]);
+
+    window.simulate_mouse_up(point(px(5.), px(5.)), MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    assert_eq!(drag_files(&app), [""; 0]);
+}
+
+#[gpui::test]
+fn start_removes_cached_copies_of_missing_entries(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join(".cache");
+    let gone = cached(&cache, "20250101-000000-000-dead");
+    let half = put(cache.join("thumbs/.20250101-000000-000-dead.12.0.tmp"));
+    // Ein defekter Eintrag ist noch da, also auch seine Kopien.
+    std::fs::create_dir(dir.path().join("defekt")).unwrap();
+    let broken = cached(&cache, "defekt");
+    let _app = start_in(dir, &["a"], Settings::default(), cx);
+    assert_eq!(gone.map(|path| path.exists()), [false, false]);
+    assert!(!half.exists());
+    assert!(!cache.join("drag/20250101-000000-000-dead").exists());
+    assert_eq!(broken.map(|path| path.exists()), [true, true]);
+    assert_eq!(errors(cx), [""; 0]);
+}
+
+/// Ohne lesbare Library sähe jede Kopie verwaist aus.
+#[gpui::test]
+fn failed_load_removes_no_cached_copies(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths {
+        library: dir.path().join("library"),
+        cache: dir.path().join("cache"),
+        settings: dir.path().join("settings.json"),
+    };
+    let kept = cached(&paths.cache, "a");
+    let store = Store::open(paths.library.clone()).unwrap();
+    std::fs::remove_dir(&paths.library).unwrap();
+    let backend = Arc::new(FakeBackend {
+        permission: AtomicBool::new(true),
+        requested: AtomicUsize::new(0),
+        displays: Vec::new(),
+    });
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        AppState::init(paths, Ok(store), Settings::default(), backend, cx);
+        AppState::load_library(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(errors(cx).len(), 1);
+    assert_eq!(kept.map(|path| path.exists()), [true, true]);
 }
 
 #[test]

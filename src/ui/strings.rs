@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::capture::CaptureError;
 use crate::library::StoreError;
+use crate::ui::Job;
 
 pub const APP_NAME: &str = "Rustndrag";
 
@@ -33,6 +34,9 @@ pub const PERMISSION_TITLE: &str = "Rustndrag darf den Bildschirm noch nicht auf
 pub const PERMISSION_DETAIL: &str = "Erlaube Rustndrag in den Systemeinstellungen unter „Bildschirmaufnahme“ den Zugriff. Danach kann ein Neustart der App nötig sein.";
 pub const OPEN_SYSTEM_SETTINGS: &str = "Systemeinstellungen öffnen";
 pub const CANCEL: &str = "Abbrechen";
+
+pub const QUITTING: &str = "Wird beendet…";
+pub const QUIT_AFTER_FAILURE: &str = "Rustndrag ist noch offen, weil etwas nicht geklappt hat. Noch einmal beenden schließt die App.";
 
 pub const DRAG_TIMEOUT: &str =
     "Herausziehen fehlgeschlagen: Die Dateien waren nicht rechtzeitig bereit.";
@@ -154,6 +158,24 @@ pub fn settings_not_saved(err: &io::Error) -> String {
         "Die Einstellungen konnten nicht gespeichert werden: {}",
         io_error(err)
     )
+}
+
+pub fn quit_timeout(pending: &[Job]) -> String {
+    let pending: Vec<&str> = pending.iter().map(|job| job_name(*job)).collect();
+    format!(
+        "Rustndrag ist noch offen, nach 10 Sekunden läuft noch: {}. Noch einmal beenden bricht das ab.",
+        pending.join(", ")
+    )
+}
+
+fn job_name(job: Job) -> &'static str {
+    match job {
+        Job::Capture => "Aufnahme speichern",
+        Job::Rename => "Umbenennen",
+        Job::Delete => "Löschen",
+        Job::Copy => "Kopieren",
+        Job::Settings => "Einstellungen speichern",
+    }
 }
 
 pub fn window_not_opened(cause: &str) -> String {

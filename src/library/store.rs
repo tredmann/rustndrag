@@ -67,6 +67,13 @@ impl Store {
         Ok(result)
     }
 
+    /// Ob es zu `id` noch einen Ordner gibt, auch einen defekten. Im Zweifel ja:
+    /// Danach wird entschieden, ob Kopien gelöscht werden.
+    pub fn contains(&self, id: &str) -> bool {
+        let is_missing = |path: &Path| matches!(fs::symlink_metadata(path), Err(err) if err.kind() == io::ErrorKind::NotFound);
+        is_missing(&self.root) || !is_missing(&self.root.join(id))
+    }
+
     pub fn add(&self, mut new: NewEntry) -> Result<Entry, StoreError> {
         new.meta.width = new.image.width();
         new.meta.height = new.image.height();

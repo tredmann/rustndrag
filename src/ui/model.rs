@@ -1,15 +1,23 @@
 //! Einträge, Suche und Auswahl der Library, unabhängig von Fenstern.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Weak;
 use std::sync::Arc;
+use std::time::Duration;
 
+use futures::channel::oneshot;
 use gpui::{AppContext as _, Context, EventEmitter, SharedString, Task};
 
+use super::jobs::{Job, JobGuard, Jobs};
 use super::strings;
 use crate::library::{Entry, LoadResult, SearchText, Store, StoreError, filter_sorted_with};
+use crate::{output, thumbs};
 
 type DeleteEntry = Arc<dyn Fn(&Entry) -> Result<(), StoreError> + Send + Sync>;
+
+/// So oft wird nachgesehen, ob ein Ziehen vorbei ist.
+const DRAG_POLL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -33,6 +41,10 @@ pub struct LibraryModel {
     /// `None`, wenn sich die Library nicht öffnen ließ. Dann gibt es keine Einträge.
     store: Option<Store>,
     delete: Option<DeleteEntry>,
+    /// Wo Kopien gelöschter Einträge aufzuräumen sind.
+    cache: Option<PathBuf>,
+    /// Ids des letzten Ziehens. Es läuft, solange sein Wert noch existiert.
+    dragged: (Weak<()>, HashSet<String>),
     entries: Vec<Entry>,
     /// Suchtext zu jedem Eintrag, damit Tippen auch bei 5.000 Einträgen flüssig ist.
     texts: Vec<SearchText>,
@@ -51,9 +63,12 @@ pub struct LibraryModel {
     /// Während des Ladens gelöscht. Das Ergebnis des Ladens kann sie noch enthalten.
     deleted_while_loading: HashSet<String>,
     permission_missing: bool,
-    /// Letzter Schreibvorgang. Jeder weitere wartet auf ihn, damit sich zwei
-    /// Änderungen am selben Eintrag nicht überholen.
-    disk: Task<()>,
+    jobs: Jobs,
+    /// Ende des letzten Schreibvorgangs. Jeder weitere wartet darauf, damit sich
+    /// zwei Änderungen am selben Eintrag nicht überholen.
+    written: Option<oneshot::Receiver<()>>,
+    /// Übernimmt das Ergebnis des letzten Schreibvorgangs, ebenfalls der Reihe nach.
+    applying: Task<()>,
 }
 
 impl EventEmitter<LibraryEvent> for LibraryModel {}
@@ -65,6 +80,8 @@ impl LibraryModel {
         LibraryModel {
             delete: trash.map(|store| Arc::new(move |entry: &Entry| store.delete(entry)) as _),
             store,
+            cache: None,
+            dragged: Default::default(),
             entries: Vec::new(),
             texts: Vec::new(),
             query: String::new(),
@@ -77,7 +94,9 @@ impl LibraryModel {
             deleting: HashSet::new(),
             deleted_while_loading: HashSet::new(),
             permission_missing: false,
-            disk: Task::ready(()),
+            jobs: Jobs::default(),
+            written: None,
+            applying: Task::ready(()),
         }
     }
 
@@ -87,6 +106,26 @@ impl LibraryModel {
         delete: impl Fn(&Entry) -> Result<(), StoreError> + Send + Sync + 'static,
     ) {
         self.delete = Some(Arc::new(delete));
+    }
+
+    /// Räumt ab jetzt nach dem Löschen auch die Kopien in `cache` weg.
+    pub(super) fn set_cache(&mut self, cache: PathBuf) {
+        self.cache = Some(cache);
+    }
+
+    /// Merkt sich, was gezogen wird. `drag` lebt so lange wie das Ziehen.
+    pub(super) fn set_dragged(&mut self, drag: Weak<()>, ids: HashSet<String>) {
+        self.dragged = (drag, ids);
+    }
+
+    fn is_dragged(&self, id: &str) -> bool {
+        let (drag, ids) = &self.dragged;
+        drag.strong_count() > 0 && ids.contains(id)
+    }
+
+    /// Die offenen Aufträge der ganzen App.
+    pub fn jobs(&self) -> &Jobs {
+        &self.jobs
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -229,7 +268,11 @@ impl LibraryModel {
     /// wird dafür die Suche geleert.
     pub fn added(&mut self, entry: Entry, cx: &mut Context<Self>) {
         let id = entry.id.clone();
-        self.entries.push(entry);
+        // Ein laufendes Laden kann sie schon gefunden haben.
+        match self.entries.iter_mut().find(|known| known.id == id) {
+            Some(known) => *known = entry,
+            None => self.entries.push(entry),
+        }
         self.entries_changed(cx);
         if !self.visible.iter().any(|&i| self.entries[i].id == id) {
             self.set_query(String::new(), cx);
@@ -254,7 +297,7 @@ impl LibraryModel {
 
     /// Ein ungültiger Name ergibt sofort `Err`. Geschrieben wird im Hintergrund;
     /// ein Fehler dabei erscheint in `errors`. Der neue Name gilt erst, wenn er
-    /// auf der Platte steht.
+    /// auf der Platte steht. Während die App beendet wird, passiert nichts.
     pub(super) fn rename(
         &mut self,
         id: &str,
@@ -270,10 +313,14 @@ impl LibraryModel {
         };
         let mut entry = entry.clone();
         let name = name.to_string();
+        let Some(job) = self.jobs.start(Job::Rename) else {
+            return Ok(());
+        };
         self.on_disk(
+            job,
             cx,
             move || store.rename(&mut entry, &name).map(|()| entry),
-            |this, result, cx| match result {
+            |this, result, job, cx| match result {
                 Ok(renamed) => {
                     if let Some(entry) = this.entries.iter_mut().find(|e| e.id == renamed.id) {
                         *entry = renamed;
@@ -281,6 +328,7 @@ impl LibraryModel {
                     this.entries_changed(cx);
                 }
                 Err(err) => {
+                    job.fail();
                     this.report(strings::rename_failed(&err), cx);
                     cx.emit(LibraryEvent::RenameFailed);
                 }
@@ -291,7 +339,8 @@ impl LibraryModel {
 
     /// Legt die ausgewählten Einträge im Hintergrund in den Papierkorb. Das
     /// Ergebnis `Ok` heißt nur, dass der Auftrag angenommen ist: Was sich nicht
-    /// löschen lässt, bleibt sichtbar und steht mit Ursache in `errors`.
+    /// löschen lässt, bleibt sichtbar und steht mit Ursache in `errors`. Während
+    /// die App beendet wird, passiert nichts.
     pub fn delete_selected(&mut self, cx: &mut Context<Self>) -> Result<(), StoreError> {
         let Some(delete) = self.delete.clone() else {
             return Ok(());
@@ -305,8 +354,12 @@ impl LibraryModel {
         if targets.is_empty() {
             return Ok(());
         }
+        let Some(job) = self.jobs.start(Job::Delete) else {
+            return Ok(());
+        };
         self.deleting.extend(targets.iter().map(|e| e.id.clone()));
         self.on_disk(
+            job,
             cx,
             move || {
                 let delete = |entry: Entry| {
@@ -323,6 +376,7 @@ impl LibraryModel {
     fn deletion_ended(
         &mut self,
         results: Vec<(Entry, Result<(), StoreError>)>,
+        job: JobGuard,
         cx: &mut Context<Self>,
     ) {
         let mut gone = HashSet::new();
@@ -332,9 +386,13 @@ impl LibraryModel {
                 Ok(()) => {
                     gone.insert(entry.id);
                 }
-                Err(err) => self.report(strings::delete_failed(&entry.meta.name, &err), cx),
+                Err(err) => {
+                    job.fail();
+                    self.report(strings::delete_failed(&entry.meta.name, &err), cx);
+                }
             }
         }
+        self.remove_copies(&gone, job, cx);
         if self.loading {
             self.deleted_while_loading.extend(gone.iter().cloned());
         }
@@ -345,8 +403,10 @@ impl LibraryModel {
         let selection_affected = self.selected.iter().any(|id| gone.contains(id));
         self.entries.retain(|entry| !gone.contains(&entry.id));
         self.entries_changed(cx);
-        // Der Nachbar rückt an die Stelle des ersten gelöschten Eintrags.
+        // Ist sonst nichts mehr ausgewählt, rückt der Nachbar an die Stelle des
+        // ersten gelöschten Eintrags.
         if selection_affected
+            && self.selected.is_empty()
             && let Some(position) = first_gone
             && let Some(last) = self.visible.len().checked_sub(1)
         {
@@ -401,18 +461,80 @@ impl LibraryModel {
         cx.notify();
     }
 
+    /// Führt `work` im Hintergrund aus, nach allen früheren Aufträgen, und danach
+    /// `done`. Die Reihe läuft ohne den UI-Thread weiter, auch beim Beenden.
     fn on_disk<R: Send + 'static>(
         &mut self,
+        job: JobGuard,
         cx: &mut Context<Self>,
         work: impl FnOnce() -> R + Send + 'static,
-        done: impl FnOnce(&mut Self, R, &mut Context<Self>) + 'static,
+        done: impl FnOnce(&mut Self, R, JobGuard, &mut Context<Self>) + 'static,
     ) {
-        let previous = std::mem::replace(&mut self.disk, Task::ready(()));
-        self.disk = cx.spawn(async move |this, cx| {
-            previous.await;
-            let result = cx.background_spawn(async move { work() }).await;
-            // Scheitert nur, wenn das Model nicht mehr existiert.
-            this.update(cx, |this, cx| done(this, result, cx)).ok();
+        let (ended, written) = oneshot::channel::<()>();
+        let previous = self.written.replace(written);
+        let work = cx.background_spawn(async move {
+            if let Some(previous) = previous {
+                // Ein Fehler hieße nur, dass der Vorgänger abgestürzt ist.
+                previous.await.ok();
+            }
+            let result = work();
+            drop(ended);
+            result
         });
+        let previous = std::mem::replace(&mut self.applying, Task::ready(()));
+        self.applying = cx.spawn(async move |this, cx| {
+            let result = work.await;
+            previous.await;
+            // Scheitert nur, wenn das Model nicht mehr existiert.
+            this.update(cx, |this, cx| done(this, result, job, cx)).ok();
+        });
+    }
+
+    /// Entfernt Vorschaubilder und Ziehdateien gelöschter Einträge. Was gerade
+    /// gezogen wird, kommt erst nach dem Ziehen dran; darauf wartet `job` nicht.
+    fn remove_copies(&self, ids: &HashSet<String>, job: JobGuard, cx: &mut Context<Self>) {
+        let Some(cache) = self.cache.clone() else {
+            return;
+        };
+        let (dragged, free): (Vec<String>, Vec<String>) =
+            ids.iter().cloned().partition(|id| self.is_dragged(id));
+        let now = cx.background_spawn({
+            let cache = cache.clone();
+            async move { remove_from_cache(&free, &cache) }
+        });
+        cx.spawn(async move |_, _| {
+            now.await;
+            drop(job);
+        })
+        .detach();
+        if dragged.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            while this
+                .read_with(cx, |this, _| dragged.iter().any(|id| this.is_dragged(id)))
+                .unwrap_or(false)
+            {
+                cx.background_executor().timer(DRAG_POLL).await;
+            }
+            cx.background_spawn(async move { remove_from_cache(&dragged, &cache) })
+                .await;
+        })
+        .detach();
+    }
+}
+
+/// Der Eintrag ist schon gelöscht, deshalb landet ein Fehler nur im Protokoll.
+/// Beim nächsten Start wird es noch einmal versucht.
+fn remove_from_cache(ids: &[String], cache: &Path) {
+    for id in ids {
+        for removed in [
+            thumbs::remove_thumbnail(id, cache),
+            output::remove_drag_files(id, cache),
+        ] {
+            if let Err(err) = removed {
+                eprintln!("Kopie von {id} nicht aus dem Cache entfernt: {err}");
+            }
+        }
     }
 }

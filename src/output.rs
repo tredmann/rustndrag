@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use gpui::{ClipboardItem, Image, ImageFormat};
 
+use crate::cache_dir::{check_id, for_each_name, ignore_missing, own_dir};
 use crate::library::Entry;
 
 const MAX_NAME_BYTES: usize = 200;
@@ -78,7 +79,39 @@ pub fn prepare_drag_file(entry: &Entry, cache: &Path) -> io::Result<PathBuf> {
             fs::remove_file(path)?;
         }
     }
+    // Wurde der Eintrag inzwischen gelöscht, lief das Aufräumen vielleicht schon.
+    if !entry.original_path().exists() {
+        ignore_missing(fs::remove_dir_all(&dir))?;
+        return Err(io::ErrorKind::NotFound.into());
+    }
     Ok(target)
+}
+
+/// Entfernt die Ziehdatei eines gelöschten Eintrags samt ihrem Ordner.
+pub fn remove_drag_files(id: &str, cache: &Path) -> io::Result<()> {
+    check_id(id)?;
+    let Some(drag) = own_dir(cache, DRAG_DIR)? else {
+        return Ok(());
+    };
+    match own_dir(&drag, id)? {
+        Some(dir) => ignore_missing(fs::remove_dir_all(dir)),
+        None => Ok(()),
+    }
+}
+
+/// Entfernt die Ziehdateien aller Einträge, die es laut `exists` nicht mehr gibt.
+pub fn sweep_drag_files(cache: &Path, exists: impl Fn(&str) -> bool) -> io::Result<()> {
+    let Some(drag) = own_dir(cache, DRAG_DIR)? else {
+        return Ok(());
+    };
+    for_each_name(&drag, |id| {
+        // Lose Dateien und Links sind nicht von uns.
+        let ours = fs::symlink_metadata(drag.join(id))?.is_dir();
+        if !ours || exists(id) {
+            return Ok(());
+        }
+        remove_drag_files(id, cache)
+    })
 }
 
 /// Baut den Zwischenablage-Inhalt aus dem Original; geschrieben wird er von

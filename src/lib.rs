@@ -1,3 +1,4 @@
+mod cache_dir;
 pub mod capture;
 pub mod geometry;
 pub mod library;

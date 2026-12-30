@@ -241,6 +241,36 @@ fn selection_changed_during_deletion_is_kept(cx: &mut TestAppContext) {
     assert_eq!(library.selected(cx), ["a"]);
 }
 
+/// Was während des Löschens noch ausgewählt ist, ersetzt der Nachbar nicht.
+#[gpui::test]
+fn deletion_keeps_what_else_is_selected(cx: &mut TestAppContext) {
+    let library = library(&["a", "b", "c", "d"], cx);
+    library.select("d", false, cx);
+    library
+        .model
+        .update(cx, |model, cx| model.delete_selected(cx))
+        .unwrap();
+    library.select("a", true, cx);
+    library.select("b", true, cx);
+    cx.run_until_parked();
+    assert_eq!(library.visible(cx), ["c", "b", "a"]);
+    assert_eq!(library.selected(cx), ["b", "a"]);
+}
+
+/// Ein laufendes Laden kann die neue Aufnahme schon gefunden haben.
+#[gpui::test]
+fn capture_already_loaded_appears_once(cx: &mut TestAppContext) {
+    let library = library(&["a"], cx);
+    let fresh = add(&library.store, "neu", 50);
+    let loaded = library.store.load().unwrap();
+    library.model.update(cx, |model, cx| {
+        model.loaded(loaded, cx);
+        model.added(fresh, cx);
+    });
+    assert_eq!(library.visible(cx), ["neu", "a"]);
+    assert_eq!(library.selected(cx), ["neu"]);
+}
+
 /// Ein vor dem Löschen gelesener Stand bringt den Eintrag nicht zurück.
 #[gpui::test]
 fn deletion_during_loading_stays_deleted(cx: &mut TestAppContext) {

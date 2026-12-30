@@ -4,28 +4,35 @@
 use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::StreamExt as _;
+use futures::future::{Either, select};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Global, KeyBinding, Menu, MenuItem,
-    SharedString, Task, TitlebarOptions, WindowOptions, actions, px, size,
+    SharedString, Task, TitlebarOptions, WeakEntity, WindowOptions, actions, px, size,
 };
 use gpui_component::Root;
 
+use super::jobs::{Job, JobGuard, Jobs};
 use super::library_window::{self, LibraryWindow};
 use super::model::LibraryModel;
 use super::strings;
-use crate::capture::{CaptureBackend, CaptureError, CaptureFlow};
+use crate::capture::{CaptureBackend, CaptureError, CaptureFlow, Frozen, Selection};
 use crate::library::{CaptureMode, Entry, Store, StoreError};
-use crate::output;
 use crate::overlay::{OverlayMode, run_overlay};
 use crate::settings::{self, AfterCapture, Settings};
+use crate::{output, platform, thumbs};
 
 const LIBRARY_VARIABLE: &str = "RUSTNDRAG_LIBRARY";
 const SCREEN_CAPTURE_SETTINGS: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 const DRAG_FILES_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+/// So lange wartet das Beenden höchstens auf offene Aufträge.
+const QUIT_WAIT: Duration = Duration::from_secs(10);
 
 actions!(
     rustndrag,
@@ -84,6 +91,14 @@ enum LibrarySlot {
     Open(AnyWindowHandle),
 }
 
+enum Quitting {
+    No,
+    Waiting,
+    /// Nicht beendet und gemeldet. Kam seither kein Auftrag dazu, bei dieser
+    /// Zahl von Aufträgen, endet die App beim nächsten Mal sofort.
+    Warned(u64),
+}
+
 pub struct AppState {
     model: Entity<LibraryModel>,
     store: Option<Store>,
@@ -92,7 +107,12 @@ pub struct AppState {
     backend: Arc<dyn CaptureBackend>,
     settings: Settings,
     paths: Paths,
+    exit: Rc<dyn Fn(&mut App)>,
+    quitting: Quitting,
     window: LibrarySlot,
+    view: WeakEntity<LibraryWindow>,
+    /// Ob die Kopien fehlender Einträge schon aufgeräumt sind.
+    swept: bool,
     /// Letztes Speichern der Einstellungen, das nächste wartet darauf.
     saving: Task<()>,
 }
@@ -104,6 +124,20 @@ impl Global for AppState {}
 pub fn launch(paths: Paths, backend: Arc<dyn CaptureBackend>, cx: &mut App) {
     gpui_component::init(cx);
     cx.activate(true);
+    let mut requests = platform::quit_requests();
+    cx.spawn(async move |cx| {
+        while requests.next().await.is_some() {
+            cx.update(|cx| {
+                if cx.has_global::<AppState>() {
+                    AppState::quit(cx);
+                } else {
+                    // Noch beim Start, es gibt nichts zu verlieren.
+                    cx.quit();
+                }
+            });
+        }
+    })
+    .detach();
     cx.spawn(async move |cx| {
         let on_disk = paths.clone();
         let ((settings, backup), store) = cx
@@ -144,6 +178,7 @@ impl AppState {
             Err(err) => (None, Err(SharedString::from(strings::open_failed(&err)))),
         };
         let model = cx.new(|_| LibraryModel::new(store.clone()));
+        model.update(cx, |model, _| model.set_cache(paths.cache.clone()));
         if let Err(reason) = &flow {
             let reason = reason.clone();
             model.update(cx, |model, cx| model.report(reason, cx));
@@ -155,10 +190,22 @@ impl AppState {
             backend,
             settings,
             paths,
+            exit: Rc::new(|cx| cx.quit()),
+            quitting: Quitting::No,
             window: LibrarySlot::Closed,
+            view: WeakEntity::new_invalid(),
+            swept: false,
             saving: Task::ready(()),
         });
         bind_actions(cx);
+        // Nur ein Netz für Wege an `quit` vorbei: GPUI wartet hier 200 ms.
+        cx.on_app_quit(|cx| {
+            AppState::commit_open_name(cx);
+            let jobs = AppState::jobs(cx);
+            jobs.close();
+            async move { jobs.settled().await }
+        })
+        .detach();
         cx.on_window_closed(|cx, id| {
             let state = cx.global_mut::<AppState>();
             if matches!(state.window, LibrarySlot::Open(handle) if handle.window_id() == id) {
@@ -172,6 +219,10 @@ impl AppState {
         cx.global::<AppState>().model.clone()
     }
 
+    fn jobs(cx: &App) -> Jobs {
+        cx.global::<AppState>().model.read(cx).jobs().clone()
+    }
+
     pub(super) fn settings(cx: &App) -> &Settings {
         &cx.global::<AppState>().settings
     }
@@ -181,7 +232,7 @@ impl AppState {
     }
 
     /// Der einzige Einstieg für Knöpfe, Menü und Hotkeys. Läuft schon eine
-    /// Aufnahme, passiert nichts.
+    /// Aufnahme oder wird die App beendet, passiert nichts.
     pub fn start_capture(mode: CaptureMode, cx: &mut App) {
         let state = cx.global::<AppState>();
         let settings = state.settings.clone();
@@ -194,15 +245,27 @@ impl AppState {
                 return;
             }
         };
+        let jobs = AppState::jobs(cx);
+        let Some(job) = jobs.start(Job::Capture) else {
+            return;
+        };
         cx.spawn(async move |cx| {
-            let result = capture(flow, mode, settings, cx).await;
-            cx.update(|cx| AppState::capture_ended(mode, result, cx));
+            let result = capture(flow, mode, settings, &jobs, cx).await;
+            cx.update(|cx| AppState::capture_ended(mode, result, job, cx));
         })
         .detach();
     }
 
-    fn capture_ended(mode: CaptureMode, result: Result<Vec<Entry>, CaptureError>, cx: &mut App) {
+    fn capture_ended(
+        mode: CaptureMode,
+        result: Result<Vec<Entry>, CaptureError>,
+        job: JobGuard,
+        cx: &mut App,
+    ) {
         let model = AppState::model(cx);
+        if result.is_err() {
+            job.fail();
+        }
         match result {
             // Abgebrochen, zu klein oder es lief schon eine Aufnahme.
             Ok(entries) if entries.is_empty() => {}
@@ -212,7 +275,8 @@ impl AppState {
                         model.added(entry, cx);
                     }
                 });
-                if AppState::settings(cx).after_capture == AfterCapture::ShowLibrary {
+                let show = AppState::settings(cx).after_capture == AfterCapture::ShowLibrary;
+                if show && !AppState::jobs(cx).is_closed() {
                     AppState::show_library(cx);
                 }
             }
@@ -229,6 +293,81 @@ impl AppState {
                 }
                 AppState::show_library(cx);
             }
+        }
+    }
+
+    /// Ersetzt das Ende des Programms, für Tests.
+    pub fn set_exit(exit: impl Fn(&mut App) + 'static, cx: &mut App) {
+        cx.global_mut::<AppState>().exit = Rc::new(exit);
+    }
+
+    /// Beendet die App, sobald alles Angenommene fertig ist. Scheitert dabei etwas
+    /// oder dauert es länger als `QUIT_WAIT`, bleibt sie offen und sagt warum;
+    /// erst der nächste Aufruf beendet sie dann in jedem Fall.
+    pub fn quit(cx: &mut App) {
+        // Während eines Fenster-Ereignisses fehlt das Fenster in der App-Liste.
+        cx.defer(|cx| {
+            if matches!(cx.global::<AppState>().quitting, Quitting::Waiting) {
+                return;
+            }
+            AppState::commit_open_name(cx);
+            let jobs = AppState::jobs(cx);
+            let warned = matches!(
+                cx.global::<AppState>().quitting,
+                Quitting::Warned(started) if started == jobs.started()
+            );
+            if warned || jobs.pending().is_empty() {
+                return AppState::exit(cx);
+            }
+            // Bricht auch eine offene Auswahl ab.
+            jobs.close();
+            cx.global_mut::<AppState>().quitting = Quitting::Waiting;
+            AppState::model(cx).update(cx, |_, cx| cx.notify());
+            cx.spawn(async move |cx| {
+                let timeout = cx.background_executor().timer(QUIT_WAIT);
+                let settled = match select(pin!(jobs.settled()), pin!(timeout)).await {
+                    Either::Left(_) => true,
+                    Either::Right(_) => false,
+                };
+                cx.update(|cx| AppState::waited_to_quit(settled, cx));
+            })
+            .detach();
+        });
+    }
+
+    fn waited_to_quit(settled: bool, cx: &mut App) {
+        let jobs = AppState::jobs(cx);
+        if settled && !jobs.has_failed() {
+            return AppState::exit(cx);
+        }
+        let message = if settled {
+            strings::QUIT_AFTER_FAILURE.to_string()
+        } else {
+            strings::quit_timeout(&jobs.pending())
+        };
+        jobs.reopen();
+        cx.global_mut::<AppState>().quitting = Quitting::Warned(jobs.started());
+        AppState::report(message, cx);
+        AppState::show_library(cx);
+    }
+
+    fn exit(cx: &mut App) {
+        let exit = cx.global::<AppState>().exit.clone();
+        exit(cx);
+    }
+
+    /// Schreibt einen Namen, der gerade noch getippt wird.
+    fn commit_open_name(cx: &mut App) {
+        let state = cx.global::<AppState>();
+        let (LibrarySlot::Open(handle), Some(view)) = (&state.window, state.view.upgrade()) else {
+            return;
+        };
+        let handle = *handle;
+        let committed = handle.update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.commit_name(window, cx))
+        });
+        if let Err(err) = committed {
+            eprintln!("Library-Fenster nicht erreichbar: {err:#}");
         }
     }
 
@@ -254,6 +393,7 @@ impl AppState {
             cx.global_mut::<AppState>().window = LibrarySlot::Opening;
             let opening = cx.open_window(window_options(cx), |window, cx| {
                 let view = cx.new(|cx| LibraryWindow::new(window, cx));
+                cx.global_mut::<AppState>().view = view.downgrade();
                 cx.new(|cx| Root::new(view, window, cx))
             });
             cx.spawn(async move |cx| {
@@ -284,11 +424,40 @@ impl AppState {
         };
         model.update(cx, |model, cx| model.begin_loading(cx));
         cx.spawn(async move |cx| {
-            let loaded = cx.background_spawn(async move { store.load() }).await;
+            let loaded = cx
+                .background_spawn({
+                    let store = store.clone();
+                    async move { store.load() }
+                })
+                .await;
+            let readable = loaded.is_ok();
             model.update(cx, |model, cx| match loaded {
                 Ok(loaded) => model.loaded(loaded, cx),
                 Err(err) => model.load_failed(&err, cx),
             });
+            if readable {
+                cx.update(|cx| AppState::sweep_cache(store, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Entfernt einmal pro Start Kopien von Einträgen, die es nicht mehr gibt.
+    fn sweep_cache(store: Store, cx: &mut App) {
+        if std::mem::replace(&mut cx.global_mut::<AppState>().swept, true) {
+            return;
+        }
+        let cache = AppState::cache_dir(cx).to_path_buf();
+        cx.background_spawn(async move {
+            let exists = |id: &str| store.contains(id);
+            for swept in [
+                thumbs::sweep_thumbnails(&cache, exists),
+                output::sweep_drag_files(&cache, exists),
+            ] {
+                if let Err(err) = swept {
+                    eprintln!("Cache nicht vollständig aufgeräumt: {err}");
+                }
+            }
         })
         .detach();
     }
@@ -309,11 +478,15 @@ impl AppState {
     }
 
     /// Merkt sich die Größe der Vorschaubilder und speichert sie.
-    pub(super) fn set_thumb_size(thumb_size: f32, cx: &mut App) {
+    pub fn set_thumb_size(thumb_size: f32, cx: &mut App) {
+        let jobs = AppState::jobs(cx);
         let state = cx.global_mut::<AppState>();
         if state.settings.thumb_size == thumb_size {
             return;
         }
+        let Some(job) = jobs.start(Job::Settings) else {
+            return;
+        };
         state.settings.thumb_size = thumb_size;
         let settings = state.settings.clone();
         let path = state.paths.settings.clone();
@@ -324,8 +497,10 @@ impl AppState {
                 .background_spawn(async move { settings.save(&path) })
                 .await;
             if let Err(err) = saved {
+                job.fail();
                 cx.update(|cx| AppState::report(strings::settings_not_saved(&err), cx));
             }
+            drop(job);
         });
         cx.global_mut::<AppState>().saving = saving;
     }
@@ -344,11 +519,13 @@ impl AppState {
 }
 
 /// Nach einem erfolgreichen `begin` führt hier jeder Weg zu `finish`:
-/// `run_overlay` endet immer, bei Fehlern mit `Cancelled`.
+/// `run_overlay` endet immer, bei Fehlern mit `Cancelled`, und wird die App
+/// beendet, zählt die Auswahl als abgebrochen.
 async fn capture(
     flow: Arc<CaptureFlow>,
     mode: CaptureMode,
     settings: Settings,
+    jobs: &Jobs,
     cx: &mut AsyncApp,
 ) -> Result<Vec<Entry>, CaptureError> {
     let overlay_mode = match mode {
@@ -369,9 +546,24 @@ async fn capture(
     let Some(frozen) = begun else {
         return Ok(Vec::new());
     };
-    let (frozen, selection) = cx
-        .update(|cx| run_overlay(frozen, overlay_mode, &settings, cx))
-        .await;
+    let (frozen, selection) = if jobs.is_closed() {
+        (frozen, Selection::Cancelled)
+    } else {
+        let overlay = cx.update(|cx| run_overlay(frozen, overlay_mode, &settings, cx));
+        match select(overlay, pin!(jobs.closed())).await {
+            Either::Left((ended, _)) => ended,
+            Either::Right(((), overlay)) => {
+                // Verworfen schließt das Overlay seine Fenster selbst. Das
+                // Standbild ist damit weg, ein Abbruch braucht es nicht.
+                drop(overlay);
+                let frozen = Frozen {
+                    displays: Vec::new(),
+                    windows: Vec::new(),
+                };
+                (frozen, Selection::Cancelled)
+            }
+        }
+    };
     let entry = cx
         .background_spawn(async move { flow.finish(frozen, selection, &settings) })
         .await?;
@@ -398,7 +590,7 @@ fn bind_actions(cx: &mut App) {
     cx.on_action(|_: &CaptureRegion, cx| AppState::start_capture(CaptureMode::Region, cx));
     cx.on_action(|_: &CaptureWindow, cx| AppState::start_capture(CaptureMode::Window, cx));
     cx.on_action(|_: &CaptureScreen, cx| AppState::start_capture(CaptureMode::Screen, cx));
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| AppState::quit(cx));
     cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
     library_window::bind_keys(cx);
     cx.set_menus([

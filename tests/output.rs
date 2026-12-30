@@ -5,8 +5,10 @@ use std::time::{Duration, SystemTime};
 use chrono::Local;
 use image::{Rgba, RgbaImage};
 use rustndrag::library::{CaptureMode, Entry, Meta, NewEntry, Store};
-use rustndrag::output::{cleanup_drag_files, prepare_drag_file, safe_file_name};
-use rustndrag::thumbs::thumbnail;
+use rustndrag::output::{
+    cleanup_drag_files, prepare_drag_file, remove_drag_files, safe_file_name, sweep_drag_files,
+};
+use rustndrag::thumbs::{remove_thumbnail, sweep_thumbnails, thumbnail};
 use serde_json::Map;
 
 fn add_entry(store: &Store, name: &str, width: u32, height: u32) -> Entry {
@@ -221,4 +223,72 @@ fn cleanup_removes_only_old_files() {
 fn cleanup_without_drag_folder_is_ok() {
     let tmp = tempfile::tempdir().unwrap();
     cleanup_drag_files(tmp.path(), Duration::from_secs(1)).unwrap();
+}
+
+fn touch(path: &Path) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, "x").unwrap();
+}
+
+/// Führte ein Link aus dem Cache hinaus, träfe das Löschen fremde Dateien.
+#[test]
+fn removing_copies_never_leaves_the_cache() {
+    let tmp = tempfile::tempdir().unwrap();
+    let foreign = tmp.path().join("fremd");
+    touch(&foreign.join("a.png"));
+    touch(&foreign.join("a/a.png"));
+    let cache = tmp.path().join("cache");
+    fs::create_dir(&cache).unwrap();
+    for name in ["thumbs", "drag"] {
+        std::os::unix::fs::symlink(&foreign, cache.join(name)).unwrap();
+    }
+    assert!(remove_thumbnail("a", &cache).is_err());
+    assert!(remove_drag_files("a", &cache).is_err());
+    assert!(sweep_thumbnails(&cache, |_| false).is_err());
+    assert!(sweep_drag_files(&cache, |_| false).is_err());
+
+    // Ein Link auf Höhe der Id.
+    let cache = tmp.path().join("cache2");
+    fs::create_dir_all(cache.join("drag")).unwrap();
+    std::os::unix::fs::symlink(&foreign, cache.join("drag/a")).unwrap();
+    assert!(remove_drag_files("a", &cache).is_err());
+    sweep_drag_files(&cache, |_| false).unwrap();
+
+    touch(&cache.join("thumbs/b.png"));
+    for id in ["..", ".", "", "../../fremd/a", "/", "a/"] {
+        assert!(remove_thumbnail(id, &cache).is_err(), "{id:?}");
+        assert!(remove_drag_files(id, &cache).is_err(), "{id:?}");
+    }
+    assert!(foreign.join("a.png").exists() && foreign.join("a/a.png").exists());
+    assert!(cache.join("thumbs/b.png").exists());
+}
+
+#[test]
+fn removing_copies_that_do_not_exist_is_ok() {
+    let tmp = tempfile::tempdir().unwrap();
+    remove_thumbnail("a", tmp.path()).unwrap();
+    remove_drag_files("a", tmp.path()).unwrap();
+    fs::create_dir_all(tmp.path().join("thumbs")).unwrap();
+    fs::create_dir_all(tmp.path().join("drag")).unwrap();
+    remove_thumbnail("a", tmp.path()).unwrap();
+    remove_drag_files("a", tmp.path()).unwrap();
+}
+
+#[test]
+fn sweep_keeps_existing_entries_and_foreign_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = |name: &str| tmp.path().join(name);
+    let kept = [
+        "thumbs/da.png",
+        "thumbs/notiz.txt",
+        "drag/da/x.png",
+        "drag/lose",
+    ]
+    .map(path);
+    let gone = ["thumbs/weg.png", "drag/weg/x.png"].map(path);
+    kept.iter().chain(&gone).for_each(|path| touch(path));
+    sweep_thumbnails(tmp.path(), |id| id == "da").unwrap();
+    sweep_drag_files(tmp.path(), |id| id == "da").unwrap();
+    assert!(kept.iter().all(|path| path.exists()));
+    assert!(gone.iter().all(|path| !path.exists()));
 }

@@ -117,6 +117,18 @@ fn reasons_of_broken_entries_are_german() {
     );
 }
 
+/// Ist die ganze Library weg, etwa ein getrenntes Laufwerk, gilt kein Eintrag als gelöscht.
+#[test]
+fn entries_of_a_missing_library_do_not_count_as_deleted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().join("library")).unwrap();
+    fs::create_dir(tmp.path().join("library/defekt")).unwrap();
+    assert!(store.contains("defekt"));
+    assert!(!store.contains("weg"));
+    fs::remove_dir_all(tmp.path().join("library")).unwrap();
+    assert!(store.contains("weg"));
+}
+
 #[test]
 fn broken_entries_are_reported_and_kept() {
     let tmp = tempfile::tempdir().unwrap();
