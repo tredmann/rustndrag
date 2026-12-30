@@ -8,17 +8,18 @@
 mod selection;
 mod view;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::channel::oneshot;
 use futures::future::{Either, select};
 use gpui::{
-    AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, DisplayEvent, DisplayId, Entity,
-    PlatformDisplay, RenderImage, Subscription, Task, Window, WindowBounds, WindowKind,
-    WindowOptions,
+    AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, DisplayChanges, DisplayEvent,
+    DisplayId, Entity, PlatformDisplay, RenderImage, Subscription, Task, Window, WindowBounds,
+    WindowKind, WindowOptions,
 };
 use image::{Frame, RgbaImage};
 
@@ -29,9 +30,13 @@ use crate::settings::Settings;
 pub use selection::{OverlayMode, SelectionState};
 use view::{OverlayView, to_point};
 
+/// Wechselt die Tastatur von einem Overlay zum nächsten, hat sie kurz keins.
+const ACTIVATION_GRACE: Duration = Duration::from_millis(100);
+
 /// Zeigt das Standbild und wartet auf die Auswahl. Der Task endet immer: mit
-/// einer Auswahl oder mit `Cancelled` bei Esc, Rechtsklick, getrenntem Monitor,
-/// von außen geschlossenem Fenster und jedem Fehler beim Öffnen. Wird er
+/// einer Auswahl oder mit `Cancelled` bei Esc, Rechtsklick, getrenntem oder in der
+/// Größe geändertem Monitor, Wechsel zu einer anderen App, von außen
+/// geschlossenem Fenster und jedem Fehler beim Öffnen. Wird er
 /// verworfen, schließen die Fenster ebenfalls.
 pub fn run_overlay(
     frozen: Frozen,
@@ -82,6 +87,9 @@ struct Session {
     outcome: RefCell<Option<oneshot::Sender<Selection>>>,
     /// Jedes erzeugte Fenster, eingetragen noch während es entsteht.
     windows: RefCell<Vec<AnyWindowHandle>>,
+    /// Ob schon einmal ein Overlay die Tastatur hatte. Vorher sagt ein fehlendes
+    /// aktives Fenster nichts aus.
+    was_active: Cell<bool>,
 }
 
 impl Session {
@@ -90,6 +98,7 @@ impl Session {
         let session = Session {
             outcome: RefCell::new(Some(tx)),
             windows: RefCell::new(Vec::new()),
+            was_active: Cell::new(false),
         };
         (Rc::new(session), rx)
     }
@@ -102,8 +111,33 @@ impl Session {
         }
     }
 
+    /// Bricht mit einer Meldung ab. Ist das Ergebnis schon da, passiert nichts.
+    fn cancel(&self, reason: &str) {
+        if self.is_pending() {
+            eprintln!("Auswahl abgebrochen: {reason}");
+            self.end(Selection::Cancelled);
+        }
+    }
+
+    fn is_pending(&self) -> bool {
+        self.outcome.borrow().is_some()
+    }
+
     fn owns(&self, id: gpui::WindowId) -> bool {
         self.windows.borrow().iter().any(|w| w.window_id() == id)
+    }
+
+    /// Nur aus einer eigenen Aufgabe aufrufen, wie `close_windows`.
+    fn has_active_window(&self, cx: &mut App) -> bool {
+        let windows = self.windows.borrow().clone();
+        windows.into_iter().any(|handle| {
+            handle
+                .update(cx, |_, window, _| window.is_window_active())
+                .unwrap_or_else(|err| {
+                    eprintln!("Overlay-Fenster nicht abfragbar: {err:#}");
+                    false
+                })
+        })
     }
 }
 
@@ -116,7 +150,7 @@ struct Overlay {
     _subscriptions: [Subscription; 3],
 }
 
-/// Abbruch durch Esc, einen getrennten Monitor oder ein von außen geschlossenes Fenster.
+/// Abbruch durch Esc, einen getrennten oder geänderten Monitor oder ein von außen geschlossenes Fenster.
 fn watch(frozen: &Frozen, session: &Rc<Session>, cx: &mut App) -> [Subscription; 3] {
     let shown: Vec<DisplayId> = frozen
         .displays
@@ -128,16 +162,13 @@ fn watch(frozen: &Frozen, session: &Rc<Session>, cx: &mut App) -> [Subscription;
     let on_key = session.clone();
     [
         cx.observe_displays(move |event, _| {
-            if let DisplayEvent::Removed(id) = event
-                && shown.contains(&id)
-            {
-                eprintln!("Auswahl abgebrochen: ein Monitor wurde getrennt");
-                on_display.end(Selection::Cancelled);
+            if let Some(reason) = display_reason(event, &shown) {
+                on_display.cancel(reason);
             }
         }),
         cx.on_window_closed(move |_, id| {
             if on_closed.owns(id) {
-                on_closed.end(Selection::Cancelled);
+                on_closed.cancel("ein Overlay-Fenster wurde von außen geschlossen");
             }
         }),
         // App-weit, damit Esc unabhängig davon wirkt, welches Fenster den Fokus hat.
@@ -148,6 +179,41 @@ fn watch(frozen: &Frozen, session: &Rc<Session>, cx: &mut App) -> [Subscription;
             }
         }),
     ]
+}
+
+/// Warum `event` die Auswahl beendet, falls es einen der Monitore `shown` betrifft.
+fn display_reason(event: DisplayEvent, shown: &[DisplayId]) -> Option<&'static str> {
+    match event {
+        DisplayEvent::Removed(id) if shown.contains(&id) => Some("ein Monitor wurde getrennt"),
+        // GPUI meldet hier nur eine neue Größe: Der Ursprung ist auf macOS immer 0/0.
+        DisplayEvent::Changed { id, changes }
+            if shown.contains(&id) && changes.contains(DisplayChanges::BOUNDS) =>
+        {
+            Some("die Auflösung eines Monitors hat sich geändert")
+        }
+        _ => None,
+    }
+}
+
+/// Reagiert darauf, dass ein Overlay die Tastatur bekommt oder verliert. Hat sie
+/// nach `ACTIVATION_GRACE` keins mehr, käme Esc nicht mehr an und das Overlay
+/// läge ohne Ausweg über allem, deshalb endet die Auswahl.
+fn activation_changed(session: &Rc<Session>, active: bool, cx: &App) {
+    if active {
+        session.was_active.set(true);
+        return;
+    }
+    if !session.was_active.get() || !session.is_pending() {
+        return;
+    }
+    let session = session.clone();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(ACTIVATION_GRACE).await;
+        if session.is_pending() && !cx.update(|cx| session.has_active_window(cx)) {
+            session.cancel("kein Overlay ist mehr aktiv");
+        }
+    })
+    .detach();
 }
 
 /// Öffnet die Fenster, wartet auf das Ergebnis und schließt sie wieder.
@@ -245,6 +311,10 @@ fn build(view: OverlayView, window: &mut Window, cx: &mut App) -> Entity<Overlay
     }
     cx.new(|cx| {
         cx.observe(&view.state, |_, _, cx| cx.notify()).detach();
+        cx.observe_window_activation(window, |view: &mut OverlayView, window, cx| {
+            activation_changed(&view.session, window.is_window_active(), cx);
+        })
+        .detach();
         view
     })
 }
@@ -304,8 +374,6 @@ fn render_image(image: &RgbaImage) -> Arc<RenderImage> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-
     use futures::FutureExt as _;
     use gpui::{
         Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
@@ -457,6 +525,101 @@ mod tests {
             .update(cx, |_, window, _| window.remove_window())
             .unwrap();
         assert_eq!(finished(task, cx), Selection::Cancelled);
+    }
+
+    fn activate(window: AnyWindowHandle, cx: &mut TestAppContext) {
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+    }
+
+    fn deactivate(window: AnyWindowHandle, cx: &mut TestAppContext) {
+        VisualTestContext::from_window(window, cx).deactivate_window();
+    }
+
+    /// Länger als jede Schonfrist.
+    fn wait(cx: &mut TestAppContext) {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn losing_activation_of_all_overlays_cancels(cx: &mut TestAppContext) {
+        let task = start_two(OverlayMode::Region, cx);
+        let window = cx.windows()[1];
+        activate(window, cx);
+        deactivate(window, cx);
+        wait(cx);
+        assert_eq!(finished(task, cx), Selection::Cancelled);
+    }
+
+    #[gpui::test]
+    fn activation_moving_between_overlays_keeps_waiting(cx: &mut TestAppContext) {
+        let task = start_two(OverlayMode::Region, cx);
+        let (first, second) = (cx.windows()[0], cx.windows()[1]);
+        activate(first, cx);
+        activate(second, cx);
+        wait(cx);
+        assert_eq!(cx.windows().len(), 2);
+
+        // Mit einer Lücke, in der kein Overlay aktiv ist.
+        deactivate(second, cx);
+        activate(first, cx);
+        wait(cx);
+        assert_eq!(cx.windows().len(), 2);
+
+        // Danach zählt der Verlust weiterhin.
+        deactivate(first, cx);
+        wait(cx);
+        assert_eq!(finished(task, cx), Selection::Cancelled);
+    }
+
+    /// Direkt aufgerufen, weil die Testplattform keinen Verlust ohne vorherige
+    /// Aktivierung meldet.
+    #[gpui::test]
+    fn losing_activation_counts_only_after_having_it(cx: &mut TestAppContext) {
+        let (session, mut outcome) = Session::new();
+        cx.update(|cx| activation_changed(&session, false, cx));
+        wait(cx);
+        assert_eq!(outcome.try_recv(), Ok(None));
+
+        cx.update(|cx| {
+            activation_changed(&session, true, cx);
+            activation_changed(&session, false, cx);
+        });
+        wait(cx);
+        assert_eq!(outcome.try_recv(), Ok(Some(Selection::Cancelled)));
+    }
+
+    #[gpui::test]
+    fn display_change_without_new_bounds_keeps_waiting(cx: &mut TestAppContext) {
+        let task = start_two(OverlayMode::Region, cx);
+        cx.simulate_display_refresh_interval_change(
+            DisplayId::new(u64::from(SECOND)),
+            Some(Duration::from_millis(8)),
+        );
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 2);
+        let window = cx.windows()[0];
+        cx.simulate_keystrokes(window, "escape");
+        assert_eq!(finished(task, cx), Selection::Cancelled);
+    }
+
+    /// Die Testplattform kann die Maße eines Monitors nicht ändern, deshalb ohne Fenster.
+    #[test]
+    fn only_new_bounds_of_a_shown_display_end_the_selection() {
+        let shown = [DisplayId::new(1), DisplayId::new(2)];
+        let changed = |id, changes| {
+            let id = DisplayId::new(id);
+            display_reason(DisplayEvent::Changed { id, changes }, &shown).is_some()
+        };
+        assert!(changed(2, DisplayChanges::BOUNDS));
+        assert!(changed(2, DisplayChanges::all()));
+        assert!(!changed(2, DisplayChanges::REFRESH_INTERVAL));
+        assert!(!changed(3, DisplayChanges::BOUNDS));
+        assert!(display_reason(DisplayEvent::Added(DisplayId::new(3)), &shown).is_none());
+        assert!(display_reason(DisplayEvent::Removed(DisplayId::new(3)), &shown).is_none());
     }
 
     #[gpui::test]
