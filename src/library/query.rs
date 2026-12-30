@@ -7,31 +7,44 @@ fn normalize(text: &str) -> String {
     text.to_lowercase().nfc().collect()
 }
 
+/// Die durchsuchbaren Felder eines Eintrags, schon normalisiert. Das ist der
+/// teure Teil der Suche und bleibt gleich, solange sich der Eintrag nicht ändert.
+pub struct SearchText(Vec<String>);
+
+impl SearchText {
+    pub fn new(entry: &Entry) -> SearchText {
+        let fields = [
+            Some(entry.meta.name.as_str()),
+            entry.meta.app_name.as_deref(),
+            entry.meta.window_title.as_deref(),
+        ];
+        SearchText(fields.into_iter().flatten().map(normalize).collect())
+    }
+
+    fn contains(&self, word: &str) -> bool {
+        self.0.iter().any(|field| field.contains(word))
+    }
+}
+
 /// Indizes der passenden Einträge, neueste zuerst; bei gleicher Aufnahmezeit
 /// entscheidet die Id absteigend. Jedes Wort der Suche muss in Name,
 /// App-Name oder Fenstertitel vorkommen (verschiedene Wörter dürfen in
 /// verschiedenen Feldern stehen). Eine leere Suche liefert alle Einträge.
 pub fn filter_sorted(entries: &[Entry], query: &str) -> Vec<usize> {
+    let texts: Vec<SearchText> = entries.iter().map(SearchText::new).collect();
+    filter_sorted_with(entries, &texts, query)
+}
+
+/// Wie `filter_sorted`, mit vorbereitetem Suchtext: `texts[i]` gehört zu `entries[i]`.
+pub fn filter_sorted_with(entries: &[Entry], texts: &[SearchText], query: &str) -> Vec<usize> {
+    debug_assert_eq!(entries.len(), texts.len());
     let query = normalize(query);
     let words: Vec<&str> = query.split_whitespace().collect();
 
-    let mut hits: Vec<usize> = entries
+    let mut hits: Vec<usize> = texts
         .iter()
         .enumerate()
-        .filter(|(_, entry)| {
-            if words.is_empty() {
-                return true;
-            }
-            let fields = [
-                Some(entry.meta.name.as_str()),
-                entry.meta.app_name.as_deref(),
-                entry.meta.window_title.as_deref(),
-            ];
-            let fields: Vec<String> = fields.into_iter().flatten().map(normalize).collect();
-            words
-                .iter()
-                .all(|word| fields.iter().any(|field| field.contains(word)))
-        })
+        .filter(|(_, text)| words.iter().all(|word| text.contains(word)))
         .map(|(index, _)| index)
         .collect();
 
@@ -148,6 +161,25 @@ mod tests {
             entry("b", "b", None, None, 5),
         ];
         assert_eq!(filter_sorted(&tied, ""), vec![1, 2, 0]);
+    }
+
+    #[test]
+    fn prepared_text_finds_the_same_entries() {
+        let entries = vec![
+            entry("a", "Übersicht", Some("Google Chrome"), None, 1),
+            entry("b", "zwei", None, Some("U\u{308}bersicht"), 3),
+            entry("c", "drei", Some("Vorschau"), Some("Chrome"), 2),
+        ];
+        let texts: Vec<SearchText> = entries.iter().map(SearchText::new).collect();
+        let expected = [
+            ("", vec![1, 2, 0]),
+            ("übersicht", vec![1, 0]),
+            ("CHROME", vec![2, 0]),
+        ];
+        for (query, hits) in expected {
+            assert_eq!(filter_sorted_with(&entries, &texts, query), hits);
+            assert_eq!(filter_sorted(&entries, query), hits);
+        }
     }
 
     #[test]

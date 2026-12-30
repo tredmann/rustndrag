@@ -93,6 +93,31 @@ fn open_creates_missing_root() {
 }
 
 #[test]
+fn reasons_of_broken_entries_are_german() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().to_path_buf()).unwrap();
+    std::fs::create_dir(dir.path().join("ohne")).unwrap();
+    std::fs::create_dir(dir.path().join("kaputt")).unwrap();
+    std::fs::write(dir.path().join("kaputt").join("meta.json"), "{").unwrap();
+
+    let mut reasons: Vec<_> = store
+        .load()
+        .unwrap()
+        .broken
+        .into_iter()
+        .map(|b| b.1)
+        .collect();
+    reasons.sort();
+    assert_eq!(
+        reasons,
+        [
+            "meta.json fehlt",
+            "meta.json ist ungültig (Zeile 1, Spalte 1)"
+        ]
+    );
+}
+
+#[test]
 fn broken_entries_are_reported_and_kept() {
     let tmp = tempfile::tempdir().unwrap();
     let store = Store::open(tmp.path().to_path_buf()).unwrap();

@@ -1,0 +1,349 @@
+use std::collections::HashSet;
+
+use chrono::{DateTime, Local, TimeZone};
+use gpui::{AppContext as _, Entity, TestAppContext};
+use image::RgbaImage;
+use rustndrag::library::{CaptureMode, Entry, Meta, NewEntry, Store, StoreError};
+use rustndrag::ui::{Direction, LibraryModel};
+use tempfile::TempDir;
+
+fn at(secs: i64) -> DateTime<Local> {
+    Local.timestamp_opt(1_700_000_000 + secs, 0).unwrap()
+}
+
+fn add(store: &Store, name: &str, secs: i64) -> Entry {
+    store
+        .add(NewEntry {
+            image: RgbaImage::new(4, 3),
+            meta: Meta {
+                version: 1,
+                name: name.to_string(),
+                captured_at: at(secs),
+                mode: CaptureMode::Region,
+                app_name: None,
+                window_title: None,
+                width: 4,
+                height: 3,
+                scale: 1.0,
+                extra: Default::default(),
+            },
+        })
+        .unwrap()
+}
+
+struct Fixture {
+    _dir: TempDir,
+    store: Store,
+    model: Entity<LibraryModel>,
+}
+
+/// Library mit den Einträgen `names`, der letzte ist der neueste und steht vorn.
+/// Gelöscht wird endgültig im Temp-Ordner, nie in den Papierkorb.
+fn library(names: &[&str], cx: &mut TestAppContext) -> Fixture {
+    library_with_delete(names, cx, |entry| {
+        std::fs::remove_dir_all(&entry.dir).map_err(|source| StoreError::Io {
+            path: entry.dir.clone(),
+            source,
+        })
+    })
+}
+
+fn library_with_delete(
+    names: &[&str],
+    cx: &mut TestAppContext,
+    delete: impl Fn(&Entry) -> Result<(), StoreError> + Send + Sync + 'static,
+) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().to_path_buf()).unwrap();
+    for (index, name) in names.iter().enumerate() {
+        add(&store, name, index as i64);
+    }
+    let loaded = store.load().unwrap();
+    let model = cx.new(|_| LibraryModel::new(Some(store.clone())));
+    model.update(cx, |model, cx| {
+        model.set_delete(delete);
+        model.loaded(loaded, cx);
+    });
+    Fixture {
+        _dir: dir,
+        store,
+        model,
+    }
+}
+
+impl Fixture {
+    fn visible(&self, cx: &TestAppContext) -> Vec<String> {
+        self.model.read_with(cx, |model, _| {
+            model
+                .visible()
+                .iter()
+                .map(|&index| model.entries()[index].meta.name.clone())
+                .collect()
+        })
+    }
+
+    fn selected(&self, cx: &TestAppContext) -> Vec<String> {
+        self.model.read_with(cx, |model, _| {
+            model
+                .selected()
+                .iter()
+                .map(|entry| entry.meta.name.clone())
+                .collect()
+        })
+    }
+
+    fn select(&self, name: &str, extend: bool, cx: &mut TestAppContext) {
+        self.model.update(cx, |model, cx| {
+            let entry = model.entries().iter().find(|e| e.meta.name == name);
+            let id = entry.unwrap().id.clone();
+            model.select(&id, extend, cx);
+        });
+    }
+
+    fn search(&self, query: &str, cx: &mut TestAppContext) {
+        self.model
+            .update(cx, |model, cx| model.set_query(query.to_string(), cx));
+    }
+
+    fn delete_selected(&self, cx: &mut TestAppContext) {
+        self.model
+            .update(cx, |model, cx| model.delete_selected(cx))
+            .unwrap();
+        cx.run_until_parked();
+    }
+
+    fn errors(&self, cx: &TestAppContext) -> Vec<String> {
+        self.model.read_with(cx, |model, _| {
+            model.errors().iter().map(|e| e.to_string()).collect()
+        })
+    }
+
+    fn names_on_disk(&self) -> HashSet<String> {
+        let entries = self.store.load().unwrap().entries;
+        entries.into_iter().map(|e| e.meta.name).collect()
+    }
+}
+
+#[gpui::test]
+fn new_capture_is_first_and_selected(cx: &mut TestAppContext) {
+    let library = library(&["alt", "neuer"], cx);
+    library.select("alt", false, cx);
+    let entry = add(&library.store, "aufnahme", 100);
+    library.model.update(cx, |model, cx| model.added(entry, cx));
+    assert_eq!(library.visible(cx), ["aufnahme", "neuer", "alt"]);
+    assert_eq!(library.selected(cx), ["aufnahme"]);
+}
+
+#[gpui::test]
+fn new_capture_clears_a_search_that_hides_it(cx: &mut TestAppContext) {
+    let library = library(&["xyz", "abc"], cx);
+    library.search("xyz", cx);
+    assert_eq!(library.visible(cx), ["xyz"]);
+    let entry = add(&library.store, "aufnahme", 100);
+    library.model.update(cx, |model, cx| model.added(entry, cx));
+    assert_eq!(
+        library.model.read_with(cx, |m, _| m.query().to_string()),
+        ""
+    );
+    assert_eq!(library.visible(cx), ["aufnahme", "abc", "xyz"]);
+}
+
+#[gpui::test]
+fn selection_drops_hidden_entries(cx: &mut TestAppContext) {
+    let library = library(&["karte", "hotel", "hotel 2"], cx);
+    library.select("karte", false, cx);
+    library.select("hotel", true, cx);
+    assert_eq!(library.selected(cx), ["hotel", "karte"]);
+    library.search("hotel", cx);
+    assert_eq!(library.selected(cx), ["hotel"]);
+
+    library.delete_selected(cx);
+    library.search("", cx);
+    assert_eq!(library.visible(cx), ["hotel 2", "karte"]);
+    let expected = ["hotel 2", "karte"].map(String::from);
+    assert_eq!(library.names_on_disk(), HashSet::from(expected));
+}
+
+#[gpui::test]
+fn failed_rename_keeps_old_name(cx: &mut TestAppContext) {
+    let library = library(&["karte"], cx);
+    library.select("karte", false, cx);
+    let result = library
+        .model
+        .update(cx, |model, cx| model.rename_selected("  ", cx));
+    assert!(matches!(result, Err(StoreError::EmptyName)));
+    cx.run_until_parked();
+    assert_eq!(library.visible(cx), ["karte"]);
+    assert_eq!(
+        library.names_on_disk(),
+        HashSet::from(["karte".to_string()])
+    );
+}
+
+#[gpui::test]
+fn failed_deletion_keeps_the_entry_and_reports_why(cx: &mut TestAppContext) {
+    let library = library_with_delete(&["a", "b", "c", "d"], cx, |entry| {
+        if entry.meta.name == "c" {
+            return Err(StoreError::Io {
+                path: entry.dir.clone(),
+                source: std::io::ErrorKind::PermissionDenied.into(),
+            });
+        }
+        std::fs::remove_dir_all(&entry.dir).unwrap();
+        Ok(())
+    });
+    library.select("d", false, cx);
+    library.select("c", true, cx);
+    library.select("b", true, cx);
+    library.delete_selected(cx);
+
+    assert_eq!(library.visible(cx), ["c", "a"]);
+    let expected = ["a", "c"].map(String::from);
+    assert_eq!(library.names_on_disk(), HashSet::from(expected));
+    let errors = library.errors(cx);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("„c“ konnte nicht gelöscht werden: Zugriff verweigert"),
+        "{errors:?}"
+    );
+}
+
+#[gpui::test]
+fn deleting_selects_a_neighbour(cx: &mut TestAppContext) {
+    let library = library(&["a", "b", "c", "d"], cx);
+    // Mitte: der nächste Eintrag rückt nach.
+    library.select("c", false, cx);
+    library.delete_selected(cx);
+    assert_eq!(library.visible(cx), ["d", "b", "a"]);
+    assert_eq!(library.selected(cx), ["b"]);
+    // Ende: der vorherige.
+    library.select("a", false, cx);
+    library.delete_selected(cx);
+    assert_eq!(library.selected(cx), ["b"]);
+    // Mehrere bis auf keinen.
+    library.select("d", true, cx);
+    library.delete_selected(cx);
+    assert!(library.visible(cx).is_empty());
+    assert!(library.selected(cx).is_empty());
+}
+
+#[gpui::test]
+fn selection_changed_during_deletion_is_kept(cx: &mut TestAppContext) {
+    let library = library(&["a", "b", "c"], cx);
+    library.select("c", false, cx);
+    library
+        .model
+        .update(cx, |model, cx| model.delete_selected(cx))
+        .unwrap();
+    library.select("a", false, cx);
+    cx.run_until_parked();
+    assert_eq!(library.visible(cx), ["b", "a"]);
+    assert_eq!(library.selected(cx), ["a"]);
+}
+
+/// Ein vor dem Löschen gelesener Stand bringt den Eintrag nicht zurück.
+#[gpui::test]
+fn deletion_during_loading_stays_deleted(cx: &mut TestAppContext) {
+    let library = library(&["a", "b"], cx);
+    let stale = library.store.load().unwrap();
+    library
+        .model
+        .update(cx, |model, cx| model.begin_loading(cx));
+    library.select("b", false, cx);
+    library.delete_selected(cx);
+    let fresh = add(&library.store, "neu", 50);
+    library.model.update(cx, |model, cx| {
+        model.added(fresh, cx);
+        model.loaded(stale, cx);
+    });
+    assert_eq!(library.visible(cx), ["neu", "a"]);
+    assert_eq!(library.selected(cx), ["neu"]);
+}
+
+#[gpui::test]
+fn rename_is_written_and_shown(cx: &mut TestAppContext) {
+    let library = library(&["karte"], cx);
+    library.select("karte", false, cx);
+    library
+        .model
+        .update(cx, |model, cx| {
+            model.rename_selected("erst", cx)?;
+            model.rename_selected(" Plan ", cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(library.visible(cx), ["Plan"]);
+    assert_eq!(library.selected(cx), ["Plan"]);
+    assert_eq!(library.names_on_disk(), HashSet::from(["Plan".to_string()]));
+}
+
+#[gpui::test]
+fn search_uses_the_new_name_after_renaming(cx: &mut TestAppContext) {
+    let library = library(&["a", "b"], cx);
+    library.select("a", false, cx);
+    library
+        .model
+        .update(cx, |model, cx| model.rename_selected("Rechnung", cx))
+        .unwrap();
+    cx.run_until_parked();
+
+    library.search("rechn", cx);
+    assert_eq!(library.visible(cx), ["Rechnung"]);
+    library.search("a", cx);
+    assert!(library.visible(cx).is_empty());
+}
+
+#[gpui::test]
+fn rename_that_cannot_be_written_keeps_the_old_name(cx: &mut TestAppContext) {
+    let library = library(&["karte"], cx);
+    library.select("karte", false, cx);
+    let dir = library
+        .model
+        .read_with(cx, |model, _| model.entries()[0].dir.clone());
+    std::fs::remove_dir_all(dir).unwrap();
+    library
+        .model
+        .update(cx, |model, cx| model.rename_selected("Plan", cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(library.visible(cx), ["karte"]);
+    let errors = library.errors(cx);
+    assert!(
+        errors[0].starts_with("Umbenennen fehlgeschlagen: Datei oder Ordner nicht gefunden"),
+        "{errors:?}"
+    );
+}
+
+#[gpui::test]
+fn arrows_move_through_the_grid(cx: &mut TestAppContext) {
+    // Anzeige in zwei Spalten: e d / c b / a
+    let library = library(&["a", "b", "c", "d", "e"], cx);
+    let mut press = |direction, expected: &str| {
+        library
+            .model
+            .update(cx, |model, cx| model.move_selection(direction, 2, cx));
+        assert_eq!(library.selected(cx), [expected], "{direction:?}");
+    };
+    press(Direction::Down, "e");
+    press(Direction::Up, "e");
+    press(Direction::Left, "e");
+    press(Direction::Right, "d");
+    press(Direction::Down, "b");
+    // Unter „b“ liegt nichts mehr, der Schritt endet auf dem letzten Bild.
+    press(Direction::Down, "a");
+    press(Direction::Down, "a");
+    press(Direction::Right, "a");
+    press(Direction::Up, "c");
+}
+
+#[gpui::test]
+fn extending_toggles_an_entry(cx: &mut TestAppContext) {
+    let library = library(&["a", "b", "c"], cx);
+    library.select("a", false, cx);
+    library.select("c", true, cx);
+    assert_eq!(library.selected(cx), ["c", "a"]);
+    library.select("a", true, cx);
+    assert_eq!(library.selected(cx), ["c"]);
+    library.select("b", false, cx);
+    assert_eq!(library.selected(cx), ["b"]);
+}

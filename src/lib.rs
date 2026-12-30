@@ -6,3 +6,4 @@ pub mod overlay;
 mod platform;
 pub mod settings;
 pub mod thumbs;
+pub mod ui;

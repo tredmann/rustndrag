@@ -1,29 +1,24 @@
-use gpui::{App, Bounds, WindowBounds, WindowOptions, div, prelude::*, px, size};
+use std::process::ExitCode;
+use std::sync::Arc;
 
-struct Leer;
+use rustndrag::capture::macos::MacBackend;
+use rustndrag::ui::{self, AppState, Paths};
 
-impl Render for Leer {
-    fn render(&mut self, _window: &mut gpui::Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full()
-    }
-}
-
-fn main() {
-    gpui_platform::application().run(|cx: &mut App| {
-        gpui_component::init(cx);
-        let bounds = Bounds::centered(None, size(px(480.), px(320.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(gpui::TitlebarOptions {
-                    title: Some("Rustndrag".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            |_, cx| cx.new(|_| Leer),
-        )
-        .detach();
-        cx.activate(true);
+fn main() -> ExitCode {
+    let paths = match Paths::from_env() {
+        Ok(paths) => paths,
+        Err(err) => {
+            eprintln!("{err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let app = gpui_platform::application();
+    app.on_reopen(|cx| {
+        // Vor dem Ende des Starts gibt es noch nichts zu zeigen.
+        if cx.has_global::<AppState>() {
+            AppState::show_library(cx);
+        }
     });
+    app.run(|cx| ui::launch(paths, Arc::new(MacBackend::new()), cx));
+    ExitCode::SUCCESS
 }

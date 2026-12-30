@@ -129,12 +129,14 @@ impl Store {
 
 fn read_entry(id: String, dir: PathBuf) -> Result<Entry, String> {
     let meta_path = dir.join(META_FILE);
-    let bytes = fs::read(&meta_path).map_err(|e| format!("{META_FILE} nicht lesbar: {e}"))?;
-    let meta: Meta =
-        serde_json::from_slice(&bytes).map_err(|e| format!("{META_FILE} ungültig: {e}"))?;
+    let bytes = fs::read(&meta_path).map_err(|e| unreadable(META_FILE, &e))?;
+    let meta: Meta = serde_json::from_slice(&bytes).map_err(|e| {
+        let (line, column) = (e.line(), e.column());
+        format!("{META_FILE} ist ungültig (Zeile {line}, Spalte {column})")
+    })?;
     let original = dir.join(ORIGINAL_FILE);
     let file_size = fs::metadata(&original)
-        .map_err(|e| format!("{ORIGINAL_FILE} nicht lesbar: {e}"))?
+        .map_err(|e| unreadable(ORIGINAL_FILE, &e))?
         .len();
     Ok(Entry {
         id,
@@ -142,6 +144,15 @@ fn read_entry(id: String, dir: PathBuf) -> Result<Entry, String> {
         meta,
         file_size,
     })
+}
+
+/// Der Grund steht so im Library-Fenster.
+fn unreadable(file: &str, err: &io::Error) -> String {
+    match err.kind() {
+        io::ErrorKind::NotFound => format!("{file} fehlt"),
+        io::ErrorKind::PermissionDenied => format!("{file} nicht lesbar: Zugriff verweigert"),
+        _ => format!("{file} nicht lesbar: {err}"),
+    }
 }
 
 /// `YYYYMMDD-HHMMSS-mmm` plus vier zufällige Hex-Zeichen.
