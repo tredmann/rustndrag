@@ -23,7 +23,7 @@ use super::model::LibraryModel;
 use super::strings;
 use crate::capture::{CaptureBackend, CaptureError, CaptureFlow, Frozen, Selection};
 use crate::library::{CaptureMode, Entry, Store, StoreError};
-use crate::overlay::{OverlayMode, run_overlay};
+use crate::overlay::{OverlayMode, PreviewLoader, preview_loader, run_overlay};
 use crate::settings::{self, AfterCapture, Settings};
 use crate::{output, platform, thumbs};
 
@@ -245,12 +245,13 @@ impl AppState {
                 return;
             }
         };
+        let previews = preview_loader(state.backend.clone());
         let jobs = AppState::jobs(cx);
         let Some(job) = jobs.start(Job::Capture) else {
             return;
         };
         cx.spawn(async move |cx| {
-            let result = capture(flow, mode, settings, &jobs, cx).await;
+            let result = capture(flow, mode, settings, previews, &jobs, cx).await;
             cx.update(|cx| AppState::capture_ended(mode, result, job, cx));
         })
         .detach();
@@ -525,6 +526,7 @@ async fn capture(
     flow: Arc<CaptureFlow>,
     mode: CaptureMode,
     settings: Settings,
+    previews: PreviewLoader,
     jobs: &Jobs,
     cx: &mut AsyncApp,
 ) -> Result<Vec<Entry>, CaptureError> {
@@ -549,7 +551,7 @@ async fn capture(
     let (frozen, selection) = if jobs.is_closed() {
         (frozen, Selection::Cancelled)
     } else {
-        let overlay = cx.update(|cx| run_overlay(frozen, overlay_mode, &settings, cx));
+        let overlay = cx.update(|cx| run_overlay(frozen, overlay_mode, &settings, previews, cx));
         match select(overlay, pin!(jobs.closed())).await {
             Either::Left((ended, _)) => ended,
             Either::Right(((), overlay)) => {

@@ -65,7 +65,7 @@ Am wichtigsten sind dem Nutzer [N]:
 1. Die eigenen Fenster verschwinden, alle Monitore werden aufgenommen.
 2. Pro Monitor liegt das Standbild abgedunkelt über allem, mit Fadenkreuz.
 3. Bereich: aufziehen. Der gewählte Teil ist hell, die Maße in Pixeln stehen daneben. Loslassen nimmt auf. Eine Auswahl bleibt auf einem Monitor [E].
-4. Fenster: Das Fenster unter dem Mauszeiger wird hervorgehoben, ein Klick nimmt es auf. Es wird einzeln aufgenommen, verdeckte Teile sind also vollständig enthalten. Die Aufnahme entsteht beim Klick und darf vom Standbild leicht abweichen [E].
+4. Fenster: Das Fenster unter dem Mauszeiger wird hervorgehoben, ein Klick nimmt es auf. Es wird einzeln aufgenommen, verdeckte Teile sind also vollständig enthalten. Die Aufnahme entsteht beim Klick und darf vom Standbild leicht abweichen [E]. Ruht der Mauszeiger kurz auf einem Fenster, erscheint es in der Auswahl vollständig vorn, auch wenn andere es verdecken [N]. Das ist nur Anzeige: Die echten Fenster bleiben, wo sie sind, und ein Klick trifft immer das Fenster, das dort wirklich vorn liegt [E].
 5. Esc bricht jederzeit ab, ohne Eintrag in der Library.
 
 **Bildschirm** nimmt den Monitor unter dem Mauszeiger auf. Optional alle Monitore, dann ein Eintrag pro Monitor [E].

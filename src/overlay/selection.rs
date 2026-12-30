@@ -23,6 +23,16 @@ enum Press {
     },
 }
 
+/// Lage eines Fensters auf einem Monitor, relativ zu dessen linker oberer Ecke.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowPart {
+    pub id: u32,
+    /// Das ganze Fenster, auch jenseits des Monitors.
+    pub frame: RectF,
+    /// Der Teil auf dem Monitor.
+    pub visible: RectF,
+}
+
 #[derive(Debug)]
 pub struct SelectionState {
     mode: OverlayMode,
@@ -103,23 +113,43 @@ impl SelectionState {
                 .region()
                 .filter(|(start, rect)| start.id == display && rect.w > 0. && rect.h > 0.)
                 .map(|(_, rect)| rect),
-            OverlayMode::Window => {
-                let frame = self.display(display)?.frame;
-                let visible = self.window_under_pointer()?.frame.intersect(&frame)?;
-                let origin = global_to_display(
-                    PointF {
-                        x: visible.x,
-                        y: visible.y,
-                    },
-                    frame,
-                );
-                Some(RectF {
-                    x: origin.x,
-                    y: origin.y,
-                    ..visible
-                })
-            }
+            OverlayMode::Window => self.window_part(display).map(|part| part.visible),
         }
+    }
+
+    /// Das Fenster unter dem Mauszeiger, im Fenstermodus.
+    pub fn hovered_window(&self) -> Option<u32> {
+        (self.mode == OverlayMode::Window)
+            .then(|| self.window_under_pointer())
+            .flatten()
+            .map(|window| window.id)
+    }
+
+    /// Wo das Fenster unter dem Mauszeiger auf `display` liegt. `None`, wenn es
+    /// dort nicht hinreicht.
+    pub fn window_part(&self, display: u32) -> Option<WindowPart> {
+        let id = self.hovered_window()?;
+        let window = self.window_under_pointer()?.frame;
+        let frame = self.display(display)?.frame;
+        let local = |rect: RectF| {
+            let origin = global_to_display(
+                PointF {
+                    x: rect.x,
+                    y: rect.y,
+                },
+                frame,
+            );
+            RectF {
+                x: origin.x,
+                y: origin.y,
+                ..rect
+            }
+        };
+        Some(WindowPart {
+            id,
+            frame: local(window),
+            visible: local(window.intersect(&frame)?),
+        })
     }
 
     /// Maße der Auswahl in Pixeln, sobald sie groß genug für eine Aufnahme ist.
@@ -320,6 +350,23 @@ mod tests {
         state.mouse_move(MAIN, p(20., 60.));
         assert_eq!(state.highlight(MAIN), Some(rect(0., 50., 200., 200.)));
         assert_eq!(state.highlight(LEFT), Some(rect(1820., 250., 100., 200.)));
+        // Das Fensterbild liegt auf jedem Monitor am ganzen Rahmen an.
+        assert_eq!(
+            state.window_part(LEFT),
+            Some(WindowPart {
+                id: 7,
+                frame: rect(1820., 250., 300., 200.),
+                visible: rect(1820., 250., 100., 200.),
+            })
+        );
+        assert_eq!(
+            state.window_part(MAIN),
+            Some(WindowPart {
+                id: 7,
+                frame: rect(-100., 50., 300., 200.),
+                visible: rect(0., 50., 200., 200.),
+            })
+        );
     }
 
     #[test]

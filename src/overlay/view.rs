@@ -12,7 +12,8 @@ use gpui::{
 };
 
 use super::Session;
-use super::selection::SelectionState;
+use super::preview::Previews;
+use super::selection::{SelectionState, WindowPart};
 use crate::geometry::{PointF, RectF};
 
 /// Deckkraft der Abdunkelung außerhalb der Auswahl.
@@ -29,6 +30,7 @@ pub(super) struct OverlayView {
     pub dim: bool,
     pub crosshair: bool,
     pub state: Entity<SelectionState>,
+    pub previews: Entity<Previews>,
     pub session: Rc<Session>,
 }
 
@@ -36,10 +38,15 @@ impl Render for OverlayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.read(cx);
         let label = state.size_label().zip(state.drag_point(self.display));
+        let front = state.window_part(self.display).and_then(|part| {
+            let image = self.previews.read(cx).image(part.id)?;
+            Some((part, image.clone()))
+        });
         let picture = Picture {
             image: self.image.clone(),
             dim: self.dim,
             highlight: state.highlight(self.display),
+            front,
             crosshair: state
                 .crosshair(self.display)
                 .filter(|_| self.crosshair)
@@ -86,7 +93,39 @@ struct Picture {
     image: Option<Arc<RenderImage>>,
     dim: bool,
     highlight: Option<RectF>,
+    /// Das Fenster unter dem Mauszeiger, sobald sein Bild geladen ist.
+    front: Option<(WindowPart, Arc<RenderImage>)>,
     crosshair: Option<Point<Pixels>>,
+}
+
+/// Was über dem Standbild liegt, in Malreihenfolge.
+#[derive(Debug, PartialEq)]
+struct Layers {
+    dimmed: Vec<Bounds<Pixels>>,
+    /// Ausschnitt und ganzer Rahmen des Fensterbilds.
+    front: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
+    outline: Option<Bounds<Pixels>>,
+}
+
+/// Ohne Fensterbild bleibt `highlight` hell. Mit Fensterbild ist alles darunter
+/// dunkel, sonst schienen durch seine runden Ecken helle Reste des Standbilds.
+fn layers(
+    bounds: Bounds<Pixels>,
+    dim: bool,
+    highlight: Option<RectF>,
+    front: Option<WindowPart>,
+) -> Layers {
+    let outline = highlight.map(to_bounds);
+    let dimmed = match outline {
+        _ if !dim => Vec::new(),
+        Some(hole) if front.is_none() => around(bounds, hole).to_vec(),
+        _ => vec![bounds],
+    };
+    Layers {
+        dimmed,
+        front: front.map(|part| (to_bounds(part.visible), to_bounds(part.frame))),
+        outline,
+    }
 }
 
 impl Picture {
@@ -97,24 +136,18 @@ impl Picture {
         {
             eprintln!("Standbild konnte nicht gezeichnet werden: {err:#}");
         }
-        let highlight = self.highlight.map(|r| {
-            Bounds::new(
-                point(px(r.x as f32), px(r.y as f32)),
-                size(px(r.w as f32), px(r.h as f32)),
-            )
-        });
-        if self.dim {
-            let shade = black().opacity(DIM_OPACITY);
-            match highlight {
-                Some(hole) => {
-                    for band in around(bounds, hole) {
-                        window.paint_quad(fill(band, shade));
-                    }
-                }
-                None => window.paint_quad(fill(bounds, shade)),
-            }
+        let (part, front_image) = self.front.unzip();
+        let layers = layers(bounds, self.dim, self.highlight, part);
+        for area in layers.dimmed {
+            window.paint_quad(fill(area, black().opacity(DIM_OPACITY)));
         }
-        if let Some(hole) = highlight {
+        if let Some(((visible, frame), image)) = layers.front.zip(front_image)
+            && let Err(err) =
+                window.paint_image(visible, frame, Corners::default(), image, 0, false)
+        {
+            eprintln!("Fensterbild konnte nicht gezeichnet werden: {err:#}");
+        }
+        if let Some(hole) = layers.outline {
             // Heller Rahmen in dunklem, damit er auf jedem Untergrund auffällt.
             paint_frame(hole.dilate(px(2.)), black().opacity(0.5), window);
             paint_frame(hole.dilate(px(1.)), white(), window);
@@ -248,6 +281,71 @@ pub(super) fn to_point(p: Point<Pixels>) -> PointF {
     }
 }
 
+fn to_bounds(r: RectF) -> Bounds<Pixels> {
+    Bounds::new(
+        point(px(r.x as f32), px(r.y as f32)),
+        size(px(r.w as f32), px(r.h as f32)),
+    )
+}
+
 fn to_pixels(p: PointF) -> Point<Pixels> {
     point(px(p.x as f32), px(p.y as f32))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x: f64, y: f64, w: f64, h: f64) -> RectF {
+        RectF { x, y, w, h }
+    }
+
+    /// Ein Fenster, das links über den Monitor hinausragt.
+    fn part() -> WindowPart {
+        WindowPart {
+            id: 7,
+            frame: rect(-100., 50., 300., 200.),
+            visible: rect(0., 50., 200., 200.),
+        }
+    }
+
+    fn screen() -> Bounds<Pixels> {
+        to_bounds(rect(0., 0., 1000., 800.))
+    }
+
+    #[test]
+    fn highlight_stays_bright_until_the_window_image_is_there() {
+        let visible = part().visible;
+        let layers = layers(screen(), true, Some(visible), None);
+        assert_eq!(layers.dimmed, around(screen(), to_bounds(visible)));
+        assert_eq!(layers.front, None);
+        assert_eq!(layers.outline, Some(to_bounds(visible)));
+    }
+
+    #[test]
+    fn window_image_lies_clipped_on_the_dimmed_screen() {
+        let layers = layers(screen(), true, Some(part().visible), Some(part()));
+        assert_eq!(layers.dimmed, [screen()]);
+        assert_eq!(
+            layers.front,
+            Some((to_bounds(part().visible), to_bounds(part().frame)))
+        );
+        assert_eq!(layers.outline, Some(to_bounds(part().visible)));
+    }
+
+    #[test]
+    fn without_dimming_nothing_is_dimmed() {
+        for front in [None, Some(part())] {
+            let layers = layers(screen(), false, Some(part().visible), front);
+            assert_eq!(layers.dimmed, []);
+            assert_eq!(layers.front.is_some(), front.is_some());
+        }
+    }
+
+    #[test]
+    fn everything_is_dimmed_without_a_highlight() {
+        let layers = layers(screen(), true, None, None);
+        assert_eq!(layers.dimmed, [screen()]);
+        assert_eq!(layers.outline, None);
+    }
 }

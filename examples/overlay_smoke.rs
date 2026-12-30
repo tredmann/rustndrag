@@ -2,6 +2,9 @@
 //! der Auswahl, mit Esc oder Rechtsklick, und spätestens nach 20 Sekunden.
 //! Speichert nichts. Ohne `--real` entsteht auch keine Aufnahme.
 //!
+//! Mit `--window` erscheint das Fenster unter dem Mauszeiger nach kurzer Ruhe
+//! vollständig vorn. Ohne `--real` verdeckt das rote das blaue zum Teil.
+//!
 //!     PATH=$HOME/.cargo/bin:$PATH cargo run --release --example overlay_smoke -- [Schalter]
 //!
 //!     --real          echtes Standbild statt erzeugter Bilder
@@ -13,16 +16,23 @@ use std::process::{ExitCode, exit};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures::FutureExt as _;
 use gpui::{App, AsyncApp};
-use image::{Rgba, RgbaImage};
+use image::{Rgba, RgbaImage, imageops};
 use rustndrag::capture::macos::MacBackend;
-use rustndrag::capture::{CaptureFlow, DisplayInfo, Frozen, FrozenDisplay, WindowInfo};
+use rustndrag::capture::{
+    CaptureError, CaptureFlow, DisplayInfo, Frozen, FrozenDisplay, WindowInfo,
+};
 use rustndrag::geometry::RectF;
 use rustndrag::library::Store;
-use rustndrag::overlay::{OverlayMode, run_overlay};
+use rustndrag::overlay::{OverlayMode, PreviewLoader, preview_loader, run_overlay};
 use rustndrag::settings::Settings;
 
 const TIME_LIMIT: Duration = Duration::from_secs(20);
+/// Pixel pro Punkt der erzeugten Bilder.
+const SCALE: f32 = 2.0;
+/// So lange braucht ein erzeugtes Fensterbild, ungefähr wie eine echte Aufnahme.
+const PREVIEW_TIME: Duration = Duration::from_millis(100);
 
 fn main() -> ExitCode {
     let mut real = false;
@@ -68,6 +78,10 @@ async fn run(
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
     let generated = (!real).then(|| cx.update(|cx| generated(cx)));
+    let previews = match &generated {
+        Some(frozen) => generated_previews(&frozen.windows),
+        None => preview_loader(Arc::new(MacBackend::new())),
+    };
     let trigger = Instant::now();
     let frozen = match generated {
         Some(frozen) => frozen,
@@ -80,7 +94,7 @@ async fn run(
     };
     println!("Standbild fertig: {} ms", trigger.elapsed().as_millis());
 
-    let task = cx.update(|cx| run_overlay(frozen, mode, &settings, cx));
+    let task = cx.update(|cx| run_overlay(frozen, mode, &settings, previews, cx));
     cx.spawn(async move |cx| report_first_frame(trigger, cx).await)
         .detach();
     let (_, selection) = task.await;
@@ -141,17 +155,13 @@ fn generated(cx: &App) -> Frozen {
             h: f64::from(size.height.as_f32()),
         };
         left += frame.w;
-        let scale = 2.0;
         displays.push(FrozenDisplay {
             info: DisplayInfo {
                 id: u64::from(display.id()) as u32,
                 frame,
-                scale,
+                scale: SCALE,
             },
-            image: Arc::new(pattern(
-                (frame.w * f64::from(scale)) as u32,
-                (frame.h * f64::from(scale)) as u32,
-            )),
+            image: Arc::new(pattern(pixels(frame.w), pixels(frame.h), 160)),
         });
         // Vorderstes zuerst: klein über groß, das zweite ragt über den rechten Rand.
         for (x, y, w, h) in [(0.2, 0.2, 0.3, 0.3), (0.4, 0.3, 0.7, 0.5)] {
@@ -168,16 +178,53 @@ fn generated(cx: &App) -> Frozen {
             });
         }
     }
+    // Hinterstes zuerst, damit das vordere verdeckt wie auf einem echten Bildschirm.
+    for display in &mut displays {
+        let image = Arc::make_mut(&mut display.image);
+        for window in windows.iter().rev() {
+            let x = (window.frame.x - display.info.frame.x) * f64::from(SCALE);
+            let y = (window.frame.y - display.info.frame.y) * f64::from(SCALE);
+            imageops::replace(image, &window_picture(window), x as i64, y as i64);
+        }
+    }
     Frozen { displays, windows }
 }
 
+fn generated_previews(windows: &[WindowInfo]) -> PreviewLoader {
+    let windows = windows.to_vec();
+    Arc::new(move |id| {
+        let window = windows.iter().find(|w| w.id == id).cloned();
+        async move {
+            std::thread::sleep(PREVIEW_TIME);
+            window
+                .map(|window| window_picture(&window))
+                .ok_or(CaptureError::WindowGone)
+        }
+        .boxed()
+    })
+}
+
+/// Rot für die vorderen, blau für die hinteren Fenster, mit Linien.
+fn window_picture(window: &WindowInfo) -> RgbaImage {
+    let mut image = pattern(pixels(window.frame.w), pixels(window.frame.h), 60);
+    let main = if window.id % 2 == 1 { 0 } else { 2 };
+    for pixel in image.pixels_mut() {
+        pixel.0[main] = 230;
+    }
+    image
+}
+
+fn pixels(points: f64) -> u32 {
+    (points * f64::from(SCALE)) as u32
+}
+
 /// Farbverlauf mit Linien alle 100 Pixel, damit ein Versatz sofort auffällt.
-fn pattern(width: u32, height: u32) -> RgbaImage {
+fn pattern(width: u32, height: u32, blue: u8) -> RgbaImage {
     RgbaImage::from_fn(width, height, |x, y| {
         if x % 100 < 2 || y % 100 < 2 {
             Rgba([255, 255, 255, 255])
         } else {
-            Rgba([(x * 255 / width) as u8, (y * 255 / height) as u8, 160, 255])
+            Rgba([(x * 255 / width) as u8, (y * 255 / height) as u8, blue, 255])
         }
     })
 }
