@@ -1,0 +1,73 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use anyhow::Context;
+use image::imageops::FilterType;
+
+use crate::library::Entry;
+
+const MAX_EDGE: u32 = 512;
+const THUMBS_DIR: &str = "thumbs";
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Vorschaubild unter `<cache>/thumbs/<id>.png`, längste Kante höchstens 512
+/// Pixel, Seitenverhältnis erhalten, nie vergrößert. Ein vorhandenes Bild wird
+/// zurückgegeben, ohne das Original zu dekodieren: Originale ändern sich nie.
+/// Parallele Aufrufe sind sicher, weil erst fertig geschrieben und dann
+/// umbenannt wird.
+pub fn thumbnail(entry: &Entry, cache: &Path) -> anyhow::Result<PathBuf> {
+    let dir = cache.join(THUMBS_DIR);
+    let target = dir.join(format!("{}.png", entry.id));
+    if target.is_file() {
+        return Ok(target);
+    }
+    fs::create_dir_all(&dir).with_context(|| format!("{} anlegen", dir.display()))?;
+
+    let original = entry.original_path();
+    let image = image::open(&original).with_context(|| format!("{} lesen", original.display()))?;
+    let (width, height) = fit(image.width(), image.height());
+    let image = if (width, height) == (image.width(), image.height()) {
+        image
+    } else {
+        image.resize_exact(width, height, FilterType::Lanczos3)
+    };
+
+    let tmp = dir.join(format!(
+        ".{}.{}.{}.tmp",
+        entry.id,
+        std::process::id(),
+        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let written = image
+        .save_with_format(&tmp, image::ImageFormat::Png)
+        .with_context(|| format!("{} schreiben", tmp.display()))
+        .and_then(|()| {
+            fs::rename(&tmp, &target).with_context(|| format!("{} umbenennen", tmp.display()))
+        });
+    if let Err(err) = written {
+        // Der ursprüngliche Fehler bleibt der, der zurückgegeben wird.
+        if let Err(cleanup) = fs::remove_file(&tmp)
+            && cleanup.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("Temp-Datei {} nicht entfernt: {cleanup}", tmp.display());
+        }
+        return Err(err);
+    }
+    Ok(target)
+}
+
+/// Zielmaße: längste Kante höchstens `MAX_EDGE`, keine Kante unter 1 Pixel.
+fn fit(width: u32, height: u32) -> (u32, u32) {
+    let longest = width.max(height);
+    if longest <= MAX_EDGE {
+        return (width, height);
+    }
+    let scale = |edge: u32| {
+        let scaled =
+            (u64::from(edge) * u64::from(MAX_EDGE) + u64::from(longest) / 2) / u64::from(longest);
+        (scaled as u32).max(1)
+    };
+    (scale(width), scale(height))
+}

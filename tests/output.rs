@@ -1,0 +1,224 @@
+use std::fs::{self, File};
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+use chrono::Local;
+use image::{Rgba, RgbaImage};
+use rustndrag::library::{CaptureMode, Entry, Meta, NewEntry, Store};
+use rustndrag::output::{cleanup_drag_files, prepare_drag_file, safe_file_name};
+use rustndrag::thumbs::thumbnail;
+use serde_json::Map;
+
+fn add_entry(store: &Store, name: &str, width: u32, height: u32) -> Entry {
+    let image = RgbaImage::from_fn(width, height, |x, y| {
+        Rgba([(x % 251) as u8, (y % 241) as u8, 90, 255])
+    });
+    let meta = Meta {
+        version: 1,
+        name: name.to_string(),
+        captured_at: Local::now(),
+        mode: CaptureMode::Region,
+        app_name: None,
+        window_title: None,
+        width: 0,
+        height: 0,
+        scale: 2.0,
+        extra: Map::new(),
+    };
+    store.add(NewEntry { image, meta }).unwrap()
+}
+
+fn set_age(path: &Path, age: Duration) {
+    File::open(path)
+        .unwrap()
+        .set_modified(SystemTime::now() - age)
+        .unwrap();
+}
+
+fn dimensions(path: &Path) -> (u32, u32) {
+    image::image_dimensions(path).unwrap()
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn file_names_are_safe() {
+    assert_eq!(safe_file_name("Rechnung 12/2026"), "Rechnung 12-2026");
+    assert_eq!(safe_file_name("a:b"), "a-b");
+    assert_eq!(safe_file_name(".versteckt"), "versteckt");
+    assert_eq!(safe_file_name("  "), "screenshot");
+    assert_eq!(safe_file_name("Übersicht 🎉"), "Übersicht 🎉");
+    assert!(safe_file_name(&"ü".repeat(400)).len() <= 200);
+}
+
+#[test]
+fn control_characters_and_trimming() {
+    assert_eq!(safe_file_name("a\nb\0c"), "a b c");
+    assert_eq!(safe_file_name("\n.. . name \t"), "name");
+    assert_eq!(safe_file_name("..."), "screenshot");
+    assert_eq!(safe_file_name("\0\n"), "screenshot");
+    // Der Schnitt bei 200 Bytes darf kein Leerzeichen am Ende hinterlassen.
+    let name = format!("{} b", "a".repeat(199));
+    assert_eq!(safe_file_name(&name), "a".repeat(199));
+    let long = "ü".repeat(400);
+    assert_eq!(safe_file_name(&long), "ü".repeat(100));
+}
+
+#[test]
+fn drag_file_has_entry_name_and_same_bytes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().join("lib")).unwrap();
+    let entry = add_entry(&store, "Rechnung 12/2026", 20, 10);
+    // Ein Klon auf APFS würde den alten Zeitstempel behalten.
+    set_age(&entry.original_path(), Duration::from_secs(7 * 24 * 3600));
+    let cache = tmp.path().join("cache");
+
+    let path = prepare_drag_file(&entry, &cache).unwrap();
+
+    assert_eq!(
+        path,
+        cache
+            .join("drag")
+            .join(&entry.id)
+            .join("Rechnung 12-2026.png")
+    );
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        fs::read(entry.original_path()).unwrap()
+    );
+    let age = SystemTime::now()
+        .duration_since(fs::metadata(&path).unwrap().modified().unwrap())
+        .unwrap();
+    assert!(age < Duration::from_secs(60), "Zeitstempel ist {age:?} alt");
+    // Das Original bleibt unberührt, meta.json wird nie exportiert.
+    let original_age = SystemTime::now()
+        .duration_since(
+            fs::metadata(entry.original_path())
+                .unwrap()
+                .modified()
+                .unwrap(),
+        )
+        .unwrap();
+    assert!(original_age > Duration::from_secs(24 * 3600));
+    assert_eq!(names_in(path.parent().unwrap()), ["Rechnung 12-2026.png"]);
+}
+
+#[test]
+fn renamed_entry_replaces_old_drag_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().join("lib")).unwrap();
+    let mut entry = add_entry(&store, "alt", 8, 8);
+    let cache = tmp.path().join("cache");
+    let old = prepare_drag_file(&entry, &cache).unwrap();
+
+    store.rename(&mut entry, "neu").unwrap();
+    let new = prepare_drag_file(&entry, &cache).unwrap();
+
+    assert!(!old.exists());
+    assert_eq!(new.file_name().unwrap(), "neu.png");
+    assert_eq!(names_in(new.parent().unwrap()), ["neu.png"]);
+}
+
+#[test]
+fn thumbnail_keeps_aspect_ratio() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().join("lib")).unwrap();
+    let entry = add_entry(&store, "gross", 2000, 1000);
+    let cache = tmp.path().join("cache");
+
+    let path = thumbnail(&entry, &cache).unwrap();
+
+    assert_eq!(path, cache.join("thumbs").join(format!("{}.png", entry.id)));
+    assert_eq!(dimensions(&path), (512, 256));
+    assert_eq!(names_in(path.parent().unwrap()).len(), 1);
+}
+
+#[test]
+fn small_images_are_not_upscaled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().join("lib")).unwrap();
+    let entry = add_entry(&store, "klein", 40, 30);
+
+    let path = thumbnail(&entry, &tmp.path().join("cache")).unwrap();
+
+    assert_eq!(dimensions(&path), (40, 30));
+}
+
+#[test]
+fn extreme_aspect_ratio_keeps_one_pixel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().join("lib")).unwrap();
+    let entry = add_entry(&store, "schmal", 5000, 1);
+
+    let path = thumbnail(&entry, &tmp.path().join("cache")).unwrap();
+
+    assert_eq!(dimensions(&path), (512, 1));
+}
+
+#[test]
+fn existing_thumbnail_is_reused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().join("lib")).unwrap();
+    let entry = add_entry(&store, "x", 100, 100);
+    let cache = tmp.path().join("cache");
+    let path = thumbnail(&entry, &cache).unwrap();
+    // Wird das Original erneut dekodiert, schlägt das hier fehl.
+    fs::write(entry.original_path(), b"kein png").unwrap();
+    let before = fs::read(&path).unwrap();
+
+    let again = thumbnail(&entry, &cache).unwrap();
+
+    assert_eq!(again, path);
+    assert_eq!(fs::read(&again).unwrap(), before);
+}
+
+#[test]
+fn failed_thumbnail_leaves_no_temp_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().join("lib")).unwrap();
+    let entry = add_entry(&store, "kaputt", 10, 10);
+    fs::write(entry.original_path(), b"kein png").unwrap();
+    let cache = tmp.path().join("cache");
+
+    assert!(thumbnail(&entry, &cache).is_err());
+
+    let thumbs = cache.join("thumbs");
+    assert!(!thumbs.exists() || names_in(&thumbs).is_empty());
+}
+
+#[test]
+fn cleanup_removes_only_old_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path().join("cache");
+    let drag = cache.join("drag");
+    fs::create_dir_all(drag.join("a")).unwrap();
+    fs::create_dir_all(drag.join("b")).unwrap();
+    fs::write(drag.join("a/alt.png"), b"x").unwrap();
+    fs::write(drag.join("b/neu.png"), b"x").unwrap();
+    fs::write(drag.join("b/auch-alt.png"), b"x").unwrap();
+    let outside = cache.join("thumbs");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("t.png"), b"x").unwrap();
+    set_age(&drag.join("a/alt.png"), Duration::from_secs(3 * 3600));
+    set_age(&drag.join("b/auch-alt.png"), Duration::from_secs(3 * 3600));
+    set_age(&outside.join("t.png"), Duration::from_secs(3 * 3600));
+
+    cleanup_drag_files(&cache, Duration::from_secs(3600)).unwrap();
+
+    assert!(!drag.join("a").exists(), "leerer Ordner bleibt liegen");
+    assert_eq!(names_in(&drag.join("b")), ["neu.png"]);
+    assert!(outside.join("t.png").exists());
+}
+
+#[test]
+fn cleanup_without_drag_folder_is_ok() {
+    let tmp = tempfile::tempdir().unwrap();
+    cleanup_drag_files(tmp.path(), Duration::from_secs(1)).unwrap();
+}
