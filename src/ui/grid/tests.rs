@@ -10,6 +10,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::capture::{CaptureBackend, CaptureError, DisplayInfo, WindowInfo};
+use crate::hotkeys::{Hotkeys, NoRegistrar};
 use crate::library::{CaptureMode, Meta, NewEntry, Store};
 use crate::settings::Settings;
 use crate::ui::Paths;
@@ -72,6 +73,7 @@ fn grid<'a>(
             Ok(store),
             Settings::default(),
             Arc::new(NoCapture),
+            Hotkeys::new(Box::new(NoRegistrar)),
             cx,
         );
         AppState::load_library(cx);

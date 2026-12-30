@@ -1,0 +1,470 @@
+//! Das Einstellungsfenster. Jede Änderung gilt und wird gespeichert, sobald sie
+//! gemacht ist.
+
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, App, Context, Entity, FocusHandle, SharedString, Subscription, Window, div,
+    prelude::*, px,
+};
+use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::switch::Switch;
+use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, Theme};
+
+use super::app::AppState;
+use super::library_window::{error_strip, text_menu};
+use super::model::LibraryModel;
+use super::strings;
+use crate::hotkeys::{self, HotkeyError};
+use crate::library::{CaptureMode, next_name};
+use crate::platform;
+use crate::settings::{AfterCapture, NAME_DIGITS, Settings, is_valid_prefix};
+
+/// So lange sammelt das Tippen des Präfixes Änderungen bis zum Schreiben.
+const TYPING: Duration = Duration::from_millis(400);
+
+pub struct SettingsWindow {
+    model: Entity<LibraryModel>,
+    prefix: Entity<InputState>,
+    /// Ein Knopf je Modus, in der Reihenfolge von `CaptureMode::ALL`.
+    fields: [(CaptureMode, FocusHandle); 3],
+    /// Das Feld, das auf eine Kombination wartet. Die Hotkeys ruhen so lange.
+    recording: Option<CaptureMode>,
+    /// Warum die letzte Taste beim Aufnehmen nicht ging.
+    rejected: Option<HotkeyError>,
+    /// Tastencode, der das Aufnehmen beendet hat. Seine Wiederholungen sollen
+    /// nichts auslösen, sonst beendete ein gehaltenes ⌘Q die App.
+    held: Option<u16>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl SettingsWindow {
+    /// Braucht `AppState` als Global.
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> SettingsWindow {
+        Theme::sync_system_appearance(Some(window), cx);
+        let model = AppState::model(cx);
+        let name_prefix = AppState::settings(cx).name_prefix.clone();
+        let prefix = cx.new(|cx| InputState::new(window, cx).default_value(name_prefix));
+        let fields = CaptureMode::ALL.map(|mode| (mode, cx.focus_handle()));
+        let this = cx.weak_entity();
+        let id = window.window_handle().window_id();
+        let mut _subscriptions = vec![
+            cx.observe_global::<AppState>(|_, cx| cx.notify()),
+            cx.observe(&model, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&prefix, window, Self::on_prefix_event),
+            // Vor allen Tastenbefehlen, damit auch ⌘Q und ⇥ aufgenommen werden.
+            cx.intercept_keystrokes(move |_, window, cx| {
+                if window.window_handle().window_id() == id {
+                    // Scheitert nur, wenn die Ansicht schon weg ist.
+                    this.update(cx, |this, cx| this.on_key_press(cx)).ok();
+                }
+            }),
+            // `on_blur` käme erst mit dem nächsten Zeichnen, und ein verdecktes
+            // Fenster zeichnet nicht.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.stop_recording(cx);
+                }
+            }),
+            cx.observe_window_appearance(window, |_, window, cx| {
+                Theme::sync_system_appearance(Some(window), cx);
+            }),
+            cx.on_keyboard_layout_change({
+                let this = cx.weak_entity();
+                // Scheitert nur, wenn die Ansicht schon weg ist.
+                move |cx| this.update(cx, |_, cx| cx.notify()).unwrap_or_default()
+            }),
+        ];
+        for (mode, focus) in &fields {
+            let mode = *mode;
+            _subscriptions.push(cx.on_blur(focus, window, move |this, _, cx| {
+                if this.recording == Some(mode) {
+                    this.stop_recording(cx);
+                }
+            }));
+        }
+        SettingsWindow {
+            model,
+            prefix,
+            fields,
+            recording: None,
+            rejected: None,
+            held: None,
+            _subscriptions,
+        }
+    }
+
+    fn on_prefix_event(
+        &mut self,
+        prefix: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let value = prefix.read(cx).value().to_string();
+        match event {
+            InputEvent::Change if is_valid_prefix(&value) => {
+                AppState::change_settings(TYPING, |s| s.name_prefix = value, cx)
+            }
+            InputEvent::PressEnter { .. } | InputEvent::Blur if !is_valid_prefix(&value) => {
+                let valid = AppState::settings(cx).name_prefix.clone();
+                prefix.update(cx, |prefix, cx| prefix.set_value(valid, window, cx));
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn start_recording(&mut self, mode: CaptureMode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model.read(cx).jobs().is_closed() {
+            return;
+        }
+        self.recording = Some(mode);
+        self.rejected = None;
+        for (field, focus) in &self.fields {
+            if *field == mode {
+                focus.focus(window, cx);
+            }
+        }
+        AppState::suspend_hotkeys(cx);
+        cx.notify();
+    }
+
+    fn stop_recording(&mut self, cx: &mut Context<Self>) {
+        if self.recording.take().is_some() {
+            self.rejected = None;
+            AppState::resume_hotkeys(cx);
+            cx.notify();
+        }
+    }
+
+    fn on_key_press(&mut self, cx: &mut Context<Self>) {
+        let press = AppState::key_press(cx);
+        let Some(mode) = self.recording else {
+            match press {
+                Some(press) if press.repeat && self.held == Some(press.code) => {
+                    cx.stop_propagation()
+                }
+                Some(_) => self.held = None,
+                None => {}
+            }
+            return;
+        };
+        cx.stop_propagation();
+        let Some(press) = press.filter(|press| !press.repeat) else {
+            return;
+        };
+        if press == platform::KeyPress::ESCAPE {
+            self.held = Some(press.code);
+            return self.stop_recording(cx);
+        }
+        match hotkeys::from_key_press(&press) {
+            Ok(hotkey) => {
+                self.held = Some(press.code);
+                let text = hotkeys::notation(&hotkey);
+                // Angemeldet wird erst beim Ende der Aufnahme.
+                AppState::change_settings(Duration::ZERO, |s| s.set_hotkey(mode, Some(text)), cx);
+                self.stop_recording(cx);
+            }
+            Err(err) => {
+                self.rejected = Some(err);
+                cx.notify();
+            }
+        }
+    }
+
+    fn capture_section(&self, settings: &Settings, quitting: bool, cx: &App) -> AnyElement {
+        let toggle = |id: &'static str,
+                      label: &'static str,
+                      hint: Option<&'static str>,
+                      checked: bool,
+                      set: fn(&mut Settings, bool)| {
+            let switch = Switch::new(id)
+                .checked(checked)
+                .disabled(quitting)
+                .accessibility_label(label)
+                .on_click(move |on, _, cx| {
+                    AppState::change_settings(Duration::ZERO, |s| set(s, *on), cx)
+                });
+            row(label, hint, marked(id, switch), cx)
+        };
+        let after = |id: &'static str, label: &'static str, value: AfterCapture| {
+            choice(
+                Button::new(id).label(label),
+                settings.after_capture == value,
+            )
+            .on_click(move |_, _, cx| {
+                AppState::change_settings(Duration::ZERO, |s| s.after_capture = value, cx)
+            })
+        };
+        section(strings::SETTINGS_CAPTURE, cx)
+            .child(toggle(
+                "show-cursor",
+                strings::SHOW_CURSOR,
+                None,
+                settings.show_cursor,
+                |s, on| s.show_cursor = on,
+            ))
+            .child(toggle(
+                "window-shadow",
+                strings::WINDOW_SHADOW,
+                Some(strings::WINDOW_SHADOW_HINT),
+                settings.window_shadow,
+                |s, on| s.window_shadow = on,
+            ))
+            .child(toggle(
+                "all-displays",
+                strings::ALL_DISPLAYS,
+                Some(strings::ALL_DISPLAYS_HINT),
+                settings.all_displays,
+                |s, on| s.all_displays = on,
+            ))
+            .child(toggle("dim", strings::DIM, None, settings.dim, |s, on| {
+                s.dim = on
+            }))
+            .child(toggle(
+                "crosshair",
+                strings::CROSSHAIR,
+                None,
+                settings.crosshair,
+                |s, on| s.crosshair = on,
+            ))
+            .child(row(
+                strings::AFTER_CAPTURE,
+                None,
+                ButtonGroup::new("after-capture")
+                    .outline()
+                    .small()
+                    .disabled(quitting)
+                    .child(after(
+                        "after-show",
+                        strings::AFTER_CAPTURE_SHOW,
+                        AfterCapture::ShowLibrary,
+                    ))
+                    .child(after(
+                        "after-stay",
+                        strings::AFTER_CAPTURE_STAY,
+                        AfterCapture::StayInBackground,
+                    )),
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    fn name_section(&self, settings: &Settings, quitting: bool, cx: &App) -> AnyElement {
+        let example = next_name(&[], &settings.name_prefix, settings.name_digits);
+        let digits = NAME_DIGITS.map(|digits| {
+            let button = Button::new(("digits", digits)).label(digits.to_string());
+            choice(button, settings.name_digits == digits).on_click(move |_, _, cx| {
+                AppState::change_settings(Duration::ZERO, |s| s.name_digits = digits, cx)
+            })
+        });
+        let empty = !is_valid_prefix(&self.prefix.read(cx).value());
+        section(strings::SETTINGS_NAMES, cx)
+            .child(row(
+                strings::NAME_PREFIX,
+                None,
+                marked(
+                    "prefix",
+                    Input::new(&self.prefix)
+                        .small()
+                        .aria_label(strings::NAME_PREFIX)
+                        .disabled(quitting)
+                        .context_menu(text_menu),
+                )
+                .w(px(240.)),
+                cx,
+            ))
+            .children(empty.then(|| error_line(strings::NAME_PREFIX_EMPTY, cx)))
+            .child(row(
+                strings::NAME_DIGITS,
+                None,
+                ButtonGroup::new("name-digits")
+                    .outline()
+                    .small()
+                    .disabled(quitting)
+                    .children(digits),
+                cx,
+            ))
+            .child(hint_line(strings::name_example(&example), cx))
+            .into_any_element()
+    }
+
+    fn hotkey_section(
+        &self,
+        settings: &Settings,
+        quitting: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut section =
+            section(strings::SETTINGS_HOTKEYS, cx).child(hint_line(strings::HOTKEYS_HINT, cx));
+        for (mode, focus) in &self.fields {
+            section = section.child(self.hotkey_row(*mode, focus, settings, quitting, cx));
+        }
+        section.into_any_element()
+    }
+
+    fn hotkey_row(
+        &self,
+        mode: CaptureMode,
+        focus: &FocusHandle,
+        settings: &Settings,
+        quitting: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let name = strings::mode(mode);
+        let recording = self.recording == Some(mode);
+        let current = settings.hotkey(mode);
+        let label = match current {
+            _ if recording => strings::HOTKEY_RECORDING.to_string(),
+            None => strings::HOTKEY_NONE.to_string(),
+            Some(text) => match hotkeys::parse_hotkey(text) {
+                Ok(hotkey) => {
+                    let label = hotkeys::key_code(&hotkey).and_then(platform::key_label);
+                    strings::hotkey(&hotkey, label)
+                }
+                // Unlesbar, dann zeigt das Feld, was in der Datei steht.
+                Err(_) => text.to_string(),
+            },
+        };
+        let error = if recording {
+            self.rejected.as_ref()
+        } else {
+            AppState::hotkey_error(mode, cx)
+        };
+        let field = Button::new(("hotkey", mode as usize))
+            .accessibility_label(format!("{name}: {label}"))
+            .label(label)
+            .small()
+            .outline()
+            .w(px(180.))
+            .track_focus(focus)
+            .selected(recording)
+            .disabled(quitting)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if this.recording == Some(mode) {
+                    this.stop_recording(cx);
+                } else {
+                    this.start_recording(mode, window, cx);
+                }
+            }));
+        let clear = Button::new(("hotkey-clear", mode as usize))
+            .label(strings::HOTKEY_CLEAR)
+            .accessibility_label(format!("{name}: {}", strings::HOTKEY_CLEAR))
+            .small()
+            .ghost()
+            .disabled(quitting || current.is_none())
+            .on_click(move |_, _, cx| {
+                AppState::change_settings(Duration::ZERO, |s| s.set_hotkey(mode, None), cx)
+            });
+        let field = div()
+            .debug_selector(move || format!("hotkey-{name}"))
+            .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
+                if this.recording == Some(mode) {
+                    this.stop_recording(cx);
+                }
+            }))
+            .child(field);
+        let clear = div()
+            .debug_selector(move || format!("hotkey-clear-{name}"))
+            .child(clear);
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(field)
+            .child(clear);
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(row(name, None, controls, cx))
+            .children(error.map(|err| error_line(strings::hotkey_error(err), cx)))
+    }
+}
+
+fn section(title: &'static str, cx: &App) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p_4()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+}
+
+/// Ein Knopf einer Gruppe, in der genau einer gilt.
+fn choice(button: Button, chosen: bool) -> Button {
+    // `selected` allein hebt sich im dunklen Modus kaum ab.
+    button
+        .selected(chosen)
+        .when(chosen, |button| button.primary())
+}
+
+/// Eine Zeile mit Name und Erklärung links und dem Bedienelement rechts.
+fn row(
+    label: &'static str,
+    hint: Option<&'static str>,
+    control: impl IntoElement,
+    cx: &App,
+) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(label)
+                .children(hint.map(|hint| hint_line(hint, cx))),
+        )
+        .child(div().flex_none().child(control))
+}
+
+/// Macht ein Bedienelement für Tests auffindbar.
+fn marked(id: &'static str, control: impl IntoElement) -> gpui::Div {
+    div().debug_selector(move || id.to_string()).child(control)
+}
+
+fn hint_line(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
+    div()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
+}
+
+fn error_line(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
+    div()
+        .text_xs()
+        .text_color(cx.theme().danger)
+        .child(text.into())
+}
+
+impl Render for SettingsWindow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings = AppState::settings(cx).clone();
+        let quitting = self.model.read(cx).jobs().is_closed();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .text_sm()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .children(error_strip(&self.model, cx))
+            .child(
+                div()
+                    .id("settings")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(self.capture_section(&settings, quitting, cx))
+                    .child(self.name_section(&settings, quitting, cx))
+                    .child(self.hotkey_section(&settings, quitting, cx)),
+            )
+    }
+}

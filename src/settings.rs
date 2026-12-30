@@ -1,8 +1,11 @@
 use std::fs::{self, File};
 use std::io::{self, Write};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::library::CaptureMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -10,6 +13,11 @@ pub enum AfterCapture {
     ShowLibrary,
     StayInBackground,
 }
+
+/// Erlaubte Mindeststellen der Nummer im Namen.
+pub const NAME_DIGITS: RangeInclusive<usize> = 1..=6;
+/// Erlaubte Breite der Vorschaubilder in Punkten.
+pub const THUMB_SIZES: RangeInclusive<f32> = 100.0..=400.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -21,6 +29,7 @@ pub struct Settings {
     pub all_displays: bool,
     pub after_capture: AfterCapture,
     pub name_prefix: String,
+    #[serde(deserialize_with = "any_number")]
     pub name_digits: usize,
     pub thumb_size: f32,
     pub hotkey_region: Option<String>,
@@ -47,6 +56,17 @@ impl Default for Settings {
     }
 }
 
+/// Ob Namen mit diesem Präfix beginnen dürfen; nur Leerraum zählt als leer.
+pub fn is_valid_prefix(prefix: &str) -> bool {
+    !prefix.trim().is_empty()
+}
+
+/// Auch negative und gebrochene Zahlen, damit sie nicht die ganze Datei ungültig
+/// machen. Die Umwandlung mit `as` begrenzt sie auf `usize`.
+fn any_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
+    f64::deserialize(deserializer).map(|number| number as usize)
+}
+
 /// `~/Library/Application Support/Rustndrag/settings.json`; `None`, wenn `$HOME` fehlt.
 pub fn default_path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;
@@ -67,11 +87,42 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
 }
 
 impl Settings {
-    /// Lädt die Einstellungen. Fehlt die Datei, gelten die Vorgaben. Eine
-    /// defekte Datei wird nach `<datei>.bak` verschoben (eine ältere Sicherung
-    /// wird ersetzt); deren Pfad ist der zweite Rückgabewert. Kann die Datei
-    /// nicht gelesen oder nicht gesichert werden, bleibt sie liegen und es
-    /// gelten die Vorgaben.
+    pub fn hotkey(&self, mode: CaptureMode) -> Option<&str> {
+        match mode {
+            CaptureMode::Region => self.hotkey_region.as_deref(),
+            CaptureMode::Window => self.hotkey_window.as_deref(),
+            CaptureMode::Screen => self.hotkey_screen.as_deref(),
+        }
+    }
+
+    pub fn set_hotkey(&mut self, mode: CaptureMode, hotkey: Option<String>) {
+        match mode {
+            CaptureMode::Region => self.hotkey_region = hotkey,
+            CaptureMode::Window => self.hotkey_window = hotkey,
+            CaptureMode::Screen => self.hotkey_screen = hotkey,
+        }
+    }
+
+    /// Holt Werte außerhalb ihres Bereichs zurück. Ungültige Hotkeys bleiben
+    /// stehen, sie werden in den Einstellungen gemeldet.
+    fn corrected(mut self) -> Settings {
+        if !is_valid_prefix(&self.name_prefix) {
+            self.name_prefix = Settings::default().name_prefix;
+        }
+        self.name_digits = self
+            .name_digits
+            .clamp(*NAME_DIGITS.start(), *NAME_DIGITS.end());
+        self.thumb_size = self
+            .thumb_size
+            .clamp(*THUMB_SIZES.start(), *THUMB_SIZES.end());
+        self
+    }
+
+    /// Lädt die Einstellungen. Fehlt die Datei, gelten die Vorgaben. Werte
+    /// außerhalb ihres Bereichs werden korrigiert. Eine defekte Datei wird nach
+    /// `<datei>.bak` verschoben (eine ältere Sicherung wird ersetzt); deren Pfad
+    /// ist der zweite Rückgabewert. Kann die Datei nicht gelesen oder nicht
+    /// gesichert werden, bleibt sie liegen und es gelten die Vorgaben.
     pub fn load(path: &Path) -> (Settings, Option<PathBuf>) {
         let bytes = match fs::read(path) {
             Ok(text) => text,
@@ -87,7 +138,7 @@ impl Settings {
             }
         };
         match serde_json::from_slice(&bytes) {
-            Ok(settings) => (settings, None),
+            Ok(settings) => (Settings::corrected(settings), None),
             Err(parse_err) => {
                 let backup = sibling(path, ".bak");
                 match fs::rename(path, &backup) {
@@ -174,6 +225,31 @@ mod tests {
                 ..Settings::default()
             }
         );
+    }
+
+    #[test]
+    fn values_out_of_range_are_corrected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let load = |json: &str| {
+            fs::write(&path, json).unwrap();
+            let (settings, backup) = Settings::load(&path);
+            assert_eq!(backup, None, "{json}");
+            assert!(!settings.dim, "der Rest von {json} gilt weiter");
+            settings
+        };
+        for (digits, corrected) in [("0", 1), ("-3", 1), ("4", 4), ("7", 6), ("1e30", 6)] {
+            let settings = load(&format!(r#"{{"dim": false, "name_digits": {digits}}}"#));
+            assert_eq!(settings.name_digits, corrected, "{digits}");
+        }
+        for (size, corrected) in [("-1", 100.), ("250.5", 250.5), ("1e300", 400.)] {
+            let settings = load(&format!(r#"{{"dim": false, "thumb_size": {size}}}"#));
+            assert_eq!(settings.thumb_size, corrected, "{size}");
+        }
+        for (prefix, corrected) in [("", "screenshot_"), ("  ", "screenshot_"), ("x ", "x ")] {
+            let settings = load(&format!(r#"{{"dim": false, "name_prefix": "{prefix}"}}"#));
+            assert_eq!(settings.name_prefix, corrected, "„{prefix}“");
+        }
     }
 
     #[test]

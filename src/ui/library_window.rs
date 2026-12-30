@@ -15,9 +15,9 @@ use super::grid::{self, Grid};
 use super::model::{LibraryEvent, LibraryModel};
 use super::strings;
 use crate::library::CaptureMode;
+use crate::settings::THUMB_SIZES;
 
 const CONTEXT: &str = "Library";
-const THUMB_SIZES: std::ops::RangeInclusive<f32> = 100.0..=400.0;
 /// So viele Gründe defekter Einträge stehen höchstens im Hinweis.
 const SHOWN_REASONS: usize = 3;
 
@@ -60,9 +60,7 @@ impl LibraryWindow {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> LibraryWindow {
         Theme::sync_system_appearance(Some(window), cx);
         let model = AppState::model(cx);
-        let thumb_size = AppState::settings(cx)
-            .thumb_size
-            .clamp(*THUMB_SIZES.start(), *THUMB_SIZES.end());
+        let thumb_size = AppState::settings(cx).thumb_size;
         let grid = cx.new(|cx| Grid::new(model.clone(), thumb_size, window, cx));
         let query = model.read(cx).query().to_string();
         let search = cx.new(|cx| {
@@ -349,39 +347,6 @@ impl LibraryWindow {
             )
     }
 
-    /// Fehlermeldungen, sichtbar bis zum Ausblenden.
-    fn errors(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let errors = self.model.read(cx).errors();
-        if errors.is_empty() {
-            return None;
-        }
-        let theme = cx.theme();
-        let messages = errors
-            .iter()
-            .map(|error| div().child(error.clone()))
-            .collect::<Vec<_>>();
-        let strip = strip()
-            .bg(theme.danger.opacity(0.12))
-            .child(
-                div()
-                    .id("errors")
-                    .flex_1()
-                    .min_w_0()
-                    .max_h(px(110.))
-                    .overflow_y_scroll()
-                    .children(messages),
-            )
-            .child(
-                Button::new("dismiss")
-                    .label(strings::DISMISS)
-                    .small()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.model.update(cx, |model, cx| model.clear_errors(cx))
-                    })),
-            );
-        Some(strip.into_any_element())
-    }
-
     fn broken_entries(&self, cx: &App) -> Option<AnyElement> {
         let broken = self.model.read(cx).broken();
         let first = broken.first()?.0.clone();
@@ -490,6 +455,37 @@ impl LibraryWindow {
     }
 }
 
+/// Fehlermeldungen, sichtbar bis zum Ausblenden.
+pub(super) fn error_strip(model: &Entity<LibraryModel>, cx: &App) -> Option<AnyElement> {
+    let errors = model.read(cx).errors();
+    if errors.is_empty() {
+        return None;
+    }
+    let messages = errors
+        .iter()
+        .map(|error| div().child(error.clone()))
+        .collect::<Vec<_>>();
+    let model = model.clone();
+    let strip = strip()
+        .bg(cx.theme().danger.opacity(0.12))
+        .child(
+            div()
+                .id("errors")
+                .flex_1()
+                .min_w_0()
+                .max_h(px(110.))
+                .overflow_y_scroll()
+                .children(messages),
+        )
+        .child(
+            Button::new("dismiss")
+                .label(strings::DISMISS)
+                .small()
+                .on_click(move |_, _, cx| model.update(cx, |model, cx| model.clear_errors(cx))),
+        );
+    Some(strip.into_any_element())
+}
+
 /// Hinweiszeile unter der Werkzeugleiste.
 fn strip() -> gpui::Div {
     div()
@@ -503,7 +499,7 @@ fn strip() -> gpui::Div {
 }
 
 /// Das Kontextmenü der Textfelder; `gpui-component` hat es nicht auf Deutsch.
-fn text_menu(menu: NativeMenu, _: &mut Window, _: &mut App) -> NativeMenu {
+pub(super) fn text_menu(menu: NativeMenu, _: &mut Window, _: &mut App) -> NativeMenu {
     menu.menu(strings::CUT, Box::new(input::Cut))
         .menu(strings::COPY, Box::new(input::Copy))
         .menu(strings::PASTE, Box::new(input::Paste))
@@ -523,7 +519,7 @@ impl Render for LibraryWindow {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.toolbar())
-            .children(self.errors(cx))
+            .children(error_strip(&self.model, cx))
             .children(self.broken_entries(cx))
             .child(div().flex_1().min_h_0().child(self.content(cx)))
             .child(self.footer(cx))

@@ -6,7 +6,7 @@ use super::*;
 use crate::capture::{DisplayInfo, WindowInfo};
 use crate::geometry::RectF;
 
-struct OneDisplay;
+pub(super) struct OneDisplay;
 
 impl CaptureBackend for OneDisplay {
     fn has_permission(&self) -> bool {
@@ -30,7 +30,7 @@ impl CaptureBackend for OneDisplay {
         Ok(1)
     }
     fn capture_display(&self, _: u32, _: bool) -> Result<RgbaImage, CaptureError> {
-        Ok(RgbaImage::new(8, 8))
+        Ok(RgbaImage::new(1920, 1080))
     }
     fn windows(&self) -> Result<Vec<WindowInfo>, CaptureError> {
         Ok(Vec::new())

@@ -1,0 +1,43 @@
+//! Menüs, Tastenbefehle und was sie auslösen.
+
+use gpui::{App, KeyBinding, Menu, MenuItem, actions};
+
+use super::AppState;
+use crate::library::CaptureMode;
+use crate::ui::{library_window, strings};
+
+actions!(
+    rustndrag,
+    [
+        CaptureRegion,
+        CaptureWindow,
+        CaptureScreen,
+        ShowSettings,
+        Quit
+    ]
+);
+
+pub(super) fn bind_actions(cx: &mut App) {
+    cx.on_action(|_: &CaptureRegion, cx| AppState::start_capture(CaptureMode::Region, cx));
+    cx.on_action(|_: &CaptureWindow, cx| AppState::start_capture(CaptureMode::Window, cx));
+    cx.on_action(|_: &CaptureScreen, cx| AppState::start_capture(CaptureMode::Screen, cx));
+    cx.on_action(|_: &ShowSettings, cx| AppState::show_settings(cx));
+    cx.on_action(|_: &Quit, cx| AppState::quit(cx));
+    cx.bind_keys([
+        KeyBinding::new("cmd-,", ShowSettings, None),
+        KeyBinding::new("cmd-q", Quit, None),
+    ]);
+    library_window::bind_keys(cx);
+    cx.set_menus([
+        Menu::new(strings::APP_NAME).items([
+            MenuItem::action(strings::MENU_SETTINGS, ShowSettings),
+            MenuItem::separator(),
+            MenuItem::action(strings::MENU_QUIT, Quit),
+        ]),
+        Menu::new(strings::MENU_CAPTURE).items([
+            MenuItem::action(strings::REGION, CaptureRegion),
+            MenuItem::action(strings::WINDOW, CaptureWindow),
+            MenuItem::action(strings::SCREEN, CaptureScreen),
+        ]),
+    ]);
+}

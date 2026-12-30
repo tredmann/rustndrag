@@ -1,0 +1,430 @@
+//! Einstellungsfenster, Hotkeys und das Ende nach dem letzten Fenster. Nichts
+//! wird beim System angemeldet, Dateien liegen nur in Temp-Ordnern.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+use global_hotkey::hotkey::HotKey;
+use gpui::{AnyWindowHandle, Modifiers, TestAppContext, VisualTestContext, point, px};
+use tempfile::TempDir;
+
+use super::tests::OneDisplay;
+use super::*;
+use crate::hotkeys::{Registrar, notation, parse_hotkey};
+
+const A: u16 = 0x00;
+const Q: u16 = 0x0c;
+/// „Z“ auf einer deutschen Tastatur.
+const KEY_Y: u16 = 0x10;
+
+thread_local! {
+    static PRESS: Cell<Option<KeyPress>> = const { Cell::new(None) };
+}
+
+#[derive(Default)]
+struct Registered {
+    now: Vec<String>,
+    taken: Vec<&'static str>,
+}
+
+struct Fake(Rc<RefCell<Registered>>);
+
+impl Registrar for Fake {
+    fn register(&mut self, hotkey: HotKey) -> Result<(), HotkeyError> {
+        let mut system = self.0.borrow_mut();
+        let name = notation(&hotkey);
+        if system.taken.contains(&name.as_str()) {
+            return Err(HotkeyError::Taken);
+        }
+        system.now.push(name);
+        Ok(())
+    }
+    fn unregister(&mut self, hotkey: HotKey) -> Result<(), HotkeyError> {
+        let name = notation(&hotkey);
+        self.0.borrow_mut().now.retain(|other| *other != name);
+        Ok(())
+    }
+}
+
+struct Harness {
+    dir: TempDir,
+    store: Store,
+    system: Rc<RefCell<Registered>>,
+    /// Für jedes Ende der App, was dabei gespeichert war.
+    exits: Rc<RefCell<Vec<(usize, Settings)>>>,
+}
+
+impl Harness {
+    fn new(settings: Settings, taken: &[&'static str], cx: &mut TestAppContext) -> Harness {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::resolve(Some(dir.path().into())).unwrap();
+        let store = Store::open(paths.library.clone()).unwrap();
+        let system = Rc::new(RefCell::new(Registered {
+            now: Vec::new(),
+            taken: taken.to_vec(),
+        }));
+        let exits = Rc::new(RefCell::new(Vec::new()));
+        let hotkeys = Hotkeys::new(Box::new(Fake(system.clone())));
+        let (file, at_exit, seen) = (paths.settings.clone(), store.clone(), exits.clone());
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            let backend = Arc::new(OneDisplay);
+            AppState::init(paths, Ok(store.clone()), settings, backend, hotkeys, cx);
+            AppState::set_exit(
+                move |_| {
+                    let entries = at_exit.load().unwrap().entries.len();
+                    let settings = Settings::load(&file).0;
+                    seen.borrow_mut().push((entries, settings));
+                },
+                cx,
+            );
+            cx.global_mut::<AppState>().key_press = || PRESS.get();
+        });
+        Harness {
+            dir,
+            store,
+            system,
+            exits,
+        }
+    }
+
+    fn registered(&self) -> Vec<String> {
+        self.system.borrow().now.clone()
+    }
+
+    fn saved(&self) -> Settings {
+        Settings::load(&self.dir.path().join(".settings.json")).0
+    }
+}
+
+fn with_region(hotkey: &str) -> Settings {
+    Settings {
+        hotkey_region: Some(hotkey.to_string()),
+        ..Settings::default()
+    }
+}
+
+fn open(show: fn(&mut App), cx: &mut TestAppContext) -> VisualTestContext {
+    let before = cx.windows();
+    cx.update(show);
+    cx.run_until_parked();
+    let is_new = |handle: &AnyWindowHandle| !before.contains(handle);
+    let window = cx.windows().into_iter().find(is_new).unwrap();
+    let mut window = VisualTestContext::from_window(window, cx);
+    window.update(|window, _| window.activate_window());
+    window.run_until_parked();
+    window
+}
+
+fn click(selector: &'static str, window: &mut VisualTestContext) {
+    let bounds = window.debug_bounds(selector);
+    let center = bounds
+        .unwrap_or_else(|| panic!("{selector} fehlt"))
+        .center();
+    window.simulate_click(center, Modifiers::none());
+}
+
+fn cmd(code: u16) -> KeyPress {
+    KeyPress {
+        code,
+        cmd: true,
+        ..KeyPress::default()
+    }
+}
+
+/// `keystroke` ist, was GPUI dabei meldet.
+fn press(press: KeyPress, keystroke: &str, window: &mut VisualTestContext) {
+    PRESS.set(Some(press));
+    window.simulate_keystrokes(keystroke);
+    PRESS.set(None);
+}
+
+fn hotkeys_of(cx: &mut TestAppContext) -> [Option<String>; 3] {
+    cx.read(|cx| {
+        let settings = AppState::settings(cx);
+        CaptureMode::ALL.map(|mode| settings.hotkey(mode).map(str::to_string))
+    })
+}
+
+fn error(mode: CaptureMode, cx: &mut TestAppContext) -> Option<HotkeyError> {
+    cx.read(|cx| AppState::hotkey_error(mode, cx).cloned())
+}
+
+fn close(window: &mut VisualTestContext) {
+    // Ohne eigene Prüfung beim Schließen meldet das Fenster hier `false`.
+    window.simulate_close();
+    window.update(|window, _| window.remove_window());
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn existing_combination_is_recorded_and_captures_nothing(cx: &mut TestAppContext) {
+    let app = Harness::new(with_region("cmd+KeyA"), &[], cx);
+    let mut window = open(AppState::show_settings, cx);
+    assert_eq!(app.registered(), ["cmd+KeyA"]);
+
+    click("hotkey-Bereich", &mut window);
+    assert_eq!(app.registered(), [""; 0], "ruht beim Aufnehmen");
+    press(cmd(A), "cmd-a", &mut window);
+    assert_eq!(app.registered(), ["cmd+KeyA"]);
+    assert_eq!(app.store.load().unwrap().entries.len(), 0);
+
+    click("hotkey-Bildschirm", &mut window);
+    press(cmd(KEY_Y), "cmd-z", &mut window);
+    let expected = [Some("cmd+KeyA".into()), None, Some("cmd+KeyY".into())];
+    assert_eq!(hotkeys_of(cx), expected);
+    assert_eq!(app.saved().hotkey_screen.as_deref(), Some("cmd+KeyY"));
+    assert_eq!(app.registered(), ["cmd+KeyA", "cmd+KeyY"]);
+
+    let id = parse_hotkey("cmd+KeyY").unwrap().id();
+    cx.update(|cx| AppState::hotkey_pressed(id, cx));
+    cx.run_until_parked();
+    assert_eq!(app.store.load().unwrap().entries.len(), 1);
+}
+
+#[gpui::test]
+fn escape_keeps_the_combination(cx: &mut TestAppContext) {
+    let app = Harness::new(with_region("cmd+KeyA"), &[], cx);
+    let mut window = open(AppState::show_settings, cx);
+    click("hotkey-Bereich", &mut window);
+    press(KeyPress::ESCAPE, "escape", &mut window);
+    assert_eq!(app.registered(), ["cmd+KeyA"]);
+    assert_eq!(hotkeys_of(cx)[0].as_deref(), Some("cmd+KeyA"));
+}
+
+#[gpui::test]
+fn losing_the_focus_ends_the_recording(cx: &mut TestAppContext) {
+    let app = Harness::new(with_region("cmd+KeyA"), &[], cx);
+    let mut window = open(AppState::show_settings, cx);
+
+    click("hotkey-Bereich", &mut window);
+    assert_eq!(app.registered(), [""; 0]);
+    window.simulate_click(point(px(5.), px(5.)), Modifiers::none());
+    assert_eq!(app.registered(), ["cmd+KeyA"], "Klick daneben");
+
+    click("hotkey-Bereich", &mut window);
+    assert_eq!(app.registered(), [""; 0]);
+    window.update(|window, cx| window.blur(cx));
+    window.run_until_parked();
+    assert_eq!(app.registered(), ["cmd+KeyA"], "Fokus weg");
+
+    click("hotkey-Bereich", &mut window);
+    assert_eq!(app.registered(), [""; 0]);
+    window.deactivate_window();
+    assert_eq!(app.registered(), ["cmd+KeyA"], "andere App vorn");
+}
+
+#[gpui::test]
+fn closing_the_window_ends_the_recording(cx: &mut TestAppContext) {
+    let app = Harness::new(with_region("cmd+KeyA"), &[], cx);
+    let mut window = open(AppState::show_settings, cx);
+    click("hotkey-Bereich", &mut window);
+    assert_eq!(app.registered(), [""; 0]);
+    close(&mut window);
+    assert_eq!(app.registered(), ["cmd+KeyA"]);
+    assert!(
+        app.exits.borrow().is_empty(),
+        "der Hotkey hält die App offen"
+    );
+}
+
+#[gpui::test]
+fn unusable_key_keeps_recording(cx: &mut TestAppContext) {
+    let app = Harness::new(Settings::default(), &[], cx);
+    let mut window = open(AppState::show_settings, cx);
+    click("hotkey-Fenster", &mut window);
+    let shift_a = KeyPress {
+        cmd: false,
+        shift: true,
+        ..cmd(A)
+    };
+    press(shift_a, "shift-a", &mut window);
+    assert_eq!(hotkeys_of(cx), [None, None, None]);
+    press(cmd(A), "cmd-a", &mut window);
+    assert_eq!(app.registered(), ["cmd+KeyA"]);
+
+    click("hotkey-clear-Fenster", &mut window);
+    assert_eq!(app.registered(), [""; 0]);
+    assert_eq!(app.saved().hotkey_window, None);
+}
+
+/// Bei gehaltener Taste kommen Wiederholungen erst nach dem Aufnehmen an.
+#[gpui::test]
+fn holding_the_recorded_key_triggers_nothing(cx: &mut TestAppContext) {
+    let app = Harness::new(Settings::default(), &[], cx);
+    let mut window = open(AppState::show_settings, cx);
+    click("hotkey-Bereich", &mut window);
+    press(cmd(Q), "cmd-q", &mut window);
+    let repeat = KeyPress {
+        repeat: true,
+        ..cmd(Q)
+    };
+    press(repeat, "cmd-q", &mut window);
+    assert_eq!(app.registered(), ["cmd+KeyQ"]);
+    assert!(app.exits.borrow().is_empty());
+
+    press(cmd(Q), "cmd-q", &mut window);
+    assert_eq!(
+        app.exits.borrow().len(),
+        1,
+        "neu gedrückt beendet es wieder"
+    );
+}
+
+#[gpui::test]
+fn taken_and_invalid_combinations_are_reported(cx: &mut TestAppContext) {
+    let settings = Settings {
+        hotkey_region: Some("Quatsch".into()),
+        hotkey_window: Some("cmd+KeyB".into()),
+        hotkey_screen: Some("cmd+KeyA".into()),
+        ..Settings::default()
+    };
+    let app = Harness::new(settings, &["cmd+KeyB"], cx);
+    open(AppState::show_settings, cx);
+    assert_eq!(error(CaptureMode::Region, cx), Some(HotkeyError::Invalid));
+    assert_eq!(error(CaptureMode::Window, cx), Some(HotkeyError::Taken));
+    assert_eq!(error(CaptureMode::Screen, cx), None);
+    assert_eq!(app.registered(), ["cmd+KeyA"]);
+}
+
+#[gpui::test]
+fn last_window_ends_the_app_without_an_active_hotkey(cx: &mut TestAppContext) {
+    let app = Harness::new(Settings::default(), &[], cx);
+    let mut library = open(AppState::show_library, cx);
+    let mut settings = open(AppState::show_settings, cx);
+    close(&mut library);
+    assert!(
+        app.exits.borrow().is_empty(),
+        "die Einstellungen sind offen"
+    );
+    close(&mut settings);
+    assert_eq!(app.exits.borrow().len(), 1);
+}
+
+#[gpui::test]
+fn active_hotkey_keeps_the_app_running(cx: &mut TestAppContext) {
+    let app = Harness::new(with_region("cmd+KeyA"), &[], cx);
+    let mut library = open(AppState::show_library, cx);
+    close(&mut library);
+    assert!(app.exits.borrow().is_empty());
+    // Wie der Klick auf das Dock-Symbol.
+    open(AppState::show_library, cx);
+}
+
+#[gpui::test]
+fn failed_hotkey_does_not_keep_the_app_running(cx: &mut TestAppContext) {
+    let app = Harness::new(with_region("cmd+KeyA"), &["cmd+KeyA"], cx);
+    let mut library = open(AppState::show_library, cx);
+    close(&mut library);
+    assert_eq!(app.exits.borrow().len(), 1);
+}
+
+#[gpui::test]
+fn capture_outlives_the_last_window(cx: &mut TestAppContext) {
+    let app = Harness::new(Settings::default(), &[], cx);
+    let mut library = open(AppState::show_library, cx);
+    cx.update(|cx| AppState::start_capture(CaptureMode::Region, cx));
+    cx.run_until_parked();
+    let overlay = *cx.windows().last().unwrap();
+    close(&mut library);
+    assert_eq!(cx.windows(), [overlay], "die Auswahl bleibt offen");
+    assert!(app.exits.borrow().is_empty());
+
+    let mut overlay = VisualTestContext::from_window(overlay, cx);
+    let button = gpui::MouseButton::Left;
+    overlay.simulate_mouse_down(point(px(50.), px(40.)), button, Modifiers::none());
+    overlay.simulate_mouse_move(point(px(90.), px(70.)), button, Modifiers::none());
+    overlay.simulate_mouse_up(point(px(90.), px(70.)), button, Modifiers::none());
+    overlay.run_until_parked();
+    let entries: Vec<usize> = app.exits.borrow().iter().map(|exit| exit.0).collect();
+    assert_eq!(entries, [1], "erst gespeichert, dann beendet");
+    assert_eq!(cx.windows().len(), 0);
+}
+
+#[gpui::test]
+fn reopened_library_cancels_the_pending_end(cx: &mut TestAppContext) {
+    let app = Harness::new(Settings::default(), &[], cx);
+    let mut library = open(AppState::show_library, cx);
+    cx.update(|cx| AppState::start_capture(CaptureMode::Region, cx));
+    cx.run_until_parked();
+    let overlay = *cx.windows().last().unwrap();
+    close(&mut library);
+    open(AppState::show_library, cx);
+    cx.simulate_keystrokes(overlay, "escape");
+    cx.run_until_parked();
+    assert!(app.exits.borrow().is_empty());
+}
+
+#[gpui::test]
+fn changes_survive_a_quit_right_after(cx: &mut TestAppContext) {
+    let app = Harness::new(Settings::default(), &[], cx);
+    let mut window = open(AppState::show_settings, cx);
+    click("window-shadow", &mut window);
+    window.update(|_, cx| {
+        for prefix in ["b", "bi", "bild_"] {
+            let typing = Duration::from_secs(3600);
+            AppState::change_settings(typing, |s| s.name_prefix = prefix.into(), cx);
+        }
+        AppState::set_thumb_size(250., cx);
+        AppState::quit(cx);
+    });
+    cx.run_until_parked();
+    let expected = Settings {
+        window_shadow: true,
+        name_prefix: "bild_".into(),
+        thumb_size: 250.,
+        ..Settings::default()
+    };
+    let expected = [(0, expected)];
+    assert_eq!(*app.exits.borrow(), expected);
+}
+
+#[gpui::test]
+fn typing_is_saved_after_a_pause(cx: &mut TestAppContext) {
+    let app = Harness::new(Settings::default(), &[], cx);
+    let file = app.dir.path().join(".settings.json");
+    let mut window = open(AppState::show_settings, cx);
+    click("prefix", &mut window);
+    window.simulate_keystrokes("cmd-a");
+    window.simulate_input("bild");
+    // Gilt schon, steht aber noch nicht auf der Platte.
+    cx.read(|cx| assert_eq!(AppState::settings(cx).name_prefix, "bild"));
+    assert!(!file.exists());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(app.saved().name_prefix, "bild");
+
+    // Leer gilt nicht, beim Verlassen steht der bisherige wieder da.
+    window.simulate_keystrokes("cmd-a backspace enter");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(app.saved().name_prefix, "bild");
+    window.simulate_keystrokes("end");
+    window.simulate_input("_");
+    cx.read(|cx| assert_eq!(AppState::settings(cx).name_prefix, "bild_"));
+}
+
+#[gpui::test]
+fn failed_save_is_reported(cx: &mut TestAppContext) {
+    let app = Harness::new(Settings::default(), &[], cx);
+    // Ein Ordner an dieser Stelle lässt sich nicht durch eine Datei ersetzen.
+    std::fs::create_dir(app.dir.path().join(".settings.json")).unwrap();
+    cx.update(|cx| AppState::set_thumb_size(250., cx));
+    cx.run_until_parked();
+    let errors = cx.read(|cx| AppState::model(cx).read(cx).errors().to_vec());
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].starts_with("Die Einstellungen konnten nicht gespeichert werden"));
+}
+
+#[gpui::test]
+fn settings_open_only_once(cx: &mut TestAppContext) {
+    let _app = Harness::new(Settings::default(), &[], cx);
+    let mut library = open(AppState::show_library, cx);
+    library.simulate_keystrokes("cmd-,");
+    library.run_until_parked();
+    assert_eq!(cx.windows().len(), 2);
+    library.simulate_keystrokes("cmd-,");
+    library.run_until_parked();
+    assert_eq!(cx.windows().len(), 2);
+}

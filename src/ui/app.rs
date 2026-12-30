@@ -1,5 +1,5 @@
-//! App-Zustand: Pfade, Einstellungen, das Library-Fenster und der einzige Weg,
-//! eine Aufnahme zu starten.
+//! App-Zustand: Pfade, Einstellungen, die Fenster und der einzige Weg, eine
+//! Aufnahme zu starten.
 
 use std::env;
 use std::ffi::OsString;
@@ -12,35 +12,37 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::future::{Either, select};
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Global, KeyBinding, Menu, MenuItem,
-    SharedString, Task, TitlebarOptions, WeakEntity, WindowOptions, actions, px, size,
+    AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Global, SharedString,
+    TitlebarOptions, WeakEntity, Window, WindowId, WindowOptions, px, size,
 };
 use gpui_component::Root;
 
 use super::jobs::{Job, JobGuard, Jobs};
-use super::library_window::{self, LibraryWindow};
+use super::library_window::LibraryWindow;
 use super::model::LibraryModel;
 use super::strings;
 use crate::capture::{CaptureBackend, CaptureError, CaptureFlow, Frozen, Selection};
+use crate::hotkeys::{HotkeyError, Hotkeys, SystemRegistrar};
 use crate::library::{CaptureMode, Entry, Store, StoreError};
 use crate::overlay::{OverlayMode, PreviewLoader, preview_loader, run_overlay};
+use crate::platform::KeyPress;
 use crate::settings::{self, AfterCapture, Settings};
 use crate::{output, platform, thumbs};
 
+mod menus;
+mod preferences;
+#[cfg(test)]
+mod preferences_tests;
+mod quit;
 #[cfg(test)]
 mod tests;
+
+use quit::Quitting;
 
 const LIBRARY_VARIABLE: &str = "RUSTNDRAG_LIBRARY";
 const SCREEN_CAPTURE_SETTINGS: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 const DRAG_FILES_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
-/// So lange wartet das Beenden höchstens auf offene Aufträge.
-const QUIT_WAIT: Duration = Duration::from_secs(10);
-
-actions!(
-    rustndrag,
-    [CaptureRegion, CaptureWindow, CaptureScreen, Quit]
-);
 
 /// Wo die App liest und schreibt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,19 +90,38 @@ impl Paths {
     }
 }
 
-enum LibrarySlot {
+/// Ein Fenster, das es höchstens einmal gibt.
+enum WindowSlot {
     Closed,
     Opening,
     Open(AnyWindowHandle),
 }
 
-enum Quitting {
-    No,
-    Waiting,
-    /// Nicht beendet und gemeldet. Kam seither kein Auftrag dazu, bei dieser
-    /// Zahl von Aufträgen, endet die App beim nächsten Mal sofort.
-    Warned(u64),
+impl WindowSlot {
+    fn is(&self, id: WindowId) -> bool {
+        matches!(self, WindowSlot::Open(handle) if handle.window_id() == id)
+    }
 }
+
+/// Wie `AppState::show_window` ein Fenster öffnet.
+struct WindowKind {
+    slot: fn(&mut AppState) -> &mut WindowSlot,
+    options: fn(&App) -> WindowOptions,
+    build: fn(&mut Window, &mut App) -> AnyView,
+    /// Bekommt den Grund, wenn es sich nicht öffnen ließ.
+    failed: fn(&str, &mut App),
+}
+
+const LIBRARY_WINDOW: WindowKind = WindowKind {
+    slot: |state| &mut state.window,
+    options: window_options,
+    build: |window, cx| {
+        let view = cx.new(|cx| LibraryWindow::new(window, cx));
+        cx.global_mut::<AppState>().view = view.downgrade();
+        view.into()
+    },
+    failed: |cause, cx| AppState::report(strings::window_not_opened(cause), cx),
+};
 
 pub struct AppState {
     model: Entity<LibraryModel>,
@@ -112,12 +133,24 @@ pub struct AppState {
     paths: Paths,
     exit: Rc<dyn Fn(&mut App)>,
     quitting: Quitting,
-    window: LibrarySlot,
+    window: WindowSlot,
+    settings_window: WindowSlot,
+    /// Das letzte Fenster ging während einer Aufnahme zu.
+    quit_after_capture: bool,
+    hotkeys: Hotkeys,
+    /// Modi, deren Kombination aus den Einstellungen nicht gilt.
+    hotkey_errors: Vec<(CaptureMode, HotkeyError)>,
+    /// Ein Feld nimmt gerade eine Kombination auf.
+    hotkeys_suspended: bool,
+    /// Woher die Hotkey-Felder den Tastendruck bekommen, der gerade ankommt.
+    key_press: fn() -> Option<KeyPress>,
     view: WeakEntity<LibraryWindow>,
     /// Ob die Kopien fehlender Einträge schon aufgeräumt sind.
     swept: bool,
-    /// Letztes Speichern der Einstellungen, das nächste wartet darauf.
-    saving: Task<()>,
+    /// Ob gerade Einstellungen gespeichert werden. Das übernimmt auch `unsaved`.
+    saving: bool,
+    /// Ein Auftrag für jede Änderung, die beim laufenden Speichern noch fehlt.
+    unsaved: Vec<JobGuard>,
 }
 
 impl Global for AppState {}
@@ -152,7 +185,9 @@ pub fn launch(paths: Paths, backend: Arc<dyn CaptureBackend>, cx: &mut App) {
             })
             .await;
         cx.update(|cx| {
-            AppState::init(paths, store, settings, backend, cx);
+            let hotkeys = Hotkeys::new(Box::new(SystemRegistrar::new()));
+            AppState::init(paths, store, settings, backend, hotkeys, cx);
+            AppState::listen_for_hotkeys(cx);
             if let Some(backup) = backup {
                 AppState::report(strings::settings_reset(&backup), cx);
             }
@@ -165,12 +200,14 @@ pub fn launch(paths: Paths, backend: Arc<dyn CaptureBackend>, cx: &mut App) {
 }
 
 impl AppState {
-    /// Legt den Zustand an und bindet Menü und Tasten. Öffnet noch kein Fenster.
+    /// Legt den Zustand an, bindet Menü und Tasten und meldet die Hotkeys an.
+    /// Öffnet noch kein Fenster.
     pub fn init(
         paths: Paths,
         store: Result<Store, StoreError>,
         settings: Settings,
         backend: Arc<dyn CaptureBackend>,
+        hotkeys: Hotkeys,
         cx: &mut App,
     ) {
         let (store, flow) = match store {
@@ -195,12 +232,19 @@ impl AppState {
             paths,
             exit: Rc::new(|cx| cx.quit()),
             quitting: Quitting::No,
-            window: LibrarySlot::Closed,
+            window: WindowSlot::Closed,
+            settings_window: WindowSlot::Closed,
+            quit_after_capture: false,
+            hotkeys,
+            hotkey_errors: Vec::new(),
+            hotkeys_suspended: false,
+            key_press: platform::current_key_press,
             view: WeakEntity::new_invalid(),
             swept: false,
-            saving: Task::ready(()),
+            saving: false,
+            unsaved: Vec::new(),
         });
-        bind_actions(cx);
+        menus::bind_actions(cx);
         // Nur ein Netz für Wege an `quit` vorbei: GPUI wartet hier 200 ms.
         cx.on_app_quit(|cx| {
             AppState::commit_open_name(cx);
@@ -209,13 +253,9 @@ impl AppState {
             async move { jobs.settled().await }
         })
         .detach();
-        cx.on_window_closed(|cx, id| {
-            let state = cx.global_mut::<AppState>();
-            if matches!(state.window, LibrarySlot::Open(handle) if handle.window_id() == id) {
-                state.window = LibrarySlot::Closed;
-            }
-        })
-        .detach();
+        cx.on_window_closed(|cx, id| AppState::window_closed(id, cx))
+            .detach();
+        AppState::apply_hotkeys(cx);
     }
 
     pub fn model(cx: &App) -> Entity<LibraryModel> {
@@ -270,6 +310,9 @@ impl AppState {
         if result.is_err() {
             job.fail();
         }
+        let leaving = std::mem::take(&mut cx.global_mut::<AppState>().quit_after_capture)
+            && AppState::is_unattended(cx)
+            && result.is_ok();
         match result {
             // Abgebrochen, zu klein oder es lief schon eine Aufnahme.
             Ok(entries) if entries.is_empty() => {}
@@ -280,7 +323,7 @@ impl AppState {
                     }
                 });
                 let show = AppState::settings(cx).after_capture == AfterCapture::ShowLibrary;
-                if show && !AppState::jobs(cx).is_closed() {
+                if show && !leaving && !AppState::jobs(cx).is_closed() {
                     AppState::show_library(cx);
                 }
             }
@@ -298,113 +341,14 @@ impl AppState {
                 AppState::show_library(cx);
             }
         }
+        if leaving {
+            AppState::quit(cx);
+        }
     }
 
     /// Ersetzt das Ende des Programms, für Tests.
     pub fn set_exit(exit: impl Fn(&mut App) + 'static, cx: &mut App) {
         cx.global_mut::<AppState>().exit = Rc::new(exit);
-    }
-
-    /// Beendet die App, sobald alles Angenommene fertig ist. Scheitert dabei etwas
-    /// oder dauert es länger als `QUIT_WAIT`, bleibt sie offen und sagt warum;
-    /// erst der nächste Aufruf beendet sie dann in jedem Fall.
-    pub fn quit(cx: &mut App) {
-        // Während eines Fenster-Ereignisses fehlt das Fenster in der App-Liste.
-        cx.defer(|cx| {
-            if matches!(cx.global::<AppState>().quitting, Quitting::Waiting) {
-                return;
-            }
-            AppState::commit_open_name(cx);
-            let jobs = AppState::jobs(cx);
-            let warned = matches!(
-                cx.global::<AppState>().quitting,
-                Quitting::Warned(started) if started == jobs.started()
-            );
-            if warned || jobs.pending().is_empty() {
-                return AppState::exit(cx);
-            }
-            // Bricht auch eine offene Auswahl ab.
-            jobs.close();
-            cx.global_mut::<AppState>().quitting = Quitting::Waiting;
-            AppState::model(cx).update(cx, |_, cx| cx.notify());
-            cx.spawn(async move |cx| {
-                let timeout = cx.background_executor().timer(QUIT_WAIT);
-                let settled = match select(pin!(jobs.settled()), pin!(timeout)).await {
-                    Either::Left(_) => true,
-                    Either::Right(_) => false,
-                };
-                cx.update(|cx| AppState::waited_to_quit(settled, cx));
-            })
-            .detach();
-        });
-    }
-
-    fn waited_to_quit(settled: bool, cx: &mut App) {
-        let jobs = AppState::jobs(cx);
-        if settled && !jobs.has_failed() {
-            return AppState::exit(cx);
-        }
-        let message = if settled {
-            strings::QUIT_AFTER_FAILURE.to_string()
-        } else {
-            strings::quit_timeout(&jobs.pending())
-        };
-        jobs.reopen();
-        cx.global_mut::<AppState>().quitting = Quitting::Warned(jobs.started());
-        AppState::report(message, cx);
-        AppState::show_library(cx);
-    }
-
-    /// macOS kann das Beenden noch ablehnen, ohne es zu melden. Deshalb ist die
-    /// App schon vorher wieder benutzbar und das nächste Beenden möglich.
-    fn exit(cx: &mut App) {
-        let state = cx.global_mut::<AppState>();
-        if matches!(state.quitting, Quitting::Waiting) {
-            state.quitting = Quitting::No;
-        }
-        let exit = state.exit.clone();
-        let window = match state.window {
-            LibrarySlot::Open(handle) => Some(handle),
-            LibrarySlot::Opening | LibrarySlot::Closed => None,
-        };
-        AppState::model(cx).update(cx, |model, cx| {
-            model.jobs().reopen();
-            cx.notify();
-        });
-        let sheet = window.and_then(|handle| {
-            let sheet = handle.update(cx, |_, window, _| platform::open_sheet(window));
-            sheet
-                .map_err(|err| format!("{err:#}"))
-                .flatten()
-                .unwrap_or_else(|err| {
-                    eprintln!("Ein offener Hinweis kann das Beenden verhindern: {err}");
-                    None
-                })
-        });
-        let Some(sheet) = sheet else {
-            return exit(cx);
-        };
-        // Der Hinweis auf die fehlende Berechtigung hielte die App offen.
-        cx.spawn(async move |cx| {
-            sheet.answer(library_window::PERMISSION_CANCEL);
-            cx.update(|cx| exit(cx));
-        })
-        .detach();
-    }
-
-    /// Schreibt einen Namen, der gerade noch getippt wird.
-    fn commit_open_name(cx: &mut App) {
-        let state = cx.global::<AppState>();
-        let (LibrarySlot::Open(handle), Some(view)) = (&state.window, state.view.upgrade()) else {
-            return;
-        };
-        let handle = *handle;
-        let committed = handle.update(cx, |_, window, cx| {
-            view.update(cx, |view, cx| view.commit_name(window, cx))
-        });
-        if let Err(err) = committed {
-            eprintln!("Library-Fenster nicht erreichbar: {err:#}");
-        }
     }
 
     pub fn report(message: impl Into<SharedString>, cx: &mut App) {
@@ -413,37 +357,41 @@ impl AppState {
 
     /// Holt das Library-Fenster nach vorn und öffnet es, falls es zu ist.
     pub fn show_library(cx: &mut App) {
+        AppState::show_window(&LIBRARY_WINDOW, cx);
+    }
+
+    fn show_window(kind: &'static WindowKind, cx: &mut App) {
         // Während eines Fenster-Ereignisses fehlt das Fenster in der App-Liste.
-        cx.defer(|cx| {
-            match cx.global::<AppState>().window {
-                LibrarySlot::Opening => return,
-                LibrarySlot::Open(handle) => {
+        cx.defer(move |cx| {
+            let slot = (kind.slot)(cx.global_mut::<AppState>());
+            match *slot {
+                WindowSlot::Opening => return,
+                WindowSlot::Open(handle) => {
                     let shown = handle.update(cx, |_, window, _| window.activate_window());
                     match shown {
                         Ok(()) => return cx.activate(true),
-                        Err(err) => eprintln!("Library-Fenster nicht erreichbar: {err:#}"),
+                        Err(err) => eprintln!("Fenster nicht erreichbar: {err:#}"),
                     }
                 }
-                LibrarySlot::Closed => {}
+                WindowSlot::Closed => {}
             }
-            cx.global_mut::<AppState>().window = LibrarySlot::Opening;
-            let opening = cx.open_window(window_options(cx), |window, cx| {
-                let view = cx.new(|cx| LibraryWindow::new(window, cx));
-                cx.global_mut::<AppState>().view = view.downgrade();
+            *(kind.slot)(cx.global_mut::<AppState>()) = WindowSlot::Opening;
+            let opening = cx.open_window((kind.options)(cx), |window, cx| {
+                let view = (kind.build)(window, cx);
                 cx.new(|cx| Root::new(view, window, cx))
             });
             cx.spawn(async move |cx| {
                 let opened = opening.await;
                 cx.update(|cx| match opened {
                     Ok(handle) => {
-                        cx.global_mut::<AppState>().window = LibrarySlot::Open(handle.into());
+                        *(kind.slot)(cx.global_mut::<AppState>()) = WindowSlot::Open(handle.into());
                         cx.activate(true);
                     }
                     Err(err) => {
-                        let message = strings::window_not_opened(&format!("{err:#}"));
-                        eprintln!("{message}");
-                        cx.global_mut::<AppState>().window = LibrarySlot::Closed;
-                        AppState::report(message, cx);
+                        let cause = format!("{err:#}");
+                        eprintln!("Fenster nicht geöffnet: {cause}");
+                        *(kind.slot)(cx.global_mut::<AppState>()) = WindowSlot::Closed;
+                        (kind.failed)(&cause, cx);
                     }
                 });
             })
@@ -511,34 +459,6 @@ impl AppState {
             }
         })
         .detach();
-    }
-
-    /// Merkt sich die Größe der Vorschaubilder und speichert sie.
-    pub fn set_thumb_size(thumb_size: f32, cx: &mut App) {
-        let jobs = AppState::jobs(cx);
-        let state = cx.global_mut::<AppState>();
-        if state.settings.thumb_size == thumb_size {
-            return;
-        }
-        let Some(job) = jobs.start(Job::Settings) else {
-            return;
-        };
-        state.settings.thumb_size = thumb_size;
-        let settings = state.settings.clone();
-        let path = state.paths.settings.clone();
-        let previous = std::mem::replace(&mut state.saving, Task::ready(()));
-        let saving = cx.spawn(async move |cx| {
-            previous.await;
-            let saved = cx
-                .background_spawn(async move { settings.save(&path) })
-                .await;
-            if let Err(err) = saved {
-                job.fail();
-                cx.update(|cx| AppState::report(strings::settings_not_saved(&err), cx));
-            }
-            drop(job);
-        });
-        cx.global_mut::<AppState>().saving = saving;
     }
 
     /// Fragt die Berechtigung an und öffnet die passende Systemeinstellung. Ohne
@@ -621,21 +541,4 @@ fn window_options(cx: &App) -> WindowOptions {
         }),
         ..Default::default()
     }
-}
-
-fn bind_actions(cx: &mut App) {
-    cx.on_action(|_: &CaptureRegion, cx| AppState::start_capture(CaptureMode::Region, cx));
-    cx.on_action(|_: &CaptureWindow, cx| AppState::start_capture(CaptureMode::Window, cx));
-    cx.on_action(|_: &CaptureScreen, cx| AppState::start_capture(CaptureMode::Screen, cx));
-    cx.on_action(|_: &Quit, cx| AppState::quit(cx));
-    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
-    library_window::bind_keys(cx);
-    cx.set_menus([
-        Menu::new(strings::APP_NAME).items([MenuItem::action(strings::MENU_QUIT, Quit)]),
-        Menu::new(strings::MENU_CAPTURE).items([
-            MenuItem::action(strings::REGION, CaptureRegion),
-            MenuItem::action(strings::WINDOW, CaptureWindow),
-            MenuItem::action(strings::SCREEN, CaptureScreen),
-        ]),
-    ]);
 }

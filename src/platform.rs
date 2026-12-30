@@ -1,11 +1,16 @@
 //! Schmale native Aufrufe, für die GPUI keine eigene Schnittstelle hat.
 
+use std::ffi::c_void;
+
+use core_foundation::base::{CFType, CFTypeRef, TCFType};
+use core_foundation::data::CFData;
+use core_foundation::string::CFStringRef;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::Window;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
-use objc2::{AnyThread, DefinedClass, class, define_class, msg_send, sel};
-use objc2_app_kit::{NSView, NSWindow};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, class, define_class, msg_send, sel};
+use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSEventType, NSView, NSWindow};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 /// Macht das Fenster zum Tastaturempfänger, ohne die App zu aktivieren. Für
@@ -49,6 +54,131 @@ fn native_window(window: &Window) -> Result<Retained<NSWindow>, String> {
     let view: &NSView = unsafe { appkit.ns_view.cast::<NSView>().as_ref() };
     view.window()
         .ok_or_else(|| "die NSView gehört zu keinem NSWindow".to_string())
+}
+
+/// Ein Tastendruck, wie ihn das System meldet. GPUI kennt nur das Zeichen und
+/// unterschlägt bei manchen Tasten ⇧.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeyPress {
+    /// Virtueller Tastencode (`kVK_…`), unabhängig von der Tastaturbelegung.
+    pub code: u16,
+    /// Wiederholung einer gehaltenen Taste.
+    pub repeat: bool,
+    pub cmd: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+}
+
+impl KeyPress {
+    /// Esc ohne Zusatztaste.
+    pub const ESCAPE: KeyPress = KeyPress {
+        code: 0x35,
+        repeat: false,
+        cmd: false,
+        ctrl: false,
+        alt: false,
+        shift: false,
+    };
+}
+
+/// Der Tastendruck, den AppKit gerade verteilt. `None` außerhalb davon.
+pub fn current_key_press() -> Option<KeyPress> {
+    let event = NSApplication::sharedApplication(MainThreadMarker::new()?).currentEvent()?;
+    if event.r#type() != NSEventType::KeyDown {
+        return None;
+    }
+    let flags = event.modifierFlags();
+    Some(KeyPress {
+        code: event.keyCode(),
+        repeat: event.isARepeat(),
+        cmd: flags.contains(NSEventModifierFlags::Command),
+        ctrl: flags.contains(NSEventModifierFlags::Control),
+        alt: flags.contains(NSEventModifierFlags::Option),
+        shift: flags.contains(NSEventModifierFlags::Shift),
+    })
+}
+
+/// `kUCKeyActionDisplay` und `kUCKeyTranslateNoDeadKeysMask`: das Zeichen für die
+/// Beschriftung einer Taste, auch bei Akzenttasten.
+const KEY_ACTION_DISPLAY: u16 = 3;
+const NO_DEAD_KEYS: u32 = 1;
+
+// SAFETY: Die Signaturen entsprechen `TextInputSources.h`, `UnicodeUtilities.h`
+// und `LowMem.h` aus Carbon. `OSStatus` ist `i32`, `UniCharCount` ist `usize`.
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    static kTISPropertyUnicodeKeyLayoutData: CFStringRef;
+    fn TISCopyCurrentKeyboardLayoutInputSource() -> CFTypeRef;
+    fn TISGetInputSourceProperty(source: CFTypeRef, key: CFStringRef) -> CFTypeRef;
+    fn LMGetKbdType() -> u8;
+    fn UCKeyTranslate(
+        layout: *const c_void,
+        key_code: u16,
+        action: u16,
+        modifiers: u32,
+        keyboard_type: u32,
+        options: u32,
+        dead_key_state: *mut u32,
+        max_length: usize,
+        length: *mut usize,
+        text: *mut u16,
+    ) -> i32;
+}
+
+/// Was die Taste mit diesem Code in der aktuellen Tastaturbelegung schreibt, in
+/// Großbuchstaben. `None`, wenn sie nichts Sichtbares schreibt.
+pub fn key_label(key_code: u16) -> Option<String> {
+    // Die Text Input Sources dürfen nur auf dem Hauptthread benutzt werden.
+    MainThreadMarker::new()?;
+    // SAFETY: Hauptthread, siehe oben. Das Ergebnis gehört uns („Copy“) und wird
+    // von `CFType` freigegeben.
+    let source = unsafe {
+        let source = TISCopyCurrentKeyboardLayoutInputSource();
+        if source.is_null() {
+            return None;
+        }
+        CFType::wrap_under_create_rule(source)
+    };
+    // SAFETY: `source` ist eine gültige Eingabequelle, die Eigenschaft ist laut
+    // Header ein `CFData`. Es gehört uns nicht („Get“) und wird hier festgehalten.
+    let layout = unsafe {
+        let data =
+            TISGetInputSourceProperty(source.as_CFTypeRef(), kTISPropertyUnicodeKeyLayoutData);
+        if data.is_null() {
+            return None;
+        }
+        CFData::wrap_under_get_rule(data.cast())
+    };
+    let mut text = [0u16; 4];
+    let (mut dead_keys, mut length) = (0, 0);
+    // SAFETY: `layout` lebt bis nach dem Aufruf und enthält ein `UCKeyboardLayout`.
+    // Alle Zeiger zeigen auf eigene Variablen, `text` ist so lang wie angegeben.
+    let status = unsafe {
+        UCKeyTranslate(
+            layout.bytes().as_ptr().cast(),
+            key_code,
+            KEY_ACTION_DISPLAY,
+            0,
+            u32::from(LMGetKbdType()),
+            NO_DEAD_KEYS,
+            &mut dead_keys,
+            text.len(),
+            &mut length,
+            text.as_mut_ptr(),
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    let text = String::from_utf16(text.get(..length)?).ok()?;
+    if text.trim().is_empty() || text.chars().any(char::is_control) {
+        return None;
+    }
+    // „ß“ bliebe als „SS“ nicht wiederzuerkennen.
+    let upper = text.to_uppercase();
+    let same_length = upper.chars().count() == text.chars().count();
+    Some(if same_length { upper } else { text })
 }
 
 /// `kCoreEventClass` und `kAEQuitApplication`.

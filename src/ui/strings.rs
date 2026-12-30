@@ -3,8 +3,11 @@
 use std::io;
 use std::path::Path;
 
+use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+
 use crate::capture::CaptureError;
-use crate::library::StoreError;
+use crate::hotkeys::HotkeyError;
+use crate::library::{CaptureMode, StoreError};
 use crate::ui::Job;
 
 pub const APP_NAME: &str = "Rustndrag";
@@ -14,6 +17,8 @@ pub const WINDOW: &str = "Fenster";
 pub const SCREEN: &str = "Bildschirm";
 pub const MENU_CAPTURE: &str = "Aufnahme";
 pub const MENU_QUIT: &str = "Rustndrag beenden";
+
+pub const MENU_SETTINGS: &str = "Einstellungen…";
 
 pub const SEARCH: &str = "Suche…";
 pub const NAME: &str = "Name";
@@ -40,6 +45,31 @@ pub const QUIT_AFTER_FAILURE: &str = "Rustndrag ist noch offen, weil etwas nicht
 
 pub const DRAG_TIMEOUT: &str =
     "Herausziehen fehlgeschlagen: Die Dateien waren nicht rechtzeitig bereit.";
+
+pub const SETTINGS: &str = "Einstellungen";
+pub const SETTINGS_CAPTURE: &str = "Aufnahme";
+pub const SHOW_CURSOR: &str = "Mauszeiger mit aufnehmen";
+pub const WINDOW_SHADOW: &str = "Fensterschatten mit aufnehmen";
+pub const WINDOW_SHADOW_HINT: &str = "Gilt für die Aufnahme einzelner Fenster.";
+pub const DIM: &str = "Bildschirm bei der Auswahl abdunkeln";
+pub const CROSSHAIR: &str = "Fadenkreuz bei der Auswahl zeigen";
+pub const ALL_DISPLAYS: &str = "Alle Bildschirme aufnehmen";
+pub const ALL_DISPLAYS_HINT: &str = "„Bildschirm“ nimmt dann jeden angeschlossenen Monitor als eigenes Bild auf, sonst nur den unter dem Mauszeiger.";
+pub const AFTER_CAPTURE: &str = "Nach der Aufnahme";
+pub const AFTER_CAPTURE_SHOW: &str = "Library zeigen";
+pub const AFTER_CAPTURE_STAY: &str = "Im Hintergrund bleiben";
+
+pub const SETTINGS_NAMES: &str = "Namen neuer Aufnahmen";
+pub const NAME_PREFIX: &str = "Anfang";
+pub const NAME_PREFIX_EMPTY: &str =
+    "Der Anfang darf nicht leer sein. Bis dahin gilt der bisherige weiter.";
+pub const NAME_DIGITS: &str = "Mindestens so viele Ziffern";
+
+pub const SETTINGS_HOTKEYS: &str = "Tastenkürzel";
+pub const HOTKEYS_HINT: &str = "Sie wirken in jeder App. Solange mindestens eins aktiv ist, läuft Rustndrag auch ohne offenes Fenster weiter.";
+pub const HOTKEY_NONE: &str = "Festlegen…";
+pub const HOTKEY_RECORDING: &str = "Tasten drücken…";
+pub const HOTKEY_CLEAR: &str = "Löschen";
 
 pub const NO_HOME: &str = "Der Benutzerordner ist unbekannt, $HOME ist nicht gesetzt.";
 pub const EMPTY_LIBRARY_VARIABLE: &str = "RUSTNDRAG_LIBRARY ist gesetzt, aber leer.";
@@ -182,6 +212,85 @@ pub fn window_not_opened(cause: &str) -> String {
     format!("Das Library-Fenster konnte nicht geöffnet werden: {cause}")
 }
 
+pub fn settings_not_opened(cause: &str) -> String {
+    format!("Die Einstellungen konnten nicht geöffnet werden: {cause}")
+}
+
+pub fn name_example(name: &str) -> String {
+    format!("Beispiel: {name}")
+}
+
+pub fn mode(mode: CaptureMode) -> &'static str {
+    match mode {
+        CaptureMode::Region => REGION,
+        CaptureMode::Window => WINDOW,
+        CaptureMode::Screen => SCREEN,
+    }
+}
+
+pub fn hotkey_error(err: &HotkeyError) -> String {
+    match err {
+        HotkeyError::Invalid => "Diese Kombination lässt sich nicht verwenden".to_string(),
+        HotkeyError::NeedsModifier => "Nur zusammen mit ⌘, ⌃ oder ⌥ möglich".to_string(),
+        HotkeyError::Duplicate(other) => format!("Schon für „{}“ vergeben", mode(*other)),
+        HotkeyError::Taken => "Schon von einer anderen App belegt".to_string(),
+        HotkeyError::System(cause) => format!("Vom System abgelehnt: {cause}"),
+    }
+}
+
+/// Eine Kombination wie in den Menüs von macOS, zum Beispiel „⇧⌘A“. `label` ist
+/// das Zeichen, das die Taste in der aktuellen Belegung schreibt.
+pub fn hotkey(hotkey: &HotKey, label: Option<String>) -> String {
+    let modifiers = [
+        (Modifiers::CONTROL, '⌃'),
+        (Modifiers::ALT, '⌥'),
+        (Modifiers::SHIFT, '⇧'),
+        (Modifiers::META, '⌘'),
+    ];
+    let mut text: String = modifiers
+        .into_iter()
+        .filter(|(modifier, _)| hotkey.mods.contains(*modifier))
+        .map(|(_, symbol)| symbol)
+        .collect();
+    let code = hotkey.key.to_string();
+    let key = match (special_key(hotkey.key), label) {
+        (Some(name), _) => name.to_string(),
+        // Der Ziffernblock schreibt dieselben Zeichen wie andere Tasten.
+        (None, Some(label)) if code.starts_with("Numpad") => format!("Ziffernblock {label}"),
+        (None, Some(label)) => label,
+        // Ohne Belegung zählt der Aufdruck einer US-Tastatur.
+        (None, None) => code
+            .trim_start_matches("Key")
+            .trim_start_matches("Digit")
+            .to_string(),
+    };
+    text.push_str(&key);
+    text
+}
+
+/// Tasten, die nichts Sichtbares schreiben.
+fn special_key(key: Code) -> Option<&'static str> {
+    Some(match key {
+        Code::Space => "Leertaste",
+        Code::Enter => "↩",
+        Code::NumpadEnter => "⌤",
+        Code::Tab => "⇥",
+        Code::Backspace => "⌫",
+        Code::Delete => "⌦",
+        Code::Insert => "Einfg",
+        Code::Escape => "⎋",
+        Code::Home => "↖",
+        Code::End => "↘",
+        Code::PageUp => "⇞",
+        Code::PageDown => "⇟",
+        Code::ArrowLeft => "←",
+        Code::ArrowRight => "→",
+        Code::ArrowUp => "↑",
+        Code::ArrowDown => "↓",
+        _ => return None,
+    })
+}
+
 fn store_error(err: &StoreError) -> String {
     match err {
         StoreError::Io { path, source } => {
@@ -238,6 +347,22 @@ mod tests {
         assert_eq!(file_size(999_600), "1,0 MB");
         assert_eq!(file_size(1_800_000), "1,8 MB");
         assert_eq!(file_size(2_300_000_000), "2,3 GB");
+    }
+
+    #[test]
+    fn hotkeys_look_like_in_macos_menus() {
+        let show = |text: &str, label: Option<&str>| {
+            let parsed = crate::hotkeys::parse_hotkey(text).unwrap();
+            hotkey(&parsed, label.map(str::to_string))
+        };
+        assert_eq!(show("cmd+shift+alt+ctrl+KeyA", Some("A")), "⌃⌥⇧⌘A");
+        // Auf einer deutschen Tastatur liegt „Z“ dort, wo „KeyY“ ist.
+        assert_eq!(show("cmd+KeyY", Some("Z")), "⌘Z");
+        assert_eq!(show("cmd+Semicolon", Some("Ö")), "⌘Ö");
+        assert_eq!(show("cmd+Digit4", None), "⌘4");
+        assert_eq!(show("F5", None), "F5");
+        assert_eq!(show("ctrl+Space", None), "⌃Leertaste");
+        assert_eq!(show("ctrl+Numpad1", Some("1")), "⌃Ziffernblock 1");
     }
 
     #[test]

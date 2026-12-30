@@ -16,6 +16,14 @@ pub enum CaptureMode {
     Screen,
 }
 
+impl CaptureMode {
+    pub const ALL: [CaptureMode; 3] = [
+        CaptureMode::Region,
+        CaptureMode::Window,
+        CaptureMode::Screen,
+    ];
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Meta {
     pub version: u32,

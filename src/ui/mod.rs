@@ -1,10 +1,11 @@
-//! Oberfläche: App-Zustand, Library-Fenster und Texte.
+//! Oberfläche: App-Zustand, die Fenster und Texte.
 
 mod app;
 mod grid;
 mod jobs;
 mod library_window;
 mod model;
+mod settings_window;
 pub mod strings;
 mod thumb_cache;
 

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, Local, TimeZone};
+use global_hotkey::hotkey::HotKey;
 use gpui::{
     AnyWindowHandle, KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels, Point,
     TestAppContext, VisualTestContext, point, px,
@@ -16,6 +17,7 @@ use gpui::{
 use image::RgbaImage;
 use rustndrag::capture::{CaptureBackend, CaptureError, DisplayInfo, WindowInfo};
 use rustndrag::geometry::RectF;
+use rustndrag::hotkeys::{HotkeyError, Hotkeys, Registrar};
 use rustndrag::library::{CaptureMode, Meta, NewEntry, Store, StoreError};
 use rustndrag::settings::{AfterCapture, Settings};
 use rustndrag::ui::{AppState, Job, Paths, strings};
@@ -61,6 +63,18 @@ impl CaptureBackend for FakeBackend {
     }
 }
 
+/// Diese Tests setzen keine Hotkeys, beim System darf nie einer landen.
+struct NoHotkeys;
+
+impl Registrar for NoHotkeys {
+    fn register(&mut self, hotkey: HotKey) -> Result<(), HotkeyError> {
+        panic!("{hotkey} angemeldet")
+    }
+    fn unregister(&mut self, hotkey: HotKey) -> Result<(), HotkeyError> {
+        panic!("{hotkey} abgemeldet")
+    }
+}
+
 fn rect(x: f64, y: f64, w: f64, h: f64) -> RectF {
     RectF { x, y, w, h }
 }
@@ -98,7 +112,15 @@ fn start_in(dir: TempDir, names: &[&str], settings: Settings, cx: &mut TestAppCo
     });
     cx.update(|cx| {
         gpui_component::init(cx);
-        AppState::init(paths, Ok(store.clone()), settings, backend.clone(), cx);
+        let hotkeys = Hotkeys::new(Box::new(NoHotkeys));
+        AppState::init(
+            paths,
+            Ok(store.clone()),
+            settings,
+            backend.clone(),
+            hotkeys,
+            cx,
+        );
         AppState::model(cx).update(cx, |model, _| {
             // Endgültig im Temp-Ordner, nie in den echten Papierkorb.
             model.set_delete(|entry| {
@@ -861,7 +883,8 @@ fn failed_load_removes_no_cached_copies(cx: &mut TestAppContext) {
     });
     cx.update(|cx| {
         gpui_component::init(cx);
-        AppState::init(paths, Ok(store), Settings::default(), backend, cx);
+        let hotkeys = Hotkeys::new(Box::new(NoHotkeys));
+        AppState::init(paths, Ok(store), Settings::default(), backend, hotkeys, cx);
         AppState::load_library(cx);
     });
     cx.run_until_parked();

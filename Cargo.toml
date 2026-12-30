@@ -28,7 +28,3 @@ unicode-normalization = "0.1"
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }
 tempfile = "3"
-
-# Die Abhängigkeiten kommen in den folgenden Tasks hinzu; bis dahin ungenutzt.
-[lints.cargo]
-unused_dependencies = "allow"
