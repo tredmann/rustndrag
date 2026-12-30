@@ -66,21 +66,27 @@ fn run() -> Result<(), String> {
     let Some(front) = windows.first() else {
         return Err("Kein Fenster zum Aufnehmen gefunden.".into());
     };
-    let image = backend
-        .capture_window(front.id, false, false)
-        .map_err(|e| format!("Fenster {}: {e}", front.id))?;
-    let path = out.join("window.png");
-    image
-        .save(&path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
     println!(
-        "Vorderstes Fenster ({}): Bild {}×{} bei {}×{} Punkten -> {}",
-        front.app_name,
-        image.width(),
-        image.height(),
-        front.frame.w,
-        front.frame.h,
-        path.display()
+        "Vorderstes Fenster ({}): {}×{} Punkte",
+        front.app_name, front.frame.w, front.frame.h
     );
+    // Zweimal, damit man sieht, ob die Ausgabegröße Platz für den Schatten lässt
+    // oder das Fenster verkleinert.
+    for (shadow, file) in [(false, "window.png"), (true, "window_shadow.png")] {
+        let image = backend
+            .capture_window(front.id, false, shadow)
+            .map_err(|e| format!("Fenster {} (Schatten {shadow}): {e}", front.id))?;
+        let path = out.join(file);
+        image
+            .save(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        println!(
+            "  Schatten {}: Bild {}×{} Pixel -> {}",
+            if shadow { "an" } else { "aus" },
+            image.width(),
+            image.height(),
+            path.display()
+        );
+    }
     Ok(())
 }

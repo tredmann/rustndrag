@@ -21,7 +21,7 @@ fn coded_image(w: u32, h: u32, display: u32) -> RgbaImage {
 }
 
 struct FakeBackend {
-    permission: bool,
+    permission: AtomicBool,
     displays: Vec<DisplayInfo>,
     cursor_display: u32,
     windows: Vec<WindowInfo>,
@@ -29,12 +29,15 @@ struct FakeBackend {
     window_gone: bool,
     capture_calls: AtomicUsize,
     shown_cursor: Mutex<Vec<bool>>,
+    /// (Mauszeiger, Schatten) je Fensteraufnahme.
+    window_flags: Mutex<Vec<(bool, bool)>>,
+    first_display_capture_at: Mutex<Option<chrono::DateTime<chrono::Local>>>,
 }
 
 impl FakeBackend {
     fn new(displays: Vec<DisplayInfo>) -> FakeBackend {
         FakeBackend {
-            permission: true,
+            permission: AtomicBool::new(true),
             cursor_display: displays[0].id,
             displays,
             windows: Vec::new(),
@@ -42,6 +45,8 @@ impl FakeBackend {
             window_gone: false,
             capture_calls: AtomicUsize::new(0),
             shown_cursor: Mutex::new(Vec::new()),
+            window_flags: Mutex::new(Vec::new()),
+            first_display_capture_at: Mutex::new(None),
         }
     }
 
@@ -69,7 +74,7 @@ fn window(id: u32, frame: RectF, app: &str, title: Option<&str>) -> WindowInfo {
 
 impl CaptureBackend for FakeBackend {
     fn has_permission(&self) -> bool {
-        self.permission
+        self.permission.load(Ordering::SeqCst)
     }
     fn request_permission(&self) {}
     fn displays(&self) -> Result<Vec<DisplayInfo>, CaptureError> {
@@ -84,6 +89,11 @@ impl CaptureBackend for FakeBackend {
     fn capture_display(&self, id: u32, show_cursor: bool) -> Result<RgbaImage, CaptureError> {
         self.capture_calls.fetch_add(1, Ordering::SeqCst);
         self.shown_cursor.lock().unwrap().push(show_cursor);
+        self.first_display_capture_at
+            .lock()
+            .unwrap()
+            .get_or_insert_with(chrono::Local::now);
+        std::thread::sleep(std::time::Duration::from_millis(5));
         let d = self
             .displays
             .iter()
@@ -98,14 +108,25 @@ impl CaptureBackend for FakeBackend {
     fn windows(&self) -> Result<Vec<WindowInfo>, CaptureError> {
         Ok(self.windows.clone())
     }
-    fn capture_window(&self, id: u32, _: bool, _: bool) -> Result<RgbaImage, CaptureError> {
+    fn capture_window(
+        &self,
+        id: u32,
+        show_cursor: bool,
+        shadow: bool,
+    ) -> Result<RgbaImage, CaptureError> {
         self.capture_calls.fetch_add(1, Ordering::SeqCst);
+        self.window_flags
+            .lock()
+            .unwrap()
+            .push((show_cursor, shadow));
         if self.window_gone {
             return Err(CaptureError::WindowGone);
         }
         let w = self.windows.iter().find(|w| w.id == id).unwrap();
+        // Immer 2x; mit Schatten ist das Bild 20 Pixel breiter als das Fenster.
+        let extra = if shadow { 20 } else { 0 };
         Ok(coded_image(
-            (w.frame.w * 2.) as u32,
+            (w.frame.w * 2.) as u32 + extra,
             (w.frame.h * 2.) as u32,
             99,
         ))
@@ -150,7 +171,7 @@ impl Fixture {
 #[test]
 fn missing_permission_stores_nothing() {
     let mut backend = FakeBackend::retina();
-    backend.permission = false;
+    backend.permission = AtomicBool::new(false);
     let f = fixture(backend);
 
     assert!(matches!(
@@ -369,4 +390,120 @@ fn capture_screens_is_ignored_while_a_capture_runs() {
         .finish(frozen, Selection::Cancelled, &f.settings)
         .unwrap();
     assert_eq!(f.flow.capture_screens(&f.settings).unwrap().len(), 1);
+}
+
+#[test]
+fn window_capture_checks_permission_again_in_finish() {
+    let mut backend = FakeBackend::retina();
+    let win = window(7, rect(10., 10., 40., 30.), "Safari", None);
+    backend.windows = vec![win.clone()];
+    let f = fixture(backend);
+    let frozen = f.begin();
+    let calls = f.backend.calls();
+
+    f.backend.permission.store(false, Ordering::SeqCst);
+    let result = f.flow.finish(frozen, Selection::Window(win), &f.settings);
+
+    assert!(matches!(result, Err(CaptureError::PermissionMissing)));
+    assert_eq!(f.backend.calls(), calls);
+    assert!(f.entries().is_empty());
+    f.backend.permission.store(true, Ordering::SeqCst);
+    assert!(f.flow.begin(&f.settings).unwrap().is_some());
+}
+
+#[test]
+fn window_scale_comes_from_the_display_with_most_overlap() {
+    let mut backend = FakeBackend::new(vec![
+        display(1, rect(0., 0., 100., 80.), 2.),
+        display(2, rect(100., 0., 60., 40.), 1.),
+    ]);
+    // 10 Punkte liegen auf Monitor 1, 50 auf Monitor 2.
+    let straddling = window(7, rect(90., 0., 60., 40.), "Safari", None);
+    // Liegt auf keinem Monitor: der erste Monitor gilt.
+    let nowhere = window(8, rect(500., 500., 50., 50.), "Notizen", None);
+    backend.windows = vec![straddling.clone(), nowhere.clone()];
+    let mut f = fixture(backend);
+    // Mit Schatten ist das Bild breiter als das Fenster mal Skala.
+    f.settings.window_shadow = true;
+
+    let frozen = f.begin();
+    let a = f
+        .flow
+        .finish(frozen, Selection::Window(straddling), &f.settings)
+        .unwrap()
+        .unwrap();
+    assert_eq!(a.meta.scale, 1.0);
+    assert_eq!(a.meta.width, 140);
+
+    let frozen = f.begin();
+    let b = f
+        .flow
+        .finish(frozen, Selection::Window(nowhere), &f.settings)
+        .unwrap()
+        .unwrap();
+    assert_eq!(b.meta.scale, 2.0);
+}
+
+#[test]
+fn region_time_is_the_time_of_begin() {
+    let f = fixture(FakeBackend::retina());
+    let frozen = f.begin();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let sel = Selection::Region {
+        display: 1,
+        rect: rect(0., 0., 20., 20.),
+    };
+
+    let entry = f.flow.finish(frozen, sel, &f.settings).unwrap().unwrap();
+
+    // Genommen vor der ersten Monitoraufnahme, nicht danach und nicht in finish.
+    let first_capture = f.backend.first_display_capture_at.lock().unwrap().unwrap();
+    assert!(entry.meta.captured_at <= first_capture);
+}
+
+#[test]
+fn cursor_and_shadow_settings_reach_the_backend() {
+    let mut backend = FakeBackend::retina();
+    let win = window(7, rect(10., 10., 40., 30.), "Safari", None);
+    backend.windows = vec![win.clone()];
+    let mut f = fixture(backend);
+    f.settings.show_cursor = false;
+    f.settings.window_shadow = true;
+
+    let frozen = f.begin();
+    f.flow
+        .finish(frozen, Selection::Window(win), &f.settings)
+        .unwrap();
+    f.flow.capture_screens(&f.settings).unwrap();
+    assert_eq!(*f.backend.shown_cursor.lock().unwrap(), vec![false, false]);
+    assert_eq!(*f.backend.window_flags.lock().unwrap(), vec![(false, true)]);
+
+    f.backend.shown_cursor.lock().unwrap().clear();
+    f.backend.window_flags.lock().unwrap().clear();
+    f.settings.show_cursor = true;
+    f.settings.window_shadow = false;
+    let win = f.backend.windows[0].clone();
+    let frozen = f.begin();
+    f.flow
+        .finish(frozen, Selection::Window(win), &f.settings)
+        .unwrap();
+    assert_eq!(*f.backend.shown_cursor.lock().unwrap(), vec![true]);
+    assert_eq!(*f.backend.window_flags.lock().unwrap(), vec![(true, false)]);
+}
+
+#[test]
+fn app_name_uses_the_centre_of_the_clamped_selection() {
+    let mut backend = FakeBackend::retina();
+    backend.windows = vec![window(10, rect(0., 0., 30., 80.), "Links", None)];
+    let f = fixture(backend);
+    let frozen = f.begin();
+    // Roh liegt die Mitte bei x = -30 (kein Fenster), begrenzt auf den Monitor bei x = 20.
+    let sel = Selection::Region {
+        display: 1,
+        rect: rect(-100., 10., 140., 20.),
+    };
+
+    let entry = f.flow.finish(frozen, sel, &f.settings).unwrap().unwrap();
+
+    assert_eq!(entry.meta.app_name.as_deref(), Some("Links"));
 }

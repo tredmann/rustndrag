@@ -89,6 +89,7 @@ impl CaptureFlow {
             return Ok(None);
         };
         self.require_permission()?;
+        let taken_at = Local::now();
         let mut displays = Vec::new();
         for info in self.backend.displays()? {
             let image = self
@@ -99,7 +100,6 @@ impl CaptureFlow {
                 image: Arc::new(image),
             });
         }
-        let taken_at = Local::now();
         let windows = self.backend.windows()?;
         *self.frozen_at.lock().expect("frozen_at poisoned") = Some(taken_at);
         guard.keep();
@@ -125,13 +125,15 @@ impl CaptureFlow {
                 shot
             }
             Selection::Window(window) => {
+                // Die Berechtigung kann seit `begin` entzogen worden sein.
+                self.require_permission()?;
                 let image = self.backend.capture_window(
                     window.id,
                     settings.show_cursor,
                     settings.window_shadow,
                 )?;
                 Shot {
-                    scale: image.width() as f32 / window.frame.w as f32,
+                    scale: window_scale(&frozen, &window),
                     image,
                     mode: CaptureMode::Window,
                     app_name: Some(window.app_name),
@@ -236,9 +238,18 @@ fn crop_region(
         return Ok(None);
     };
     let cropped = imageops::crop_imm(image.as_ref(), px.x, px.y, px.w, px.h).to_image();
+    // Wie beim Zuschneiden zählt nur der Teil der Auswahl, der auf dem Monitor liegt.
+    let on_display = rect
+        .intersect(&RectF {
+            x: 0.,
+            y: 0.,
+            w: frame.w,
+            h: frame.h,
+        })
+        .unwrap_or(rect);
     let centre = PointF {
-        x: frame.x + rect.x + rect.w / 2.,
-        y: frame.y + rect.y + rect.h / 2.,
+        x: frame.x + on_display.x + on_display.w / 2.,
+        y: frame.y + on_display.y + on_display.h / 2.,
     };
     let app_name = frozen
         .windows
@@ -253,4 +264,22 @@ fn crop_region(
         window_title: None,
         captured_at: frozen_at.unwrap_or_else(Local::now),
     }))
+}
+
+/// Skala des Monitors, auf dem das Fenster am meisten Fläche hat. Liegt es auf
+/// keinem, gilt der erste Monitor, und ohne Monitor 1.0.
+fn window_scale(frozen: &Frozen, window: &WindowInfo) -> f32 {
+    let overlap = |d: &FrozenDisplay| {
+        window
+            .frame
+            .intersect(&d.info.frame)
+            .map_or(0., |r| r.w * r.h)
+    };
+    frozen
+        .displays
+        .iter()
+        .filter(|d| overlap(d) > 0.)
+        .max_by(|a, b| overlap(a).total_cmp(&overlap(b)))
+        .or_else(|| frozen.displays.first())
+        .map_or(1.0, |d| d.info.scale)
 }
