@@ -213,17 +213,18 @@ mod tests {
 
     #[test]
     fn adjacent_selections_share_pixel_edge_at_fractional_scale() {
-        // Skalierung 1.5: Kante bei 33.3 Punkten fällt auf 49.95 Pixel.
+        // Skalierung 1.5: Die gemeinsame Kante bei 20.6 Punkten liegt bei 30.9 Pixel (-> 31).
+        // Kantenrundung ergibt 15..31, Rundung der Breite ergäbe 15..30.
         let size = (100., 100.);
         let img = (150, 150);
         let left = RectF {
-            x: 0.,
+            x: 10.3,
             y: 0.,
-            w: 33.3,
+            w: 10.3,
             h: 50.,
         };
         let right = RectF {
-            x: 33.3,
+            x: 20.6,
             y: 0.,
             w: 40.,
             h: 50.,
