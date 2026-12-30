@@ -11,6 +11,7 @@ gpui-component = "=1.2.0"
 screencapturekit = { version = "=12.0.2", features = ["macos_14_0"] }
 global-hotkey = "=0.11.0"
 core-graphics = "0.25"
+core-foundation = "0.10"
 objc2-app-kit = "=0.3.2"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
