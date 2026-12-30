@@ -1,4 +1,4 @@
-use gpui::{prelude::*, App, Bounds, WindowBounds, WindowOptions, div, px, size};
+use gpui::{App, Bounds, WindowBounds, WindowOptions, div, prelude::*, px, size};
 
 struct Leer;
 
