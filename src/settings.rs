@@ -73,7 +73,7 @@ impl Settings {
     /// nicht gelesen oder nicht gesichert werden, bleibt sie liegen und es
     /// gelten die Vorgaben.
     pub fn load(path: &Path) -> (Settings, Option<PathBuf>) {
-        let text = match fs::read_to_string(path) {
+        let bytes = match fs::read(path) {
             Ok(text) => text,
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 return (Settings::default(), None);
@@ -86,7 +86,7 @@ impl Settings {
                 return (Settings::default(), None);
             }
         };
-        match serde_json::from_str(&text) {
+        match serde_json::from_slice(&bytes) {
             Ok(settings) => (settings, None),
             Err(parse_err) => {
                 let backup = sibling(path, ".bak");
@@ -119,7 +119,14 @@ impl Settings {
         let result = self.write_tmp(&tmp).and_then(|()| fs::rename(&tmp, path));
         if result.is_err() {
             // Der ursprüngliche Fehler zählt; ein Fehler beim Aufräumen nicht.
-            let _ = fs::remove_file(&tmp);
+            if let Err(err) = fs::remove_file(&tmp)
+                && err.kind() != io::ErrorKind::NotFound
+            {
+                eprintln!(
+                    "Temp-Datei konnte nicht entfernt werden ({}): {err}",
+                    tmp.display()
+                );
+            }
         }
         result
     }
@@ -183,6 +190,22 @@ mod tests {
         assert_eq!(backup, Some(bak.clone()));
         assert!(!path.exists());
         assert_eq!(fs::read_to_string(&bak).unwrap(), "{ kaputt");
+    }
+
+    #[test]
+    fn non_utf8_settings_are_backed_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let bytes = [0xff, 0xfe];
+        fs::write(&path, bytes).unwrap();
+
+        let (settings, backup) = Settings::load(&path);
+
+        let bak = dir.path().join("settings.json.bak");
+        assert_eq!(settings, Settings::default());
+        assert_eq!(backup, Some(bak.clone()));
+        assert!(!path.exists());
+        assert_eq!(fs::read(&bak).unwrap(), bytes);
     }
 
     #[test]
