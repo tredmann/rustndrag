@@ -21,7 +21,28 @@ use screencapturekit::screenshot_manager::{CGImageExt, SCScreenshotManager};
 use screencapturekit::shareable_content::SCShareableContentInfo;
 
 use super::{CaptureBackend, CaptureError, DisplayInfo, WindowInfo};
-use crate::geometry::{PointF, RectF};
+use crate::geometry::{PixelRect, PointF, RectF};
+
+/// Die CGWindowID eines eigenen GPUI-Fensters. `windows()` lässt eigene Fenster
+/// weg, die Handprobe `shadow_smoke` braucht die Id trotzdem.
+pub fn own_window_number(window: &gpui::Window) -> Result<u32, String> {
+    use objc2_app_kit::NSView;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    // Vollqualifiziert, weil `Window::window_handle` das GPUI-Handle liefert.
+    let handle = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return Err("kein AppKit-Fenster".into());
+    };
+    // SAFETY: `ns_view` zeigt laut `AppKitWindowHandle` auf die NSView des Fensters;
+    // sie lebt mindestens so lange wie das geliehene `window`, und GPUI gibt
+    // `&Window` nur auf dem Haupt-Thread heraus.
+    let view: &NSView = unsafe { appkit.ns_view.cast::<NSView>().as_ref() };
+    let native = view
+        .window()
+        .ok_or("die NSView gehört zu keinem NSWindow")?;
+    u32::try_from(native.windowNumber()).map_err(|e| e.to_string())
+}
 
 /// Kleinste Kantenlänge eines Fensters in Punkten, damit es in der Liste erscheint.
 const MIN_WINDOW_EDGE: f64 = 40.;
@@ -108,6 +129,7 @@ impl MacBackend {
         take_image(
             &filter,
             SCStreamConfiguration::new().with_shows_cursor(show_cursor),
+            Output::Exact,
         )
     }
 
@@ -133,7 +155,15 @@ impl MacBackend {
             .with_shows_cursor(show_cursor)
             .with_ignores_shadows_single_window(!shadow)
             .map_err(system)?;
-        take_image(&filter, config)
+        take_image(
+            &filter,
+            config,
+            if shadow {
+                Output::WithShadow
+            } else {
+                Output::Exact
+            },
+        )
     }
 }
 
@@ -189,24 +219,80 @@ fn rect_of(frame: CGRect) -> RectF {
     }
 }
 
-fn pixel_size(filter: &SCContentFilter) -> Result<(u32, u32), CaptureError> {
-    SCShareableContentInfo::for_filter(filter)
-        .map(|info| info.pixel_size())
-        .ok_or_else(|| CaptureError::System("Bildgröße des Inhalts unbekannt".into()))
+/// Wie weit der Schatten eines Fensters höchstens über den Rahmen hinausreicht,
+/// großzügig geschätzt (gemessen: rund 25 Punkte links, 30 oben, 30 unten).
+const SHADOW_MARGIN_POINTS: f32 = 120.;
+
+/// Wie die Ausgabe zu behandeln ist.
+enum Output {
+    /// Genau die Größe des Inhalts (Monitore, Fenster ohne Schatten).
+    Exact,
+    /// Fenster mit Schatten. `pixel_size()` kennt den Schatten nicht und würde
+    /// Fenster samt Schatten in die Fenstergröße quetschen. Gemessen: Ist die
+    /// Ausgabe größer und `scales_to_fit` aus, liegt der Inhalt unskaliert in der
+    /// linken oberen Ecke, Fenster samt Schatten. Der Rest ist transparent und
+    /// wird abgeschnitten.
+    WithShadow,
 }
 
 fn take_image(
     filter: &SCContentFilter,
     config: SCStreamConfiguration,
+    output: Output,
 ) -> Result<RgbaImage, CaptureError> {
-    let (w, h) = pixel_size(filter)?;
-    let config = config.with_width(w).with_height(h);
+    let info = SCShareableContentInfo::for_filter(filter)
+        .ok_or_else(|| CaptureError::System("Bildgröße des Inhalts unbekannt".into()))?;
+    let (w, h) = info.pixel_size();
+    let config = match output {
+        Output::Exact => config.with_width(w).with_height(h),
+        Output::WithShadow => {
+            let margin = (SHADOW_MARGIN_POINTS * info.point_pixel_scale()).ceil() as u32;
+            config
+                .with_width(w + 2 * margin)
+                .with_height(h + 2 * margin)
+                .with_scales_to_fit(false)
+        }
+    };
     let cg = SCScreenshotManager::capture_image(filter, &config).map_err(system)?;
     let (width, height) = (cg.width() as u32, cg.height() as u32);
     let mut rgba = cg.rgba_data().map_err(system)?;
     unpremultiply_in_place(&mut rgba);
-    RgbaImage::from_raw(width, height, rgba)
-        .ok_or_else(|| CaptureError::System(format!("Pixeldaten passen nicht zu {width}×{height}")))
+    let image = RgbaImage::from_raw(width, height, rgba).ok_or_else(|| {
+        CaptureError::System(format!("Pixeldaten passen nicht zu {width}×{height}"))
+    })?;
+    match output {
+        Output::Exact => Ok(image),
+        Output::WithShadow => {
+            let crop = visible_bounds(image.as_raw(), width, height)
+                .ok_or_else(|| CaptureError::System("Das Fensterbild ist leer".into()))?;
+            Ok(image::imageops::crop_imm(&image, crop.x, crop.y, crop.w, crop.h).to_image())
+        }
+    }
+}
+
+/// Kleinstes Rechteck, das alle Pixel mit Alpha über 0 enthält. `None`, wenn das
+/// Bild vollständig transparent ist.
+fn visible_bounds(rgba: &[u8], width: u32, height: u32) -> Option<PixelRect> {
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    let mut any = false;
+    for (index, px) in rgba.chunks_exact(4).enumerate() {
+        if px[3] == 0 {
+            continue;
+        }
+        let (x, y) = (index as u32 % width, index as u32 / width);
+        any = true;
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    debug_assert!(y1 < height || !any);
+    any.then(|| PixelRect {
+        x: x0,
+        y: y0,
+        w: x1 - x0 + 1,
+        h: y1 - y0 + 1,
+    })
 }
 
 /// Fenster-Ids der Fenster auf dem Bildschirm, vorderstes zuerst.
@@ -355,6 +441,58 @@ mod tests {
         assert_eq!(&px[8..12], &[1, 2, 3, 255]);
         // Ungültige Werte (Farbe größer als Alpha) werden begrenzt.
         assert_eq!(&px[12..16], &[255, 0, 0, 100]);
+    }
+
+    fn rgba(width: u32, height: u32, opaque: &[(u32, u32)]) -> Vec<u8> {
+        let mut px = vec![0u8; (width * height * 4) as usize];
+        for &(x, y) in opaque {
+            let i = ((y * width + x) * 4) as usize;
+            px[i..i + 4].copy_from_slice(&[9, 9, 9, 1]);
+        }
+        px
+    }
+
+    #[test]
+    fn visible_bounds_surround_all_non_transparent_pixels() {
+        let px = rgba(10, 8, &[(3, 2), (6, 5), (4, 4)]);
+        assert_eq!(
+            visible_bounds(&px, 10, 8),
+            Some(PixelRect {
+                x: 3,
+                y: 2,
+                w: 4,
+                h: 4
+            })
+        );
+    }
+
+    #[test]
+    fn visible_bounds_of_a_single_pixel_and_the_full_image() {
+        let px = rgba(5, 5, &[(0, 4)]);
+        assert_eq!(
+            visible_bounds(&px, 5, 5),
+            Some(PixelRect {
+                x: 0,
+                y: 4,
+                w: 1,
+                h: 1
+            })
+        );
+        let all: Vec<(u32, u32)> = (0..3).flat_map(|y| (0..4).map(move |x| (x, y))).collect();
+        assert_eq!(
+            visible_bounds(&rgba(4, 3, &all), 4, 3),
+            Some(PixelRect {
+                x: 0,
+                y: 0,
+                w: 4,
+                h: 3
+            })
+        );
+    }
+
+    #[test]
+    fn visible_bounds_of_a_transparent_image_is_none() {
+        assert_eq!(visible_bounds(&rgba(6, 6, &[]), 6, 6), None);
     }
 
     #[test]
