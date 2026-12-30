@@ -648,6 +648,26 @@ fn work_after_a_prevented_quit_is_waited_for_again(cx: &mut TestAppContext) {
     assert_eq!(*exits.borrow(), [["a", "screenshot_1"]]);
 }
 
+/// macOS kann das Beenden ablehnen, dann kommt `exit` ohne Wirkung zurück.
+#[gpui::test]
+fn refused_exit_leaves_the_app_usable(cx: &mut TestAppContext) {
+    let app = start(&[], cx);
+    let exits = watch_exit(&app, cx);
+    cx.update(|cx| {
+        AppState::start_capture(CaptureMode::Screen, cx);
+        AppState::quit(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(exits.borrow().len(), 1);
+
+    capture(CaptureMode::Screen, cx);
+    assert_eq!(names_on_disk(&app), ["screenshot_1", "screenshot_2"]);
+    quit(cx);
+    assert_eq!(exits.borrow().len(), 2);
+    quit(cx);
+    assert_eq!(exits.borrow().len(), 3);
+}
+
 #[gpui::test]
 fn quit_cancels_an_open_overlay(cx: &mut TestAppContext) {
     let app = start(&[], cx);
@@ -768,12 +788,41 @@ fn dragged_file_outlives_the_deletion_until_the_drag_ends(cx: &mut TestAppContex
     cx.run_until_parked();
     assert_eq!(names_on_disk(&app), ["b"]);
     assert_eq!(drag_files(&app), ["a.png"]);
+    let thumbs = app.dir.path().join(".cache/thumbs");
+    assert_eq!(std::fs::read_dir(thumbs).unwrap().count(), 1);
 
     window.simulate_mouse_up(point(px(5.), px(5.)), MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
     cx.executor().advance_clock(Duration::from_secs(5));
     cx.run_until_parked();
     assert_eq!(drag_files(&app), [""; 0]);
+}
+
+/// Das Ziel liest die Datei vielleicht erst nach dem Loslassen, etwa ein Browser
+/// beim Hochladen. Der nächste Start räumt sie weg.
+#[gpui::test]
+fn file_handed_to_another_app_outlives_the_deletion(cx: &mut TestAppContext) {
+    let app = start(&["a", "b"], cx);
+    let mut window = open_library(cx);
+    let entries = app.store.load().unwrap().entries;
+    let entry = entries.iter().find(|e| e.meta.name == "a").unwrap();
+    let thumb = app
+        .dir
+        .path()
+        .join(format!(".cache/thumbs/{}.png", entry.id));
+    assert!(thumb.exists());
+    drag_out("cell-a", &mut window);
+    let left = MouseButton::Left;
+    window.simulate_mouse_move(point(px(-5.), px(50.)), left, Modifiers::none());
+    window.simulate_mouse_up(point(px(5.), px(5.)), left, Modifiers::none());
+    cx.update(|cx| AppState::model(cx).update(cx, |model, cx| model.delete_selected(cx)))
+        .unwrap();
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    assert_eq!(names_on_disk(&app), ["b"]);
+    assert_eq!(drag_files(&app), ["a.png"]);
+    assert!(!thumb.exists(), "Vorschaubilder verschwinden immer sofort");
 }
 
 #[gpui::test]

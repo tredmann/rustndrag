@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use gpui::{ClipboardItem, Image, ImageFormat};
 
-use crate::cache_dir::{check_id, for_each_name, ignore_missing, own_dir};
+use crate::cache_dir::{check_id, for_each_name, ignore_missing, make_own_dir, own_dir};
 use crate::library::Entry;
 
 const MAX_NAME_BYTES: usize = 200;
@@ -58,10 +58,14 @@ pub fn safe_file_name(name: &str) -> String {
 /// Kopiert das Original nach `<cache>/drag/<id>/<name>.png` und lässt in
 /// diesem Ordner nur diese Datei liegen. Das Original wird nur gelesen.
 pub fn prepare_drag_file(entry: &Entry, cache: &Path) -> io::Result<PathBuf> {
-    let dir = cache.join(DRAG_DIR).join(&entry.id);
-    fs::create_dir_all(&dir)?;
+    check_id(&entry.id)?;
+    fs::create_dir_all(cache)?;
+    // Unten wird in `dir` gelöscht. Als Link könnte er in die Library führen.
+    let dir = make_own_dir(&make_own_dir(cache, DRAG_DIR)?, &entry.id)?;
     let file_name = format!("{}.png", safe_file_name(&entry.meta.name));
     let target = dir.join(&file_name);
+    // Kopieren würde einem Link folgen und sein Ziel überschreiben.
+    ignore_missing(fs::remove_file(&target))?;
     fs::copy(entry.original_path(), &target)?;
     // Ein Klon auf APFS behält den alten Zeitstempel; `cleanup_drag_files`
     // würde die Datei sonst mitten im Ziehen löschen.
@@ -81,7 +85,7 @@ pub fn prepare_drag_file(entry: &Entry, cache: &Path) -> io::Result<PathBuf> {
     }
     // Wurde der Eintrag inzwischen gelöscht, lief das Aufräumen vielleicht schon.
     if !entry.original_path().exists() {
-        ignore_missing(fs::remove_dir_all(&dir))?;
+        remove_drag_files(&entry.id, cache)?;
         return Err(io::ErrorKind::NotFound.into());
     }
     Ok(target)
@@ -106,11 +110,11 @@ pub fn sweep_drag_files(cache: &Path, exists: impl Fn(&str) -> bool) -> io::Resu
     };
     for_each_name(&drag, |id| {
         // Lose Dateien und Links sind nicht von uns.
-        let ours = fs::symlink_metadata(drag.join(id))?.is_dir();
-        if !ours || exists(id) {
-            return Ok(());
+        match fs::symlink_metadata(drag.join(id)) {
+            Ok(meta) if meta.is_dir() && !exists(id) => remove_drag_files(id, cache),
+            Ok(_) => Ok(()),
+            Err(err) => ignore_missing(Err(err)),
         }
-        remove_drag_files(id, cache)
     })
 }
 
@@ -124,15 +128,14 @@ pub fn clipboard_item(entry: &Entry) -> io::Result<ClipboardItem> {
 
 /// Entfernt Dateien unter `<cache>/drag`, die vor mehr als `older_than`
 /// zuletzt geändert wurden, und danach leer gewordene `<id>`-Ordner. Ein
-/// fehlender Ordner ist kein Fehler. Schlägt etwas fehl, wird mit dem Rest
+/// fehlender Ordner ist kein Fehler, auch wenn er erst mittendrin verschwindet:
+/// Beim Start räumt `sweep_drag_files` zugleich auf. Schlägt etwas fehl, wird mit dem Rest
 /// weitergemacht und am Ende der erste Fehler zurückgegeben.
 pub fn cleanup_drag_files(cache: &Path, older_than: Duration) -> io::Result<()> {
-    let drag = cache.join(DRAG_DIR);
-    let ids = match fs::read_dir(&drag) {
-        Ok(ids) => ids,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(err),
+    let Some(drag) = own_dir(cache, DRAG_DIR)? else {
+        return Ok(());
     };
+    let ids = fs::read_dir(&drag)?;
     let now = SystemTime::now();
     let mut first_error = None;
     let mut note = |result: io::Result<()>| {
@@ -143,7 +146,7 @@ pub fn cleanup_drag_files(cache: &Path, older_than: Duration) -> io::Result<()> 
     };
     for id in ids {
         match id {
-            Ok(id) => note(cleanup_id_dir(&id.path(), now, older_than)),
+            Ok(id) => note(ignore_missing(cleanup_id_dir(&id.path(), now, older_than))),
             Err(err) => note(Err(err)),
         }
     }
@@ -162,6 +165,7 @@ fn cleanup_id_dir(dir: &Path, now: SystemTime, older_than: Duration) -> io::Resu
     let mut remaining = 0usize;
     for dirent in fs::read_dir(dir)? {
         let result = dirent.and_then(|dirent| {
+            // Verschwundenes ist schon aufgeräumt und zählt nicht als Rest.
             let meta = dirent.metadata()?;
             let age = now.duration_since(meta.modified()?).unwrap_or_default();
             if meta.is_file() && age > older_than {
@@ -171,13 +175,13 @@ fn cleanup_id_dir(dir: &Path, now: SystemTime, older_than: Duration) -> io::Resu
                 Ok(())
             }
         });
-        if let Err(err) = result {
+        if let Err(err) = ignore_missing(result) {
             remaining += 1;
             first_error.get_or_insert(err);
         }
     }
     if remaining == 0
-        && let Err(err) = fs::remove_dir(dir)
+        && let Err(err) = ignore_missing(fs::remove_dir(dir))
     {
         first_error.get_or_insert(err);
     }

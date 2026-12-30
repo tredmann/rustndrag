@@ -106,8 +106,8 @@ pub struct Grid {
     drag_files: Option<mpsc::Receiver<DragFiles>>,
     /// Nummer des letzten Ziehens.
     drag: u64,
-    /// Das Ziehen, dessen Dateien zu spät kamen. Das ist schon gemeldet.
-    timed_out: Option<u64>,
+    /// Jedes Ziehen, dessen Dateien zu spät kamen. Das ist schon gemeldet.
+    timed_out: HashSet<u64>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -146,7 +146,7 @@ impl Grid {
             focus: cx.focus_handle().tab_stop(true),
             drag_files: None,
             drag: 0,
-            timed_out: None,
+            timed_out: HashSet::new(),
             _subscriptions,
         };
         // Beim Wiederöffnen ist die Auswahl noch da, etwa eine neue Aufnahme.
@@ -306,7 +306,7 @@ impl Grid {
         cx: &mut Context<Self>,
     ) {
         let message = strings::drag_failed(name, err);
-        if self.timed_out == Some(drag) {
+        if self.timed_out.remove(&drag) {
             eprintln!("Nach Ablauf der Wartezeit: {message}");
             return;
         }
@@ -323,13 +323,16 @@ impl Grid {
         cx: &mut Context<Self>,
     ) -> Option<ExternalDragPayload> {
         match self.drag_files.take()?.recv_timeout(DRAG_WAIT) {
-            Ok(Ok(files)) => Some(ExternalDragPayload::Files(FileDragPaths::new(
-                files.into_iter().map(|path| (path, false)),
-            ))),
+            Ok(Ok(files)) => {
+                self.model.update(cx, |model, _| model.dragged_out());
+                Some(ExternalDragPayload::Files(FileDragPaths::new(
+                    files.into_iter().map(|path| (path, false)),
+                )))
+            }
             // Schon gemeldet.
             Ok(Err(())) => None,
             Err(_) => {
-                self.timed_out = Some(self.drag);
+                self.timed_out.insert(self.drag);
                 cx.stop_active_drag(window);
                 AppState::report(strings::DRAG_TIMEOUT, cx);
                 None

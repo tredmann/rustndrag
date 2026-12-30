@@ -183,3 +183,28 @@ fn late_failure_of_an_old_drag_leaves_the_new_one_alone(cx: &mut TestAppContext)
     });
     assert!(!cx.update(|_, cx| cx.has_active_drag()));
 }
+
+#[gpui::test]
+fn every_drag_that_was_too_late_is_reported_once(cx: &mut TestAppContext) {
+    let (_dir, grid, cx) = grid(&["a"], cx);
+    let mut senders = Vec::new();
+    let mut drags = Vec::new();
+    for _ in 0..2 {
+        start_drag("cell-a", cx);
+        let (sender, receiver) = mpsc::channel();
+        senders.push(sender);
+        drags.push(grid.update(cx, |grid, _| {
+            grid.drag_files = Some(receiver);
+            grid.drag
+        }));
+        leave_window(cx);
+        end_drag(cx);
+    }
+    let late = io::ErrorKind::NotFound.into();
+    for drag in drags {
+        grid.update_in(cx, |grid, window, cx| {
+            grid.drag_failed(drag, "a", &late, window, cx)
+        });
+    }
+    assert_eq!(errors(cx), [strings::DRAG_TIMEOUT; 2]);
+}

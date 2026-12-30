@@ -27,6 +27,9 @@ use crate::overlay::{OverlayMode, PreviewLoader, preview_loader, run_overlay};
 use crate::settings::{self, AfterCapture, Settings};
 use crate::{output, platform, thumbs};
 
+#[cfg(test)]
+mod tests;
+
 const LIBRARY_VARIABLE: &str = "RUSTNDRAG_LIBRARY";
 const SCREEN_CAPTURE_SETTINGS: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
@@ -251,7 +254,7 @@ impl AppState {
             return;
         };
         cx.spawn(async move |cx| {
-            let result = capture(flow, mode, settings, previews, &jobs, cx).await;
+            let result = capture(flow, mode, settings, previews, &job, cx).await;
             cx.update(|cx| AppState::capture_ended(mode, result, job, cx));
         })
         .detach();
@@ -352,9 +355,41 @@ impl AppState {
         AppState::show_library(cx);
     }
 
+    /// macOS kann das Beenden noch ablehnen, ohne es zu melden. Deshalb ist die
+    /// App schon vorher wieder benutzbar und das nächste Beenden möglich.
     fn exit(cx: &mut App) {
-        let exit = cx.global::<AppState>().exit.clone();
-        exit(cx);
+        let state = cx.global_mut::<AppState>();
+        if matches!(state.quitting, Quitting::Waiting) {
+            state.quitting = Quitting::No;
+        }
+        let exit = state.exit.clone();
+        let window = match state.window {
+            LibrarySlot::Open(handle) => Some(handle),
+            LibrarySlot::Opening | LibrarySlot::Closed => None,
+        };
+        AppState::model(cx).update(cx, |model, cx| {
+            model.jobs().reopen();
+            cx.notify();
+        });
+        let sheet = window.and_then(|handle| {
+            let sheet = handle.update(cx, |_, window, _| platform::open_sheet(window));
+            sheet
+                .map_err(|err| format!("{err:#}"))
+                .flatten()
+                .unwrap_or_else(|err| {
+                    eprintln!("Ein offener Hinweis kann das Beenden verhindern: {err}");
+                    None
+                })
+        });
+        let Some(sheet) = sheet else {
+            return exit(cx);
+        };
+        // Der Hinweis auf die fehlende Berechtigung hielte die App offen.
+        cx.spawn(async move |cx| {
+            sheet.answer(library_window::PERMISSION_CANCEL);
+            cx.update(|cx| exit(cx));
+        })
+        .detach();
     }
 
     /// Schreibt einen Namen, der gerade noch getippt wird.
@@ -527,7 +562,7 @@ async fn capture(
     mode: CaptureMode,
     settings: Settings,
     previews: PreviewLoader,
-    jobs: &Jobs,
+    job: &JobGuard,
     cx: &mut AsyncApp,
 ) -> Result<Vec<Entry>, CaptureError> {
     let overlay_mode = match mode {
@@ -548,11 +583,11 @@ async fn capture(
     let Some(frozen) = begun else {
         return Ok(Vec::new());
     };
-    let (frozen, selection) = if jobs.is_closed() {
+    let (frozen, selection) = if job.is_cancelled() {
         (frozen, Selection::Cancelled)
     } else {
         let overlay = cx.update(|cx| run_overlay(frozen, overlay_mode, &settings, previews, cx));
-        match select(overlay, pin!(jobs.closed())).await {
+        match select(overlay, pin!(job.cancelled())).await {
             Either::Left((ended, _)) => ended,
             Either::Right(((), overlay)) => {
                 // Verworfen schließt das Overlay seine Fenster selbst. Das

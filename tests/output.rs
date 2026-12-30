@@ -292,3 +292,71 @@ fn sweep_keeps_existing_entries_and_foreign_files() {
     assert!(kept.iter().all(|path| path.exists()));
     assert!(gone.iter().all(|path| !path.exists()));
 }
+
+/// Führte der Ordner als Link in die Library, wären beim Aufräumen die Originale weg.
+#[test]
+fn preparing_a_drag_never_touches_what_a_link_points_to() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().join("library")).unwrap();
+    let entry = add_entry(&store, "Bild", 8, 6);
+    let before = names_in(&entry.dir);
+    let link = |to: &Path, at: &Path| std::os::unix::fs::symlink(to, at).unwrap();
+
+    let cache = tmp.path().join("cache");
+    fs::create_dir(&cache).unwrap();
+    link(&tmp.path().join("library"), &cache.join("drag"));
+    assert!(prepare_drag_file(&entry, &cache).is_err());
+    assert_eq!(names_in(&entry.dir), before);
+
+    let cache = tmp.path().join("cache2");
+    fs::create_dir_all(cache.join("drag")).unwrap();
+    link(&entry.dir, &cache.join("drag").join(&entry.id));
+    assert!(prepare_drag_file(&entry, &cache).is_err());
+    assert_eq!(names_in(&entry.dir), before);
+
+    // Auch die Datei selbst kann ein Link sein, hier auf ein fremdes Original.
+    let other = add_entry(&store, "Anderes", 20, 10);
+    let original = fs::read(other.original_path()).unwrap();
+    let cache = tmp.path().join("cache3");
+    let dir = cache.join("drag").join(&entry.id);
+    fs::create_dir_all(&dir).unwrap();
+    link(&other.original_path(), &dir.join("Bild.png"));
+    prepare_drag_file(&entry, &cache).unwrap();
+    assert_eq!(fs::read(other.original_path()).unwrap(), original);
+}
+
+#[test]
+fn cleanup_does_not_follow_a_linked_drag_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().join("library")).unwrap();
+    let entry = add_entry(&store, "Bild", 8, 6);
+    let before = names_in(&entry.dir);
+    for name in &before {
+        set_age(&entry.dir.join(name), Duration::from_secs(1000));
+    }
+    let cache = tmp.path().join("cache");
+    fs::create_dir(&cache).unwrap();
+    std::os::unix::fs::symlink(tmp.path().join("library"), cache.join("drag")).unwrap();
+    assert!(cleanup_drag_files(&cache, Duration::from_secs(10)).is_err());
+    assert_eq!(names_in(&entry.dir), before);
+}
+
+/// Beim Start laufen beide zugleich über denselben Ordner.
+#[test]
+fn cleanup_and_sweep_do_not_disturb_each_other() {
+    for _ in 0..10 {
+        let tmp = tempfile::tempdir().unwrap();
+        for id in 0..200 {
+            let file = tmp.path().join(format!("drag/{id}/x.png"));
+            touch(&file);
+            set_age(&file, Duration::from_secs(1000));
+        }
+        std::thread::scope(|scope| {
+            let sweep = scope.spawn(|| sweep_drag_files(tmp.path(), |_| false));
+            let cleanup = scope.spawn(|| cleanup_drag_files(tmp.path(), Duration::from_secs(10)));
+            sweep.join().unwrap().unwrap();
+            cleanup.join().unwrap().unwrap();
+        });
+        assert_eq!(names_in(&tmp.path().join("drag")), [""; 0]);
+    }
+}

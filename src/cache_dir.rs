@@ -19,6 +19,15 @@ pub(crate) fn own_dir(cache: &Path, name: &str) -> io::Result<Option<PathBuf>> {
     }
 }
 
+/// Wie `own_dir`, legt den Ordner aber an, wenn er fehlt.
+pub(crate) fn make_own_dir(parent: &Path, name: &str) -> io::Result<PathBuf> {
+    match fs::create_dir(parent.join(name)) {
+        Err(err) if err.kind() != io::ErrorKind::AlreadyExists => return Err(err),
+        _ => {}
+    }
+    own_dir(parent, name)?.ok_or_else(|| io::ErrorKind::NotFound.into())
+}
+
 /// Lehnt Ids ab, die als Pfad aus dem Ordner hinausführen, etwa `..`.
 pub(crate) fn check_id(id: &str) -> io::Result<()> {
     let mut parts = Path::new(id).components();

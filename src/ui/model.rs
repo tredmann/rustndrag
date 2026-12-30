@@ -1,6 +1,7 @@
 //! Einträge, Suche und Auswahl der Library, unabhängig von Fenstern.
 
 use std::collections::HashSet;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Weak;
 use std::sync::Arc;
@@ -45,6 +46,9 @@ pub struct LibraryModel {
     cache: Option<PathBuf>,
     /// Ids des letzten Ziehens. Es läuft, solange sein Wert noch existiert.
     dragged: (Weak<()>, HashSet<String>),
+    /// Ids, deren Ziehdatei seit dem Start an eine andere App ging. Die liest sie
+    /// vielleicht noch, deshalb bleibt sie bis zum nächsten Start liegen.
+    handed_out: HashSet<String>,
     entries: Vec<Entry>,
     /// Suchtext zu jedem Eintrag, damit Tippen auch bei 5.000 Einträgen flüssig ist.
     texts: Vec<SearchText>,
@@ -82,6 +86,7 @@ impl LibraryModel {
             store,
             cache: None,
             dragged: Default::default(),
+            handed_out: HashSet::new(),
             entries: Vec::new(),
             texts: Vec::new(),
             query: String::new(),
@@ -116,6 +121,11 @@ impl LibraryModel {
     /// Merkt sich, was gezogen wird. `drag` lebt so lange wie das Ziehen.
     pub(super) fn set_dragged(&mut self, drag: Weak<()>, ids: HashSet<String>) {
         self.dragged = (drag, ids);
+    }
+
+    /// Die Dateien des laufenden Ziehens gehen an eine andere App.
+    pub(super) fn dragged_out(&mut self) {
+        self.handed_out.extend(self.dragged.1.iter().cloned());
     }
 
     fn is_dragged(&self, id: &str) -> bool {
@@ -490,17 +500,25 @@ impl LibraryModel {
         });
     }
 
-    /// Entfernt Vorschaubilder und Ziehdateien gelöschter Einträge. Was gerade
-    /// gezogen wird, kommt erst nach dem Ziehen dran; darauf wartet `job` nicht.
+    /// Entfernt die Kopien gelöschter Einträge: Vorschaubilder sofort, Ziehdateien
+    /// nur, wenn keine andere App sie bekommen hat. Bei einem laufenden Ziehen
+    /// steht das erst an seinem Ende fest; darauf wartet `job` nicht.
     fn remove_copies(&self, ids: &HashSet<String>, job: JobGuard, cx: &mut Context<Self>) {
         let Some(cache) = self.cache.clone() else {
             return;
         };
-        let (dragged, free): (Vec<String>, Vec<String>) =
-            ids.iter().cloned().partition(|id| self.is_dragged(id));
+        let thumbs: Vec<String> = ids.iter().cloned().collect();
+        let (dragged, free): (Vec<String>, Vec<String>) = ids
+            .iter()
+            .filter(|id| !self.handed_out.contains(*id))
+            .cloned()
+            .partition(|id| self.is_dragged(id));
         let now = cx.background_spawn({
             let cache = cache.clone();
-            async move { remove_from_cache(&free, &cache) }
+            async move {
+                remove_each(&thumbs, &cache, thumbs::remove_thumbnail);
+                remove_each(&free, &cache, output::remove_drag_files);
+            }
         });
         cx.spawn(async move |_, _| {
             now.await;
@@ -517,8 +535,18 @@ impl LibraryModel {
             {
                 cx.background_executor().timer(DRAG_POLL).await;
             }
-            cx.background_spawn(async move { remove_from_cache(&dragged, &cache) })
-                .await;
+            let left = this.read_with(cx, |this, _| {
+                let kept = |id: &String| this.handed_out.contains(id);
+                dragged.into_iter().filter(|id| !kept(id)).collect()
+            });
+            // Ohne Model endet die App, dann räumt der nächste Start auf.
+            let Ok(left): Result<Vec<String>, _> = left else {
+                return;
+            };
+            cx.background_spawn(async move {
+                remove_each(&left, &cache, output::remove_drag_files);
+            })
+            .await;
         })
         .detach();
     }
@@ -526,15 +554,10 @@ impl LibraryModel {
 
 /// Der Eintrag ist schon gelöscht, deshalb landet ein Fehler nur im Protokoll.
 /// Beim nächsten Start wird es noch einmal versucht.
-fn remove_from_cache(ids: &[String], cache: &Path) {
+fn remove_each(ids: &[String], cache: &Path, remove: fn(&str, &Path) -> io::Result<()>) {
     for id in ids {
-        for removed in [
-            thumbs::remove_thumbnail(id, cache),
-            output::remove_drag_files(id, cache),
-        ] {
-            if let Err(err) = removed {
-                eprintln!("Kopie von {id} nicht aus dem Cache entfernt: {err}");
-            }
+        if let Err(err) = remove(id, cache) {
+            eprintln!("Kopie von {id} nicht aus dem Cache entfernt: {err}");
         }
     }
 }

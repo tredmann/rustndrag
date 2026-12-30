@@ -21,6 +21,10 @@ const THUMB_SIZES: std::ops::RangeInclusive<f32> = 100.0..=400.0;
 /// So viele Gründe defekter Einträge stehen höchstens im Hinweis.
 const SHOWN_REASONS: usize = 3;
 
+/// Knöpfe im Hinweis auf die fehlende Berechtigung, in dieser Reihenfolge.
+const PERMISSION_OPEN: usize = 0;
+pub(super) const PERMISSION_CANCEL: usize = 1;
+
 actions!(library, [FocusSearch, EditName]);
 
 pub(super) fn bind_keys(cx: &mut App) {
@@ -307,7 +311,7 @@ impl LibraryWindow {
             // Scheitert nur, wenn das Fenster inzwischen geschlossen ist.
             this.update(cx, |this, cx| {
                 this.asking_permission = false;
-                if answer == Ok(0) {
+                if answer == Ok(PERMISSION_OPEN) {
                     AppState::open_permission_settings(cx);
                 }
             })

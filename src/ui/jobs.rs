@@ -23,6 +23,8 @@ struct Inner {
     started: u64,
     open: Vec<(u64, Job)>,
     closed: bool,
+    /// Wie oft schon geschlossen wurde.
+    closings: u64,
     /// Seit dem letzten `close` ist ein Auftrag gescheitert.
     failed: bool,
     on_settled: Vec<oneshot::Sender<()>>,
@@ -43,6 +45,7 @@ impl Jobs {
         Some(JobGuard {
             jobs: self.clone(),
             id,
+            closings: inner.closings,
         })
     }
 
@@ -66,6 +69,7 @@ impl Jobs {
     pub(super) fn close(&self) {
         let mut inner = self.0.borrow_mut();
         inner.closed = true;
+        inner.closings += 1;
         inner.failed = false;
         wake(&mut inner.on_closed);
     }
@@ -98,20 +102,6 @@ impl Jobs {
             ended.await.ok();
         }
     }
-
-    /// Wartet, bis nichts Neues mehr angenommen wird.
-    pub(super) async fn closed(&self) {
-        let closed = {
-            let mut inner = self.0.borrow_mut();
-            if inner.closed {
-                return;
-            }
-            let (sender, receiver) = oneshot::channel();
-            inner.on_closed.push(sender);
-            receiver
-        };
-        closed.await.ok();
-    }
 }
 
 fn wake(waiting: &mut Vec<oneshot::Sender<()>>) {
@@ -125,9 +115,30 @@ fn wake(waiting: &mut Vec<oneshot::Sender<()>>) {
 pub struct JobGuard {
     jobs: Jobs,
     id: u64,
+    /// Stand von `Inner::closings` beim Anmelden.
+    closings: u64,
 }
 
 impl JobGuard {
+    /// Ob seit dem Anmelden beendet werden sollte. Das bleibt so, auch wenn das
+    /// Beenden inzwischen abgeblasen ist.
+    pub(super) fn is_cancelled(&self) -> bool {
+        self.jobs.0.borrow().closings != self.closings
+    }
+
+    /// Wartet, bis `is_cancelled` gilt.
+    pub(super) async fn cancelled(&self) {
+        let closed = {
+            let (sender, receiver) = oneshot::channel();
+            if self.is_cancelled() {
+                return;
+            }
+            self.jobs.0.borrow_mut().on_closed.push(sender);
+            receiver
+        };
+        closed.await.ok();
+    }
+
     /// Vermerkt, dass der Auftrag gescheitert ist.
     pub fn fail(&self) {
         self.jobs.0.borrow_mut().failed = true;
