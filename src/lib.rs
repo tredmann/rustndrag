@@ -1,5 +1,6 @@
 mod cache_dir;
 pub mod capture;
+pub mod edit;
 pub mod geometry;
 pub mod hotkeys;
 pub mod library;
