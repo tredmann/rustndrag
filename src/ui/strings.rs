@@ -118,6 +118,13 @@ pub fn broken_reason(dir: &Path, reason: &BrokenReason) -> String {
             let (line, column) = (err.line(), err.column());
             format!("meta.json ist ungültig (Zeile {line}, Spalte {column})")
         }
+        BrokenReason::InvalidEdits(err) => {
+            let (line, column) = (err.line(), err.column());
+            format!("edits.json ist ungültig (Zeile {line}, Spalte {column})")
+        }
+        BrokenReason::NewerEdits => {
+            "Mit einer neueren Version von Rustndrag bearbeitet".to_string()
+        }
         BrokenReason::Unfinished => "Das Speichern wurde nicht beendet".to_string(),
     };
     format!("{name}: {reason}")
@@ -363,6 +370,7 @@ fn store_error(err: &StoreError) -> String {
         }
         StoreError::Trash(err) => trash_error(err),
         StoreError::Image(err) => logged("Das Bild ließ sich nicht als PNG schreiben", err),
+        StoreError::Render(err) => logged("Das bearbeitete Bild ließ sich nicht erzeugen", err),
         StoreError::Json(err) => logged("Die Metadaten ließen sich nicht schreiben", err),
         StoreError::EmptyName => "Der Name darf nicht leer sein".to_string(),
     }

@@ -101,6 +101,12 @@ fn reasons_of_broken_entries_are_german() {
     std::fs::create_dir(dir.path().join("kaputt")).unwrap();
     std::fs::write(dir.path().join("kaputt").join("meta.json"), "{").unwrap();
 
+    for (name, edits) in [("alt", "{"), ("neu", r#"{"version":2}"#)] {
+        let entry = store.add(new_entry(name)).unwrap();
+        fs::write(entry.dir.join("edits.json"), edits).unwrap();
+        fs::rename(entry.dir, dir.path().join(name)).unwrap();
+    }
+
     let mut reasons: Vec<_> = store
         .load()
         .unwrap()
@@ -112,7 +118,9 @@ fn reasons_of_broken_entries_are_german() {
     assert_eq!(
         reasons,
         [
+            "alt: edits.json ist ungültig (Zeile 1, Spalte 1)",
             "kaputt: meta.json ist ungültig (Zeile 1, Spalte 1)",
+            "neu: Mit einer neueren Version von Rustndrag bearbeitet",
             "ohne: meta.json fehlt",
         ]
     );

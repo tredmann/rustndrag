@@ -3,10 +3,12 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use chrono::Local;
+use gpui::{ClipboardItem, Image, ImageFormat};
 use image::{Rgba, RgbaImage};
 use rustndrag::library::{CaptureMode, Entry, Meta, NewEntry, Store};
 use rustndrag::output::{
-    cleanup_drag_files, prepare_drag_file, remove_drag_files, safe_file_name, sweep_drag_files,
+    cleanup_drag_files, clipboard_item, prepare_drag_file, remove_drag_files, safe_file_name,
+    sweep_drag_files,
 };
 use rustndrag::thumbs::{
     ThumbError, load_thumbnail, remove_thumbnail, sweep_thumbnails, thumbnail,
@@ -37,6 +39,13 @@ fn set_age(path: &Path, age: Duration) {
         .unwrap()
         .set_modified(SystemTime::now() - age)
         .unwrap();
+}
+
+/// Ersetzt den Inhalt, ohne dass es an der Änderungszeit zu sehen ist.
+fn write_unnoticed(path: &Path, bytes: &[u8]) {
+    let modified = fs::metadata(path).unwrap().modified().unwrap();
+    fs::write(path, bytes).unwrap();
+    File::open(path).unwrap().set_modified(modified).unwrap();
 }
 
 fn dimensions(path: &Path) -> (u32, u32) {
@@ -84,7 +93,7 @@ fn drag_file_has_entry_name_and_same_bytes() {
     set_age(&entry.original_path(), Duration::from_secs(7 * 24 * 3600));
     let cache = tmp.path().join("cache");
 
-    let path = prepare_drag_file(&entry, &cache).unwrap();
+    let path = prepare_drag_file(&entry, &entry.original_path(), &cache).unwrap();
 
     assert_eq!(
         path,
@@ -114,16 +123,36 @@ fn drag_file_has_entry_name_and_same_bytes() {
     assert_eq!(names_in(path.parent().unwrap()), ["Rechnung 12-2026.png"]);
 }
 
+/// Herausgegeben wird die übergebene Datei, nicht das Original.
+#[test]
+fn drag_file_and_clipboard_take_the_given_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().join("lib")).unwrap();
+    let entry = add_entry(&store, "Bild", 8, 8);
+    let source = entry.dir.join("edited.png");
+    fs::write(&source, b"bearbeitet").unwrap();
+
+    let dragged = prepare_drag_file(&entry, &source, &tmp.path().join("cache")).unwrap();
+
+    assert_eq!(dragged.file_name().unwrap(), "Bild.png");
+    assert_eq!(fs::read(dragged).unwrap(), b"bearbeitet");
+    let expected = Image::from_bytes(ImageFormat::Png, b"bearbeitet".to_vec());
+    assert_eq!(
+        clipboard_item(&source).unwrap(),
+        ClipboardItem::new_image(&expected)
+    );
+}
+
 #[test]
 fn renamed_entry_replaces_old_drag_file() {
     let tmp = tempfile::tempdir().unwrap();
     let store = Store::open(tmp.path().join("lib")).unwrap();
     let mut entry = add_entry(&store, "alt", 8, 8);
     let cache = tmp.path().join("cache");
-    let old = prepare_drag_file(&entry, &cache).unwrap();
+    let old = prepare_drag_file(&entry, &entry.original_path(), &cache).unwrap();
 
     store.rename(&mut entry, "neu").unwrap();
-    let new = prepare_drag_file(&entry, &cache).unwrap();
+    let new = prepare_drag_file(&entry, &entry.original_path(), &cache).unwrap();
 
     assert!(!old.exists());
     assert_eq!(new.file_name().unwrap(), "neu.png");
@@ -137,7 +166,7 @@ fn thumbnail_keeps_aspect_ratio() {
     let entry = add_entry(&store, "gross", 2000, 1000);
     let cache = tmp.path().join("cache");
 
-    let path = thumbnail(&entry, &cache).unwrap();
+    let path = thumbnail(&entry.id, &entry.original_path(), &cache).unwrap();
 
     assert_eq!(path, cache.join("thumbs").join(format!("{}.png", entry.id)));
     assert_eq!(dimensions(&path), (512, 256));
@@ -150,7 +179,7 @@ fn small_images_are_not_upscaled() {
     let store = Store::open(tmp.path().join("lib")).unwrap();
     let entry = add_entry(&store, "klein", 40, 30);
 
-    let path = thumbnail(&entry, &tmp.path().join("cache")).unwrap();
+    let path = thumbnail(&entry.id, &entry.original_path(), &tmp.path().join("cache")).unwrap();
 
     assert_eq!(dimensions(&path), (40, 30));
 }
@@ -161,7 +190,7 @@ fn extreme_aspect_ratio_keeps_one_pixel() {
     let store = Store::open(tmp.path().join("lib")).unwrap();
     let entry = add_entry(&store, "schmal", 5000, 1);
 
-    let path = thumbnail(&entry, &tmp.path().join("cache")).unwrap();
+    let path = thumbnail(&entry.id, &entry.original_path(), &tmp.path().join("cache")).unwrap();
 
     assert_eq!(dimensions(&path), (512, 1));
 }
@@ -172,12 +201,12 @@ fn existing_thumbnail_is_reused() {
     let store = Store::open(tmp.path().join("lib")).unwrap();
     let entry = add_entry(&store, "x", 100, 100);
     let cache = tmp.path().join("cache");
-    let path = thumbnail(&entry, &cache).unwrap();
+    let path = thumbnail(&entry.id, &entry.original_path(), &cache).unwrap();
     // Wird das Original erneut dekodiert, schlägt das hier fehl.
-    fs::write(entry.original_path(), b"kein png").unwrap();
+    write_unnoticed(&entry.original_path(), b"kein png");
     let before = fs::read(&path).unwrap();
 
-    let again = thumbnail(&entry, &cache).unwrap();
+    let again = thumbnail(&entry.id, &entry.original_path(), &cache).unwrap();
 
     assert_eq!(again, path);
     assert_eq!(fs::read(&again).unwrap(), before);
@@ -190,11 +219,11 @@ fn damaged_thumbnail_is_generated_once_more() {
     let entry = add_entry(&store, "x", 1024, 512);
     let original = fs::read(entry.original_path()).unwrap();
     let cache = tmp.path().join("cache");
-    let path = thumbnail(&entry, &cache).unwrap();
+    let path = thumbnail(&entry.id, &entry.original_path(), &cache).unwrap();
     let whole = fs::read(&path).unwrap();
     for damaged in [&b""[..], b"kein png", &whole[..whole.len() / 2]] {
-        fs::write(&path, damaged).unwrap();
-        let image = load_thumbnail(&entry, &cache).unwrap();
+        write_unnoticed(&path, damaged);
+        let image = load_thumbnail(&entry.id, &entry.original_path(), &cache).unwrap();
         assert_eq!(image.dimensions(), (512, 256));
         assert_eq!(fs::read(&path).unwrap(), whole);
     }
@@ -207,10 +236,10 @@ fn damaged_thumbnail_of_a_damaged_original_fails_and_keeps_the_original() {
     let store = Store::open(tmp.path().join("lib")).unwrap();
     let entry = add_entry(&store, "x", 100, 100);
     let cache = tmp.path().join("cache");
-    let path = thumbnail(&entry, &cache).unwrap();
-    fs::write(&path, b"kein png").unwrap();
-    fs::write(entry.original_path(), b"auch keins").unwrap();
-    let result = load_thumbnail(&entry, &cache);
+    let path = thumbnail(&entry.id, &entry.original_path(), &cache).unwrap();
+    write_unnoticed(&path, b"kein png");
+    write_unnoticed(&entry.original_path(), b"auch keins");
+    let result = load_thumbnail(&entry.id, &entry.original_path(), &cache);
     assert!(matches!(result, Err(ThumbError::Original(_))), "{result:?}");
     assert_eq!(fs::read(entry.original_path()).unwrap(), b"auch keins");
     assert!(!path.exists());
@@ -224,7 +253,7 @@ fn failed_thumbnail_leaves_no_temp_file() {
     fs::write(entry.original_path(), b"kein png").unwrap();
     let cache = tmp.path().join("cache");
 
-    assert!(thumbnail(&entry, &cache).is_err());
+    assert!(thumbnail(&entry.id, &entry.original_path(), &cache).is_err());
 
     let thumbs = cache.join("thumbs");
     assert!(!thumbs.exists() || names_in(&thumbs).is_empty());
@@ -340,13 +369,13 @@ fn preparing_a_drag_never_touches_what_a_link_points_to() {
     let cache = tmp.path().join("cache");
     fs::create_dir(&cache).unwrap();
     link(&tmp.path().join("library"), &cache.join("drag"));
-    assert!(prepare_drag_file(&entry, &cache).is_err());
+    assert!(prepare_drag_file(&entry, &entry.original_path(), &cache).is_err());
     assert_eq!(names_in(&entry.dir), before);
 
     let cache = tmp.path().join("cache2");
     fs::create_dir_all(cache.join("drag")).unwrap();
     link(&entry.dir, &cache.join("drag").join(&entry.id));
-    assert!(prepare_drag_file(&entry, &cache).is_err());
+    assert!(prepare_drag_file(&entry, &entry.original_path(), &cache).is_err());
     assert_eq!(names_in(&entry.dir), before);
 
     // Auch die Datei selbst kann ein Link sein, hier auf ein fremdes Original.
@@ -356,7 +385,7 @@ fn preparing_a_drag_never_touches_what_a_link_points_to() {
     let dir = cache.join("drag").join(&entry.id);
     fs::create_dir_all(&dir).unwrap();
     link(&other.original_path(), &dir.join("Bild.png"));
-    prepare_drag_file(&entry, &cache).unwrap();
+    prepare_drag_file(&entry, &entry.original_path(), &cache).unwrap();
     assert_eq!(fs::read(other.original_path()).unwrap(), original);
 }
 

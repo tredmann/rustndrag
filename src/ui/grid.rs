@@ -292,7 +292,7 @@ impl Grid {
         };
         cx.spawn(async move |_, cx| {
             let item = cx
-                .background_spawn(async move { output::clipboard_item(&entry) })
+                .background_spawn(async move { output::clipboard_item(&entry.shown_path()) })
                 .await;
             cx.update(|cx| match item {
                 Ok(item) => cx.write_to_clipboard(item),
@@ -345,7 +345,7 @@ impl Grid {
                     let prepared = entries
                         .iter()
                         .map(|entry| {
-                            output::prepare_drag_file(entry, &cache)
+                            output::prepare_drag_file(entry, &entry.shown_path(), &cache)
                                 .map_err(|err| (entry.meta.name.clone(), err))
                         })
                         .collect::<Result<Vec<PathBuf>, (String, io::Error)>>();

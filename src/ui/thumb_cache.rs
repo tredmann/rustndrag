@@ -83,7 +83,8 @@ impl Thumbs {
                 let id = entry.id.clone();
                 let loaded = cx
                     .background_spawn(async move {
-                        thumbs::load_thumbnail(&entry, &cache).map(to_render)
+                        thumbs::load_thumbnail(&entry.id, &entry.shown_path(), &cache)
+                            .map(to_render)
                     })
                     .await;
                 // Scheitert nur, wenn das Fenster inzwischen geschlossen ist.

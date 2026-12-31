@@ -1,14 +1,14 @@
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
 
 use anyhow::Context;
 use image::imageops::FilterType;
 use image::{DynamicImage, RgbaImage};
 
 use crate::cache_dir::{check_id, for_each_name, ignore_missing, own_dir};
-use crate::library::Entry;
 
 const MAX_EDGE: u32 = 512;
 const THUMBS_DIR: &str = "thumbs";
@@ -26,21 +26,25 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Vorschaubild unter `<cache>/thumbs/<id>.png`, längste Kante höchstens 512
 /// Pixel, Seitenverhältnis erhalten, nie vergrößert. Ein vorhandenes Bild wird
-/// zurückgegeben, ohne das Original zu dekodieren: Originale ändern sich nie.
-/// Parallele Aufrufe sind sicher, weil erst fertig geschrieben und dann
-/// umbenannt wird.
-pub fn thumbnail(entry: &Entry, cache: &Path) -> Result<PathBuf, ThumbError> {
+/// zurückgegeben, ohne `source` zu dekodieren, solange es dieselbe Änderungszeit
+/// hat. `source` ist die Datei aus `Store::output`. Parallele Aufrufe sind
+/// sicher, weil erst fertig geschrieben und dann umbenannt wird.
+pub fn thumbnail(id: &str, source: &Path, cache: &Path) -> Result<PathBuf, ThumbError> {
     let dir = cache.join(THUMBS_DIR);
-    let target = dir.join(format!("{}.png", entry.id));
-    if target.is_file() {
+    let target = dir.join(format!("{id}.png"));
+    // Vor dem Lesen: Ändert sich `source` dabei, passt die Zeit beim nächsten Mal nicht.
+    let modified = modified_at(source)
+        .with_context(|| format!("{} lesen", source.display()))
+        .map_err(ThumbError::Original)?;
+    // Lässt sich die Zeit nicht lesen, wird das Vorschaubild neu erzeugt.
+    if target.is_file() && modified_at(&target).is_ok_and(|time| time == modified) {
         return Ok(target);
     }
     fs::create_dir_all(&dir)
         .with_context(|| format!("{} anlegen", dir.display()))
         .map_err(ThumbError::Cache)?;
 
-    let original = entry.original_path();
-    let image = open(&original).map_err(ThumbError::Original)?;
+    let image = open(source).map_err(ThumbError::Original)?;
     let (width, height) = fit(image.width(), image.height());
     let image = if (width, height) == (image.width(), image.height()) {
         image
@@ -49,14 +53,18 @@ pub fn thumbnail(entry: &Entry, cache: &Path) -> Result<PathBuf, ThumbError> {
     };
 
     let tmp = dir.join(format!(
-        ".{}.{}.{}.tmp",
-        entry.id,
+        ".{id}.{}.{}.tmp",
         std::process::id(),
         TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
     let written = image
         .save_with_format(&tmp, image::ImageFormat::Png)
         .with_context(|| format!("{} schreiben", tmp.display()))
+        .and_then(|()| {
+            File::open(&tmp)
+                .and_then(|file| file.set_modified(modified))
+                .with_context(|| format!("Zeit von {} setzen", tmp.display()))
+        })
         .and_then(|()| {
             fs::rename(&tmp, &target).with_context(|| format!("{} umbenennen", tmp.display()))
         });
@@ -70,14 +78,18 @@ pub fn thumbnail(entry: &Entry, cache: &Path) -> Result<PathBuf, ThumbError> {
         return Err(ThumbError::Cache(err));
     }
     // Wurde der Eintrag inzwischen gelöscht, lief das Aufräumen vielleicht schon.
-    if !original.exists() {
+    if !source.exists() {
         ignore_missing(fs::remove_file(&target))
             .with_context(|| format!("{} entfernen", target.display()))
             .map_err(ThumbError::Cache)?;
-        let gone = anyhow::anyhow!("{} gibt es nicht mehr", original.display());
+        let gone = anyhow::anyhow!("{} gibt es nicht mehr", source.display());
         return Err(ThumbError::Original(gone));
     }
     Ok(target)
+}
+
+fn modified_at(path: &Path) -> io::Result<SystemTime> {
+    fs::metadata(path)?.modified()
 }
 
 fn open(path: &Path) -> anyhow::Result<DynamicImage> {
@@ -86,15 +98,15 @@ fn open(path: &Path) -> anyhow::Result<DynamicImage> {
 
 /// Das Vorschaubild selbst. Lässt sich die Datei im Cache nicht lesen, wird sie
 /// einmal gelöscht und neu erzeugt.
-pub fn load_thumbnail(entry: &Entry, cache: &Path) -> Result<RgbaImage, ThumbError> {
-    let image = match open(&thumbnail(entry, cache)?) {
+pub fn load_thumbnail(id: &str, source: &Path, cache: &Path) -> Result<RgbaImage, ThumbError> {
+    let image = match open(&thumbnail(id, source, cache)?) {
         Ok(image) => image,
         Err(err) => {
             eprintln!("Vorschaubild wird neu erzeugt: {err:#}");
-            remove_thumbnail(&entry.id, cache)
+            remove_thumbnail(id, cache)
                 .context("defektes Vorschaubild entfernen")
                 .map_err(ThumbError::Cache)?;
-            open(&thumbnail(entry, cache)?).map_err(ThumbError::Cache)?
+            open(&thumbnail(id, source, cache)?).map_err(ThumbError::Cache)?
         }
     };
     Ok(image.into_rgba8())

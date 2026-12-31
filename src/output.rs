@@ -55,9 +55,10 @@ pub fn safe_file_name(name: &str) -> String {
     }
 }
 
-/// Kopiert das Original nach `<cache>/drag/<id>/<name>.png` und lässt in
-/// diesem Ordner nur diese Datei liegen. Das Original wird nur gelesen.
-pub fn prepare_drag_file(entry: &Entry, cache: &Path) -> io::Result<PathBuf> {
+/// Kopiert `source`, die Datei aus `Store::output`, nach
+/// `<cache>/drag/<id>/<name>.png` und lässt in diesem Ordner nur diese Datei
+/// liegen. `source` wird nur gelesen.
+pub fn prepare_drag_file(entry: &Entry, source: &Path, cache: &Path) -> io::Result<PathBuf> {
     check_id(&entry.id)?;
     fs::create_dir_all(cache)?;
     // Unten wird in `dir` gelöscht. Als Link könnte er in die Library führen.
@@ -66,7 +67,7 @@ pub fn prepare_drag_file(entry: &Entry, cache: &Path) -> io::Result<PathBuf> {
     let target = dir.join(&file_name);
     // Kopieren würde einem Link folgen und sein Ziel überschreiben.
     ignore_missing(fs::remove_file(&target))?;
-    fs::copy(entry.original_path(), &target)?;
+    fs::copy(source, &target)?;
     // Ein Klon auf APFS behält den alten Zeitstempel; `cleanup_drag_files`
     // würde die Datei sonst mitten im Ziehen löschen.
     File::open(&target)?.set_modified(SystemTime::now())?;
@@ -118,10 +119,10 @@ pub fn sweep_drag_files(cache: &Path, exists: impl Fn(&str) -> bool) -> io::Resu
     })
 }
 
-/// Baut den Zwischenablage-Inhalt aus dem Original; geschrieben wird er von
-/// der Oberfläche.
-pub fn clipboard_item(entry: &Entry) -> io::Result<ClipboardItem> {
-    let bytes = fs::read(entry.original_path())?;
+/// Baut den Zwischenablage-Inhalt aus `source`, der Datei aus `Store::output`;
+/// geschrieben wird er von der Oberfläche.
+pub fn clipboard_item(source: &Path) -> io::Result<ClipboardItem> {
+    let bytes = fs::read(source)?;
     let image = Image::from_bytes(ImageFormat::Png, bytes);
     Ok(ClipboardItem::new_image(&image))
 }

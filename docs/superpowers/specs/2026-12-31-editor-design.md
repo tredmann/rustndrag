@@ -121,6 +121,8 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - **Änderungen über die Vorschau-App:** Die Schnellvorschau zeigt bei bearbeiteten Aufnahmen `edited.png`, sonst wie bisher das Original.
   - Wird `edited.png` dort verändert, verwirft Rustndrag diese Änderung und erzeugt das Bild neu aus `edits.json` [E].
   - Hat sich das Original einer bearbeiteten Aufnahme geändert, wird das Bild neu erzeugt. Objekte behalten ihre Pixelposition, ein Zuschnitt wird auf die neue Bildgröße begrenzt. Bleibt davon nichts übrig, entfällt er, und eine Meldung sagt es [E].
+  - Der begrenzte Zuschnitt ersetzt den alten in `edits.json`. Bekommt das Original später wieder seine frühere Größe, bleibt es dabei. So stimmen Datei, Anzeige und Meldung überein [E].
+  - Ob eine Datei noch dieselbe ist, zeigen Größe und Änderungszeit, die `edits.json` für Original und Ergebnis festhält [E].
 - `edits.json` ist getrennt von `meta.json`, damit Umbenennen und Bearbeiten nie dieselbe Datei schreiben [E]. Der zurückgestellte Mangel, dass Umbenennen die Metadaten nicht neu einliest, kann dadurch keine Bearbeitung überschreiben.
 - Eine unlesbare `edits.json` oder eine mit neuerer Version macht die Aufnahme zu einem defekten Eintrag: gemeldet, nie gelöscht, nicht ausgebbar. Das Original ersatzweise auszugeben könnte Weggeschnittenes verraten [E].
 

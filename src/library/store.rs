@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use chrono::{DateTime, Local};
 use image::ImageFormat;
 
+use super::edits::{Saved, Stamp, Writes, read_saved};
 use super::entry::{BrokenReason, Entry, LoadResult, META_FILE, Meta, NewEntry, ORIGINAL_FILE};
+use crate::cache_dir::ignore_missing;
 
 /// Beginn des Ordnernamens, solange ein Eintrag noch geschrieben wird.
 const TMP_PREFIX: &str = ".tmp-";
@@ -24,6 +26,8 @@ pub enum StoreError {
     },
     #[error("Bild konnte nicht als PNG geschrieben werden: {0}")]
     Image(#[from] image::ImageError),
+    #[error("Bearbeitetes Bild konnte nicht erzeugt werden: {0}")]
+    Render(String),
     #[error("Metadaten konnten nicht geschrieben werden: {0}")]
     Json(#[from] serde_json::Error),
     #[error("Der Name darf nicht leer sein")]
@@ -32,7 +36,7 @@ pub enum StoreError {
     Trash(#[from] trash::Error),
 }
 
-fn io_err(path: &Path) -> impl FnOnce(io::Error) -> StoreError + '_ {
+pub(super) fn io_err(path: &Path) -> impl FnOnce(io::Error) -> StoreError + '_ {
     move |source| StoreError::Io {
         path: path.to_path_buf(),
         source,
@@ -45,6 +49,7 @@ fn io_err(path: &Path) -> impl FnOnce(io::Error) -> StoreError + '_ {
 pub struct Store {
     root: PathBuf,
     saving: Saving,
+    pub(super) writes: Writes,
 }
 
 /// Temp-Ordner, in die gerade geschrieben wird.
@@ -92,6 +97,7 @@ impl Store {
         Ok(Store {
             root,
             saving: Saving::default(),
+            writes: Writes::default(),
         })
     }
 
@@ -140,11 +146,13 @@ impl Store {
         let _saving = self.saving.start(&tmp_dir);
         fs::create_dir(&tmp_dir).map_err(io_err(&tmp_dir))?;
         match write_entry(&tmp_dir, &dir, &new) {
-            Ok(file_size) => Ok(Entry {
+            Ok(stamp) => Ok(Entry {
                 id,
                 dir,
                 meta: new.meta,
-                file_size,
+                file_size: stamp.len,
+                edits: None,
+                stamp,
             }),
             Err(err) => {
                 // Der ursprüngliche Fehler bleibt der, der zurückgegeben wird.
@@ -167,25 +175,21 @@ impl Store {
         let mut meta = entry.meta.clone();
         meta.name = name.to_string();
 
-        let tmp = entry.dir.join(format!("{META_FILE}.tmp"));
-        let target = entry.dir.join(META_FILE);
-        write_synced(&tmp, &serde_json::to_vec_pretty(&meta)?)?;
-        if let Err(err) = fs::rename(&tmp, &target) {
-            if let Err(cleanup) = fs::remove_file(&tmp) {
-                eprintln!("Temp-Datei {} nicht entfernt: {cleanup}", tmp.display());
-            }
-            return Err(io_err(&target)(err));
-        }
+        let bytes = serde_json::to_vec_pretty(&meta)?;
+        replace_file(&entry.dir.join(META_FILE), &bytes)?;
         entry.meta = meta;
         Ok(())
     }
 
-    /// Legt den Eintragsordner in den Papierkorb.
+    /// Legt den Eintragsordner in den Papierkorb. Wartet auf ein laufendes
+    /// Speichern, damit keine halbe Datei mitgeht.
     pub fn delete(&self, entry: &Entry) -> Result<(), StoreError> {
         use trash::macos::{DeleteMethod, TrashContextExtMacos};
         let mut ctx = trash::TrashContext::default();
         // Die Finder-Methode würde eine Automations-Rückfrage auslösen.
         ctx.set_delete_method(DeleteMethod::NsFileManager);
+        let writer = self.writes.writer(&entry.id);
+        let _writing = writer.lock().unwrap_or_else(PoisonError::into_inner);
         ctx.delete(&entry.dir)?;
         Ok(())
     }
@@ -193,25 +197,17 @@ impl Store {
 
 fn read_entry(id: String, dir: PathBuf) -> Result<Entry, BrokenReason> {
     let meta_path = dir.join(META_FILE);
-    let bytes = fs::read(&meta_path).map_err(unreadable(META_FILE))?;
+    let bytes = fs::read(&meta_path).map_err(BrokenReason::unreadable(META_FILE))?;
     let meta: Meta = serde_json::from_slice(&bytes).map_err(BrokenReason::InvalidMeta)?;
-    let original = dir.join(ORIGINAL_FILE);
-    let file_size = fs::metadata(&original)
-        .map_err(unreadable(ORIGINAL_FILE))?
-        .len();
+    let Saved { edits, stamp } = read_saved(&dir)?;
     Ok(Entry {
         id,
         dir,
         meta,
-        file_size,
+        file_size: stamp.len,
+        edits,
+        stamp,
     })
-}
-
-fn unreadable(file: &'static str) -> impl FnOnce(io::Error) -> BrokenReason {
-    move |source| match source.kind() {
-        io::ErrorKind::NotFound => BrokenReason::Missing { file },
-        _ => BrokenReason::Unreadable { file, source },
-    }
 }
 
 /// `YYYYMMDD-HHMMSS-mmm` plus vier zufällige Hex-Zeichen.
@@ -221,21 +217,41 @@ fn new_id(at: DateTime<Local>) -> String {
 }
 
 /// Schreibt den Eintrag vollständig in `tmp_dir` und benennt ihn dann in `dir` um.
-fn write_entry(tmp_dir: &Path, dir: &Path, new: &NewEntry) -> Result<u64, StoreError> {
+/// Zurück kommt der Stempel des Originals.
+fn write_entry(tmp_dir: &Path, dir: &Path, new: &NewEntry) -> Result<Stamp, StoreError> {
     let mut png = Cursor::new(Vec::new());
     new.image.write_to(&mut png, ImageFormat::Png)?;
-    let png = png.into_inner();
-    write_synced(&tmp_dir.join(ORIGINAL_FILE), &png)?;
+    let stamp = write_synced(&tmp_dir.join(ORIGINAL_FILE), &png.into_inner())?;
     write_synced(
         &tmp_dir.join(META_FILE),
         &serde_json::to_vec_pretty(&new.meta)?,
     )?;
     fs::rename(tmp_dir, dir).map_err(io_err(dir))?;
-    Ok(png.len() as u64)
+    Ok(stamp)
 }
 
-fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+/// Ersetzt `target` über eine Temp-Datei daneben. Der Ordner muss da sein.
+pub(super) fn replace_file(target: &Path, bytes: &[u8]) -> Result<Stamp, StoreError> {
+    let mut tmp = target.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let written = write_synced(&tmp, bytes).and_then(|stamp| {
+        fs::rename(&tmp, target)
+            .map_err(io_err(target))
+            .map(|()| stamp)
+    });
+    if written.is_err()
+        && let Err(cleanup) = ignore_missing(fs::remove_file(&tmp))
+    {
+        eprintln!("Temp-Datei {} nicht entfernt: {cleanup}", tmp.display());
+    }
+    written
+}
+
+fn write_synced(path: &Path, bytes: &[u8]) -> Result<Stamp, StoreError> {
     let mut file = File::create(path).map_err(io_err(path))?;
     file.write_all(bytes).map_err(io_err(path))?;
-    file.sync_all().map_err(io_err(path))
+    file.sync_all().map_err(io_err(path))?;
+    let meta = file.metadata().map_err(io_err(path))?;
+    Ok(Stamp::of(&meta))
 }

@@ -81,7 +81,7 @@ mod tests {
     use serde_json::Map;
 
     use super::*;
-    use crate::library::{CaptureMode, Meta};
+    use crate::library::{CaptureMode, Meta, Stamp};
 
     fn at(secs: i64) -> DateTime<Local> {
         Local.timestamp_opt(1_700_000_000 + secs, 0).unwrap()
@@ -104,6 +104,11 @@ mod tests {
                 extra: Map::new(),
             },
             file_size: 1,
+            edits: None,
+            stamp: Stamp {
+                len: 1,
+                modified_ns: 0,
+            },
         }
     }
 

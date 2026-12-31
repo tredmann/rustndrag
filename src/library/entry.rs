@@ -6,8 +6,13 @@ use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::edits::Stamp;
+use crate::edit::Edits;
+
 pub const ORIGINAL_FILE: &str = "original.png";
 pub const META_FILE: &str = "meta.json";
+pub const EDITS_FILE: &str = "edits.json";
+pub const EDITED_FILE: &str = "edited.png";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -46,12 +51,25 @@ pub struct Entry {
     pub id: String,
     pub dir: PathBuf,
     pub meta: Meta,
+    /// Größe der Ausgabedatei, siehe `shown_path`.
     pub file_size: u64,
+    /// `None` heißt unbearbeitet.
+    pub edits: Option<Edits>,
+    /// Stempel der Ausgabedatei.
+    pub stamp: Stamp,
 }
 
 impl Entry {
     pub fn original_path(&self) -> PathBuf {
         self.dir.join(ORIGINAL_FILE)
+    }
+
+    /// Die Ausgabedatei. Ob sie da und aktuell ist, stellt `Store::output` sicher.
+    pub fn shown_path(&self) -> PathBuf {
+        match self.edits {
+            Some(_) => self.dir.join(EDITED_FILE),
+            None => self.original_path(),
+        }
     }
 }
 
@@ -72,8 +90,21 @@ pub enum BrokenReason {
     },
     #[error("meta.json ist ungültig: {0}")]
     InvalidMeta(serde_json::Error),
+    #[error("edits.json ist ungültig: {0}")]
+    InvalidEdits(serde_json::Error),
+    #[error("edits.json stammt von einer neueren Version")]
+    NewerEdits,
     #[error("das Speichern wurde nicht beendet")]
     Unfinished,
+}
+
+impl BrokenReason {
+    pub(super) fn unreadable(file: &'static str) -> impl FnOnce(io::Error) -> BrokenReason {
+        move |source| match source.kind() {
+            io::ErrorKind::NotFound => BrokenReason::Missing { file },
+            _ => BrokenReason::Unreadable { file, source },
+        }
+    }
 }
 
 #[derive(Debug)]

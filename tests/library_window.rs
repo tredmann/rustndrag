@@ -472,7 +472,7 @@ fn copy_takes_the_first_selected_in_display_order(cx: &mut TestAppContext) {
     window.simulate_keystrokes("cmd-a cmd-c");
     let newest = app.store.load().unwrap().entries;
     let newest = newest.iter().find(|e| e.meta.name == "c").unwrap();
-    let expected = rustndrag::output::clipboard_item(newest).unwrap();
+    let expected = rustndrag::output::clipboard_item(&newest.original_path()).unwrap();
     assert_eq!(cx.read_from_clipboard(), Some(expected));
 }
 
