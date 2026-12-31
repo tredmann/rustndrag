@@ -6,14 +6,32 @@ fail() {
     exit 1
 }
 
-# Die Identität dieser Firma liegt zufällig auf dem Entwicklungs-Mac und ist
-# für Rustndrag tabu.
+# Zertifikate dieser Firma liegen zufällig auf dem Entwicklungs-Mac und sind für
+# Rustndrag tabu. Prüft einen Namen oder den Inhaber eines Zertifikats.
 reject_foreign_identity() {
     local lower
     lower=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
     case $lower in
         *"gesperrte firma"*) fail "Mit „${1}“ wird Rustndrag nie signiert." ;;
     esac
+}
+
+# Gibt den Inhaber (Subject) des Zertifikats mit diesem SHA-1-Wert aus. Scheitert,
+# wenn er sich nicht lesen lässt.
+#   $1 SHA-1-Wert, $2 Schlüsselbund (leer: alle aus der Suchliste)
+certificate_subject() {
+    local list pem subject
+    list=$(/usr/bin/security find-certificate -a -Z -p ${2:+"$2"}) || return 1
+    pem=$(printf '%s\n' "$list" | CERTIFICATE_HASH="$1" /usr/bin/awk '
+        /^SHA-1 hash: / { found = ($3 == ENVIRON["CERTIFICATE_HASH"]) }
+        found && /^-----BEGIN CERTIFICATE-----$/ { inside = 1 }
+        inside { print }
+        inside && /^-----END CERTIFICATE-----$/ { exit }')
+    [ -n "$pem" ] || return 1
+    subject=$(printf '%s\n' "$pem" |
+        /usr/bin/openssl x509 -noout -subject -nameopt oneline,utf8,-esc_msb) || return 1
+    [ -n "$subject" ] || return 1
+    printf '%s\n' "$subject"
 }
 
 # Gibt die SHA-1-Werte aller Identitäten aus, die genau so heißen, einen pro

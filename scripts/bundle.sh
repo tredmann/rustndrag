@@ -30,15 +30,16 @@ plist_value() {
 
 reject_foreign_identity "$name"
 
+[[ ${RUSTNDRAG_CODESIGN_FLAGS:-} != *$'\n'* ]] ||
+    fail "RUSTNDRAG_CODESIGN_FLAGS darf keinen Zeilenumbruch enthalten."
 flags=()
 read -r -a flags <<< "${RUSTNDRAG_CODESIGN_FLAGS:-}"
+# „--sign“ auch abgekürzt, „-s“ auch gebündelt wie in „-fs“. Hinter -i, -o, -r und
+# -R steht dagegen ein Wert, in dem ein „s“ nichts bedeutet.
+sign_flag='^(--si?g?n?(=.*)?|-[^-=iorR]*s.*)$'
 for flag in ${flags[@]+"${flags[@]}"}; do
-    case $flag in
-        # Auch gebündelt wie in „-fs“.
-        --sign* | -[!-]*s* | -s*)
-            fail "Die Identität kommt nur aus RUSTNDRAG_SIGN_IDENTITY, nicht aus RUSTNDRAG_CODESIGN_FLAGS (${flag})."
-            ;;
-    esac
+    [[ ! $flag =~ $sign_flag ]] ||
+        fail "Die Identität kommt nur aus RUSTNDRAG_SIGN_IDENTITY, nicht aus RUSTNDRAG_CODESIGN_FLAGS (${flag})."
 done
 
 /usr/bin/plutil -lint -s "$plist"
@@ -58,6 +59,11 @@ case $hashes in
     "") fail "Die Identität „${name}“ fehlt. Das Entwicklungszertifikat legt scripts/dev-cert.sh an." ;;
     *$'\n'*) fail "Die Identität „${name}“ gibt es mehrfach, sie ist nicht eindeutig." ;;
 esac
+# Der Name verrät die Firma nicht immer, bei „Apple Development: …“ steht sie nur
+# im Zertifikat.
+subject=$(certificate_subject "$hashes" "$keychain") ||
+    fail "Der Inhaber des Zertifikats „${name}“ lässt sich nicht lesen."
+reject_foreign_identity "$subject"
 
 # --- Bauen -------------------------------------------------------------------
 
@@ -67,13 +73,14 @@ export MACOSX_DEPLOYMENT_TARGET=$minimum
 binary=$root/target/$target/release/rustndrag
 built_for=$(vtool -show-build "$binary" | /usr/bin/awk '$1 == "minos" { print $2 }')
 [ "$built_for" = "$minimum" ] ||
-    fail "Das Programm verlangt macOS ${built_for}, in Info.plist steht ${minimum}."
+    fail "Das Programm verlangt macOS ${built_for}, in Info.plist steht ${minimum}. Vermutlich stammt es aus einem Build ohne MACOSX_DEPLOYMENT_TARGET. Abhilfe: „rm -r ${root}/target/${target}“ und noch einmal bauen."
 
 # --- Zusammenstellen und signieren -------------------------------------------
 
 mkdir -p "$root/dist"
-work=$(mktemp -d "$root/dist/.bundle.XXXXXX")
+work=
 cleanup() {
+    [ -n "$work" ] || return 0
     # Unterbrochen, als das alte Paket schon weg und das neue noch nicht da war.
     if [ -e "$work/old.app" ] && [ ! -e "$app" ]; then
         mv "$work/old.app" "$app"
@@ -83,7 +90,10 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
+trap 'exit 131' QUIT
 trap 'exit 143' TERM
+# Nach den Traps, damit kein Signal dazwischen den Ordner liegen lässt.
+work=$(mktemp -d "$root/dist/.bundle.XXXXXX")
 
 new=$work/Rustndrag.app
 mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
@@ -96,7 +106,9 @@ cp -X "$binary" "$new/Contents/MacOS/$(plist_value CFBundleExecutable)"
     ${flags[@]+"${flags[@]}"} --sign "$hashes" "$new"
 
 /usr/bin/codesign --verify --strict --verbose=2 "$new"
-/usr/bin/codesign --display --extract-certificates="$work/cert" "$new" 2> /dev/null
+/usr/bin/codesign --display --extract-certificates="$work/cert" "$new" 2> "$work/log" ||
+    fail "Das Zertifikat des fertigen Pakets lässt sich nicht lesen: $(cat "$work/log")"
+[ -f "$work/cert0" ] || fail "Das fertige Paket enthält kein Zertifikat."
 signed_with=$(/usr/bin/shasum "$work/cert0" | cut -d ' ' -f 1 | tr '[:lower:]' '[:upper:]')
 [ "$signed_with" = "$hashes" ] || fail "Das Paket trägt nicht die Signatur von „${name}“."
 

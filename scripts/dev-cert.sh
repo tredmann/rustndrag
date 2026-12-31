@@ -20,7 +20,11 @@ reject_foreign_identity "$name"
 # auch keine „Developer ID Application: …“ nachahmen.
 [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9\ ._-]*$ ]] ||
     fail "Der Name „${name}“ darf nur Buchstaben, Ziffern, Leerzeichen, Punkt, _ und - enthalten."
-[[ $keychain != *[\"\\]* ]] || fail "Der Pfad des Schlüsselbunds enthält \" oder \\."
+# Beide Pfade landen unten in einem Befehl für „security -i“.
+unsafe=$'*["\\\\\n]*'
+# shellcheck disable=SC2053
+[[ $keychain != $unsafe ]] ||
+    fail "Der Pfad des Schlüsselbunds enthält \", \\ oder einen Zeilenumbruch: ${keychain}"
 [ -f "$keychain" ] || fail "Den Schlüsselbund ${keychain} gibt es nicht."
 
 existing=$(identity_hashes "$name" "$keychain") ||
@@ -30,11 +34,26 @@ if [ -n "$existing" ]; then
     exit 0
 fi
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/rustndrag-cert.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+# Ein Zertifikat ohne seinen Schlüssel ist keine Identität. Ein zweites mit
+# demselben Namen würde nur verwirren.
+certificates=$(/usr/bin/security find-certificate -a "$keychain") ||
+    fail "Der Schlüsselbund ${keychain} lässt sich nicht lesen."
+if printf '%s\n' "$certificates" | grep -Fx -e "    \"labl\"<blob>=\"${name}\"" \
+    -e "    \"alis\"<blob>=\"${name}\"" > /dev/null; then
+    fail "In ${keychain} liegt ein Zertifikat „${name}“ ohne seinen Schlüssel. Bitte erst in der Schlüsselbundverwaltung prüfen und dort löschen."
+fi
+
+# Vor mktemp, damit kein Signal dazwischen den Ordner liegen lässt.
+work=
+trap '[ -z "$work" ] || rm -rf "$work"' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
+trap 'exit 131' QUIT
 trap 'exit 143' TERM
+work=$(mktemp -d "${TMPDIR:-/tmp}/rustndrag-cert.XXXXXX")
+# shellcheck disable=SC2053
+[[ $work != $unsafe ]] ||
+    fail "Der Pfad aus TMPDIR enthält \", \\ oder einen Zeilenumbruch: ${work}"
 chmod 700 "$work"
 
 # Immer das LibreSSL von macOS: Ein OpenSSL 3 aus Homebrew verschlüsselt
