@@ -131,6 +131,10 @@ impl AppState {
         let state = cx.global_mut::<AppState>();
         if state.window.is(id) {
             state.window = WindowSlot::Closed;
+            if let Some(viewer) = state.viewer.clone() {
+                // Sie bliebe sonst ohne Library stehen.
+                cx.spawn(async move |_| viewer.close()).detach();
+            }
         } else if state.settings_window.is(id) {
             state.settings_window = WindowSlot::Closed;
             // Vielleicht nahm darin noch ein Feld eine Kombination auf.

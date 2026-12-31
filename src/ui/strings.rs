@@ -49,6 +49,9 @@ pub const SETTINGS_NOT_OPENED: &str = "Die Einstellungen konnten nicht geöffnet
 pub const OVERLAY_NOT_OPENED: &str =
     "Aufnahme fehlgeschlagen: Die Auswahl konnte nicht geöffnet werden";
 
+pub const PREVIEW_FILE_MISSING: &str = "Die Bilddatei fehlt";
+pub const PREVIEW_NOT_OPENED: &str = "Das Fenster ließ sich nicht öffnen";
+
 pub const DRAG_TIMEOUT: &str =
     "Herausziehen fehlgeschlagen: Die Dateien waren nicht rechtzeitig bereit.";
 
@@ -201,6 +204,10 @@ pub fn delete_rejected(err: &StoreError) -> String {
 
 pub fn copy_failed(err: &io::Error) -> String {
     format!("Kopieren fehlgeschlagen: {}", io_error(err))
+}
+
+pub fn preview_failed(name: &str, reason: &str) -> String {
+    format!("Vorschau von „{name}“ fehlgeschlagen: {reason}")
 }
 
 pub fn drag_failed(name: &str, err: &io::Error) -> String {

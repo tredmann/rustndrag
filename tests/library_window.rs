@@ -9,9 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Local, TimeZone};
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{
     AnyWindowHandle, KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels, Point,
-    TestAppContext, VisualTestContext, point, px,
+    TestAppContext, VisualTestContext, Window, point, px,
 };
 use image::RgbaImage;
 use rustndrag::capture::{CaptureBackend, CaptureError, DisplayInfo, WindowInfo};
@@ -19,7 +20,7 @@ use rustndrag::geometry::RectF;
 use rustndrag::hotkeys::{HotKey, HotkeyError, Hotkeys, Registrar};
 use rustndrag::library::{CaptureMode, Meta, NewEntry, Store, StoreError};
 use rustndrag::settings::{AfterCapture, Settings};
-use rustndrag::ui::{AppState, Job, Paths, strings};
+use rustndrag::ui::{AppState, Direction, Job, Paths, Viewer, strings};
 use tempfile::TempDir;
 
 struct FakeBackend {
@@ -945,4 +946,175 @@ fn default_library_is_in_pictures() {
     assert_eq!(paths.library, home.join("Pictures/Rustndrag Library"));
     assert_eq!(Some(paths.cache), rustndrag::output::default_cache_dir());
     assert_eq!(Some(paths.settings), rustndrag::settings::default_path());
+}
+
+/// Vorschau ohne echtes Fenster.
+#[derive(Default)]
+struct FakeViewer {
+    shown: RefCell<Option<String>>,
+    arrows: RefCell<Option<UnboundedSender<Direction>>>,
+}
+
+impl FakeViewer {
+    fn shown(&self) -> Option<String> {
+        self.shown.borrow().clone()
+    }
+    fn press(&self, arrow: Direction, cx: &mut TestAppContext) {
+        let arrows = self.arrows.borrow();
+        arrows.as_ref().unwrap().unbounded_send(arrow).unwrap();
+        cx.run_until_parked();
+    }
+}
+
+impl Viewer for FakeViewer {
+    fn attach(&self, _: &Window) -> Result<UnboundedReceiver<Direction>, String> {
+        let (sender, receiver) = unbounded();
+        *self.arrows.borrow_mut() = Some(sender);
+        Ok(receiver)
+    }
+    fn is_open(&self) -> bool {
+        self.shown.borrow().is_some()
+    }
+    fn show(&self, path: &Path, title: &str) -> Result<(), String> {
+        assert!(path.ends_with("original.png") && path.is_file(), "{path:?}");
+        *self.shown.borrow_mut() = Some(title.to_string());
+        Ok(())
+    }
+    fn close(&self) {
+        self.shown.borrow_mut().take();
+    }
+}
+
+fn open_with_viewer(cx: &mut TestAppContext) -> (Rc<FakeViewer>, VisualTestContext) {
+    let viewer = Rc::new(FakeViewer::default());
+    cx.update(|cx| AppState::set_viewer(viewer.clone(), cx));
+    (viewer, open_library(cx))
+}
+
+#[gpui::test]
+fn space_opens_and_closes_the_preview(cx: &mut TestAppContext) {
+    let _app = start(&["a", "b"], cx);
+    let (viewer, mut window) = open_with_viewer(cx);
+    // Nichts markiert.
+    window.simulate_keystrokes("space");
+    assert_eq!(viewer.shown(), None);
+
+    window.simulate_keystrokes("right");
+    assert_eq!(viewer.shown(), None);
+    window.simulate_keystrokes("space");
+    assert_eq!(viewer.shown().as_deref(), Some("b"));
+    window.simulate_keystrokes("space");
+    assert_eq!(viewer.shown(), None);
+
+    // Esc schließt nur.
+    window.simulate_keystrokes("escape");
+    assert_eq!(viewer.shown(), None);
+    window.simulate_keystrokes("space escape");
+    assert_eq!(viewer.shown(), None);
+}
+
+#[gpui::test]
+fn held_space_does_not_toggle_the_preview(cx: &mut TestAppContext) {
+    let _app = start(&["a"], cx);
+    let (viewer, mut window) = open_with_viewer(cx);
+    window.simulate_keystrokes("right");
+    for is_held in [false, true, true, true] {
+        window.simulate_event(KeyDownEvent {
+            keystroke: Keystroke::parse("space").unwrap(),
+            is_held,
+            prefer_character_input: false,
+        });
+        assert_eq!(viewer.shown().as_deref(), Some("a"));
+    }
+}
+
+#[gpui::test]
+fn preview_follows_the_selection(cx: &mut TestAppContext) {
+    let _app = start(&["a", "b", "c"], cx);
+    let (viewer, mut window) = open_with_viewer(cx);
+    window.simulate_keystrokes("right space");
+    assert_eq!(viewer.shown().as_deref(), Some("c"));
+    window.simulate_keystrokes("right");
+    assert_eq!(viewer.shown().as_deref(), Some("b"));
+    // Die Pfeiltaste kommt aus dem Vorschaufenster.
+    viewer.press(Direction::Right, cx);
+    assert_eq!(viewer.shown().as_deref(), Some("a"));
+    assert_eq!(selected(cx), ["a"]);
+
+    let cell = center("cell-c", &mut window);
+    window.simulate_click(cell, Modifiers::none());
+    assert_eq!(viewer.shown().as_deref(), Some("c"));
+    // Zuletzt angesteuert, obwohl „c“ vorn steht.
+    let cell = center("cell-b", &mut window);
+    window.simulate_click(cell, Modifiers::command());
+    assert_eq!(selected(cx), ["c", "b"]);
+    assert_eq!(viewer.shown().as_deref(), Some("b"));
+
+    capture(CaptureMode::Screen, cx);
+    assert_eq!(viewer.shown(), selected(cx).pop());
+    assert!(!["a", "b", "c"].contains(&viewer.shown().unwrap().as_str()));
+}
+
+#[gpui::test]
+fn preview_moves_on_after_deleting_and_closes_at_the_end(cx: &mut TestAppContext) {
+    let app = start(&["a", "b"], cx);
+    let (viewer, mut window) = open_with_viewer(cx);
+    window.simulate_keystrokes("right space");
+    assert_eq!(viewer.shown().as_deref(), Some("b"));
+    window.simulate_keystrokes("backspace");
+    assert_eq!(names_on_disk(&app), ["a"]);
+    assert_eq!(viewer.shown().as_deref(), Some("a"));
+    window.simulate_keystrokes("backspace");
+    assert_eq!(viewer.shown(), None);
+}
+
+#[gpui::test]
+fn space_in_a_text_field_opens_no_preview(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let (viewer, mut window) = open_with_viewer(cx);
+    window.simulate_keystrokes("right enter");
+    window.simulate_input("x y");
+    window.simulate_keystrokes("space");
+    window.simulate_input("z");
+    assert_eq!(viewer.shown(), None);
+    window.simulate_keystrokes("enter");
+    let names = names_on_disk(&app);
+    assert!(
+        names[0].starts_with("x y") && names[0].ends_with('z'),
+        "{names:?}"
+    );
+}
+
+#[gpui::test]
+fn preview_closes_with_the_library_and_works_after_reopening(cx: &mut TestAppContext) {
+    let _app = start(&["a", "b"], cx);
+    let (viewer, mut window) = open_with_viewer(cx);
+    window.simulate_keystrokes("right space");
+    only_window(cx)
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(viewer.shown(), None);
+
+    let mut window = open_library(cx);
+    window.simulate_keystrokes("space");
+    assert_eq!(viewer.shown().as_deref(), Some("b"));
+    viewer.press(Direction::Right, cx);
+    assert_eq!(viewer.shown().as_deref(), Some("a"));
+}
+
+#[gpui::test]
+fn missing_image_closes_the_preview_with_a_message(cx: &mut TestAppContext) {
+    let app = start(&["a", "b"], cx);
+    let (viewer, mut window) = open_with_viewer(cx);
+    window.simulate_keystrokes("right space");
+    let entries = app.store.load().unwrap().entries;
+    let gone = entries.iter().find(|entry| entry.meta.name == "a").unwrap();
+    std::fs::remove_file(gone.original_path()).unwrap();
+    window.simulate_keystrokes("right");
+    assert_eq!(viewer.shown(), None);
+    assert_eq!(
+        errors(cx),
+        ["Vorschau von „a“ fehlgeschlagen: Die Bilddatei fehlt"]
+    );
 }

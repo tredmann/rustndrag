@@ -2,7 +2,7 @@
 
 Screenshot-App für macOS, geschrieben in Rust mit [GPUI](https://crates.io/crates/gpui).
 
-Rustndrag nimmt einen Bereich, ein einzelnes Fenster oder den ganzen Bildschirm auf. Jede Aufnahme landet ohne Nachfrage in einer Library. Dort lässt sie sich suchen, umbenennen, kopieren, löschen und als PNG-Datei in andere Apps ziehen. Für jede Aufnahmeart gibt es in den Einstellungen ein systemweites Tastenkürzel, anfangs ist keines belegt. macOS meldet nicht immer, dass eine andere App ein Kürzel schon benutzt. Auf den Hinweis „Schon von einer anderen App belegt“ ist deshalb kein Verlass: Bleibt er aus, kann das Kürzel trotzdem vergeben sein.
+Rustndrag nimmt einen Bereich, ein einzelnes Fenster oder den ganzen Bildschirm auf. Jede Aufnahme landet ohne Nachfrage in einer Library. Dort lässt sie sich suchen, umbenennen, kopieren, löschen und als PNG-Datei in andere Apps ziehen. Die Leertaste zeigt das markierte Bild groß, die Pfeiltasten blättern dabei weiter. Für jede Aufnahmeart gibt es in den Einstellungen ein systemweites Tastenkürzel, anfangs ist keines belegt. macOS meldet nicht immer, dass eine andere App ein Kürzel schon benutzt. Auf den Hinweis „Schon von einer anderen App belegt“ ist deshalb kein Verlass: Bleibt er aus, kann das Kürzel trotzdem vergeben sein.
 
 Die App greift nicht auf das Netzwerk zu. Bearbeiten und Beschriften von Aufnahmen kommt erst später.
 

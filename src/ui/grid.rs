@@ -9,6 +9,7 @@ use std::rc::{Rc, Weak};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use futures::StreamExt as _;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, ExternalDragPayload, FileDragPaths, FocusHandle,
     Focusable, Hsla, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels,
@@ -22,6 +23,7 @@ use gpui_component::tooltip::Tooltip;
 use super::app::AppState;
 use super::jobs::Job;
 use super::model::{Direction, LibraryEvent, LibraryModel};
+use super::preview::{self, Target};
 use super::strings;
 use super::thumb_cache::{Slot, Thumbs};
 use crate::library::Entry;
@@ -108,6 +110,8 @@ pub struct Grid {
     drag: u64,
     /// Jedes Ziehen, dessen Dateien zu spät kamen. Das ist schon gemeldet.
     timed_out: HashSet<u64>,
+    /// Was die Vorschau zeigt, wenn sie offen ist.
+    target: Option<Target>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -127,7 +131,10 @@ impl Grid {
         let cache = AppState::cache_dir(cx).to_path_buf();
         let thumbs = cx.new(|_| Thumbs::new(cache));
         let _subscriptions = [
-            cx.observe(&model, |_, _, cx| cx.notify()),
+            cx.observe(&model, |this, _, cx| {
+                this.follow_selection(cx);
+                cx.notify();
+            }),
             cx.observe(&thumbs, |_, _, cx| cx.notify()),
             cx.subscribe_in(&model, window, |this, _, event, window, cx| match event {
                 LibraryEvent::Reveal => this.reveal_cursor(window, cx),
@@ -137,6 +144,7 @@ impl Grid {
                 LibraryEvent::RenameFailed => {}
             }),
         ];
+        let target = Target::of(model.read(cx));
         let grid = Grid {
             model,
             thumbs,
@@ -147,11 +155,69 @@ impl Grid {
             drag_files: None,
             drag: 0,
             timed_out: HashSet::new(),
+            target,
             _subscriptions,
         };
         // Beim Wiederöffnen ist die Auswahl noch da, etwa eine neue Aufnahme.
         grid.reveal_cursor(window, cx);
+        Grid::listen_to_preview(window, cx);
         grid
+    }
+
+    /// Bewegt die Auswahl auch, während die Vorschau die Tastatur hat.
+    fn listen_to_preview(window: &Window, cx: &mut Context<Self>) {
+        let Some(viewer) = AppState::viewer(cx) else {
+            return;
+        };
+        let mut arrows = match viewer.attach(window) {
+            Ok(arrows) => arrows,
+            Err(err) => return eprintln!("Vorschau ohne Verbindung zur Library: {err}"),
+        };
+        cx.spawn(async move |this, cx| {
+            while let Some(direction) = arrows.next().await {
+                let moved = this.update(cx, |this, cx| this.move_selection(direction, cx));
+                if moved.is_err() {
+                    // Das Fenster ist zu.
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn follow_selection(&mut self, cx: &mut Context<Self>) {
+        let target = Target::of(self.model.read(cx));
+        if target == self.target {
+            return;
+        }
+        self.target = target.clone();
+        let Some(viewer) = AppState::viewer(cx) else {
+            return;
+        };
+        cx.spawn(async move |_, cx| {
+            if viewer.is_open() {
+                preview::present(&*viewer, target, cx);
+            }
+        })
+        .detach();
+    }
+
+    fn toggle_preview(&self, cx: &mut Context<Self>) {
+        let Some(viewer) = AppState::viewer(cx) else {
+            return;
+        };
+        let target = self.target.clone();
+        cx.spawn(async move |_, cx| {
+            let target = if viewer.is_open() { None } else { target };
+            preview::present(&*viewer, target, cx);
+        })
+        .detach();
+    }
+
+    fn close_preview(&self, cx: &mut Context<Self>) {
+        if let Some(viewer) = AppState::viewer(cx) {
+            cx.spawn(async move |_, _| viewer.close()).detach();
+        }
     }
 
     pub fn set_thumb_size(&mut self, thumb_size: f32, window: &Window, cx: &mut Context<Self>) {
@@ -195,11 +261,21 @@ impl Grid {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        // Keine Aktion, weil nur das Ereignis `is_held` kennt: Eine gedrückt
-        // gehaltene Taste löscht nicht ein Bild nach dem anderen.
-        if !matches!(event.keystroke.key.as_str(), "backspace" | "delete") || event.is_held {
+        // Keine Aktionen, weil nur das Ereignis `is_held` kennt: Eine gedrückt
+        // gehaltene Taste löscht nicht ein Bild nach dem anderen und lässt die
+        // Vorschau nicht flackern.
+        if event.is_held {
             return;
         }
+        match event.keystroke.key.as_str() {
+            "backspace" | "delete" => self.delete_selected(cx),
+            "space" if !event.keystroke.modifiers.modified() => self.toggle_preview(cx),
+            "escape" => self.close_preview(cx),
+            _ => {}
+        }
+    }
+
+    fn delete_selected(&mut self, cx: &mut Context<Self>) {
         let accepted = self.model.update(cx, |model, cx| model.delete_selected(cx));
         if let Err(err) = accepted {
             AppState::report(strings::delete_rejected(&err), cx);

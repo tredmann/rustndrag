@@ -1,6 +1,6 @@
 # Schnellvorschau mit der Leertaste: Design
 
-Stand: 2026-12-31. Status: vom Nutzer freigegeben.
+Stand: 2026-12-31. Status: vom Nutzer freigegeben, umgesetzt.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** unwidersprochener Vorschlag, **[E]** Entscheidung des Autors.
 
@@ -45,8 +45,13 @@ Folge: Nach einer solchen Änderung können Vorschaubild und Dateigröße in der
 
 ## Technik
 
-- Natives nur in `src/platform.rs`. Voraussichtlich kommt eine Bindung für das Framework QuickLookUI dazu, passend zu `objc2` [E].
-- Zuerst wird geprüft, ob Quick Look mit einem GPUI-Fenster zusammenarbeitet und die Tasten ankommen. Klappt das nicht, geht die Entscheidung zwischen A und B zurück an den Nutzer [E].
+- Natives nur in `src/platform/quick_look.rs`. Die Bindung ist `objc2-quick-look-ui` 0.3.2, passend zu `objc2` [E].
+- Vorab geprüft: Quick Look arbeitet mit einem GPUI-Fenster zusammen, die Tasten kommen an. Ansatz A bleibt damit bestehen.
+- Quick Look bekommt immer nur das eine markierte Bild, nicht die ganze Library. So bestimmt allein das Raster, wohin eine Pfeiltaste führt, auch bei hoch und runter [E].
+- Ob die Vorschau offen ist, merkt sich Rustndrag nicht, sondern fragt das Fenster. Es kann sich auch selbst schließen, etwa mit Esc oder seinem Knopf [E].
+- macOS schließt die Vorschau nicht mit der Library. Das übernimmt Rustndrag [E].
+- Scheitert die Anzeige, schließt sich die Vorschau, statt das vorige Bild stehen zu lassen [E].
+- Die Oberfläche kennt nur die Schnittstelle `Viewer`. Tests setzen dort einen Ersatz ohne echtes Fenster ein [E].
 
 ## Prüfung
 

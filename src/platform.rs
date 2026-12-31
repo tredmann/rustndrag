@@ -1,5 +1,7 @@
 //! Schmale native Aufrufe, für die GPUI keine eigene Schnittstelle hat.
 
+pub mod quick_look;
+
 use std::ffi::c_void;
 
 use core_foundation::base::{CFType, CFTypeRef, TCFType};

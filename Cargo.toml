@@ -25,6 +25,7 @@ trash = "=5.4.0"
 thiserror = "2"
 anyhow = "1"
 unicode-normalization = "0.1"
+objc2-quick-look-ui = "=0.3.2"
 
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }

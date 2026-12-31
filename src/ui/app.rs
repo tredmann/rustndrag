@@ -20,12 +20,14 @@ use gpui_component::Root;
 use super::jobs::{Job, JobGuard, Jobs};
 use super::library_window::LibraryWindow;
 use super::model::LibraryModel;
+use super::preview::Viewer;
 use super::strings;
 use crate::capture::{CaptureBackend, CaptureError, CaptureFlow, Frozen, Selection};
 use crate::hotkeys::{HotkeyError, Hotkeys, SystemRegistrar};
 use crate::library::{CaptureMode, Entry, Store, StoreError};
 use crate::overlay::{OverlayMode, PreviewLoader, preview_loader, run_overlay};
 use crate::platform::KeyPress;
+use crate::platform::quick_look::QuickLook;
 use crate::settings::{self, AfterCapture, Settings};
 use crate::{output, platform, thumbs};
 
@@ -145,6 +147,8 @@ pub struct AppState {
     /// Woher die Hotkey-Felder den Tastendruck bekommen, der gerade ankommt.
     key_press: fn() -> Option<KeyPress>,
     view: WeakEntity<LibraryWindow>,
+    /// Fehlt in Tests, dann gibt es keine Vorschau.
+    viewer: Option<Rc<dyn Viewer>>,
     /// Ob die Kopien fehlender Einträge schon aufgeräumt sind.
     swept: bool,
     /// Ob Änderungen auf die Platte dürfen. Sonst gelten sie nur bis zum Beenden.
@@ -189,6 +193,10 @@ pub fn launch(paths: Paths, backend: Arc<dyn CaptureBackend>, cx: &mut App) {
         cx.update(|cx| {
             let hotkeys = Hotkeys::new(Box::new(SystemRegistrar::new()));
             AppState::init(paths, store, settings, backend, hotkeys, cx);
+            match QuickLook::new() {
+                Some(viewer) => AppState::set_viewer(Rc::new(viewer), cx),
+                None => eprintln!("Keine Vorschau: nicht auf dem Hauptthread gestartet"),
+            }
             AppState::listen_for_hotkeys(cx);
             AppState::report_start_problems(problem, cx);
             AppState::show_library(cx);
@@ -240,6 +248,7 @@ impl AppState {
             hotkeys_suspended: false,
             key_press: platform::current_key_press,
             view: WeakEntity::new_invalid(),
+            viewer: None,
             swept: false,
             keeps_settings: true,
             saving: false,
@@ -355,6 +364,15 @@ impl AppState {
     /// Ersetzt das Ende des Programms, für Tests.
     pub fn set_exit(exit: impl Fn(&mut App) + 'static, cx: &mut App) {
         cx.global_mut::<AppState>().exit = Rc::new(exit);
+    }
+
+    /// Gilt für Library-Fenster, die danach geöffnet werden.
+    pub fn set_viewer(viewer: Rc<dyn Viewer>, cx: &mut App) {
+        cx.global_mut::<AppState>().viewer = Some(viewer);
+    }
+
+    pub(super) fn viewer(cx: &App) -> Option<Rc<dyn Viewer>> {
+        cx.global::<AppState>().viewer.clone()
     }
 
     pub fn report(message: impl Into<SharedString>, cx: &mut App) {
