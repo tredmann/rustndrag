@@ -11,12 +11,14 @@
 //!     --window        Fenster statt Bereich wählen
 //!     --no-dim        nicht abdunkeln
 //!     --no-crosshair  kein Fadenkreuz
+//!     --seconds <n>   von selbst enden und vorher die Lage der Fenster ausgeben
 
 use std::process::{ExitCode, exit};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::FutureExt as _;
+use futures::future::{Either, select};
 use gpui::{App, AsyncApp};
 use image::{Rgba, RgbaImage, imageops};
 use rustndrag::capture::macos::MacBackend;
@@ -25,7 +27,9 @@ use rustndrag::capture::{
 };
 use rustndrag::geometry::RectF;
 use rustndrag::library::Store;
-use rustndrag::overlay::{OverlayMode, PreviewLoader, preview_loader, run_overlay};
+use rustndrag::overlay::{
+    OverlayMode, PreviewLoader, preview_loader, run_overlay, window_placement,
+};
 use rustndrag::settings::Settings;
 
 const TIME_LIMIT: Duration = Duration::from_secs(20);
@@ -38,12 +42,21 @@ fn main() -> ExitCode {
     let mut real = false;
     let mut mode = OverlayMode::Region;
     let mut settings = Settings::default();
-    for arg in std::env::args().skip(1) {
+    let mut seconds = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "--real" => real = true,
             "--window" => mode = OverlayMode::Window,
             "--no-dim" => settings.dim = false,
             "--no-crosshair" => settings.crosshair = false,
+            "--seconds" => {
+                let Some(value) = args.next().and_then(|n| n.parse::<u64>().ok()) else {
+                    eprintln!("--seconds braucht eine ganze Zahl");
+                    return ExitCode::FAILURE;
+                };
+                seconds = Some(Duration::from_secs(value));
+            }
             other => {
                 eprintln!("Unbekannter Schalter: {other}");
                 return ExitCode::FAILURE;
@@ -60,7 +73,7 @@ fn main() -> ExitCode {
 
     gpui_platform::application().run(move |cx: &mut App| {
         cx.spawn(async move |cx| {
-            if let Err(message) = run(real, mode, settings, cx).await {
+            if let Err(message) = run(real, mode, settings, seconds, cx).await {
                 eprintln!("{message}");
                 exit(1);
             }
@@ -75,6 +88,7 @@ async fn run(
     real: bool,
     mode: OverlayMode,
     settings: Settings,
+    seconds: Option<Duration>,
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
     let generated = (!real).then(|| cx.update(|cx| generated(cx)));
@@ -97,13 +111,39 @@ async fn run(
     let task = cx.update(|cx| run_overlay(frozen, mode, &settings, previews, cx));
     cx.spawn(async move |cx| report_first_frame(trigger, cx).await)
         .detach();
-    let (_, selection) = task.await;
-    println!("Auswahl: {selection:?}");
+    // Ohne `--seconds` erst nach der Notbremse, also nie.
+    let end = cx
+        .background_executor()
+        .timer(seconds.unwrap_or(2 * TIME_LIMIT));
+    match select(task, end).await {
+        Either::Left(((_, selection), _)) => println!("Auswahl: {selection:?}"),
+        Either::Right(((), task)) => {
+            cx.update(report_placement);
+            // Verworfen schließt das Overlay seine Fenster selbst, kurz darauf.
+            drop(task);
+            cx.background_executor()
+                .timer(Duration::from_millis(100))
+                .await;
+        }
+    }
     println!(
         "Noch offene Fenster: {}",
         cx.update(|cx| cx.windows().len())
     );
     Ok(())
+}
+
+fn report_placement(cx: &mut App) {
+    for window in cx.windows() {
+        match window.update(cx, |_, window, _| window_placement(window)) {
+            Ok(Ok(placement)) => println!(
+                "Fenster {:?}\nMonitor {:?}\nTastatur: {}, Tasten erreichen GPUI: {}",
+                placement.window, placement.screen, placement.key, placement.keys_reach_gpui
+            ),
+            Ok(Err(err)) => eprintln!("Lage unbekannt: {err}"),
+            Err(err) => eprintln!("Fenster nicht erreichbar: {err:#}"),
+        }
+    }
 }
 
 async fn report_first_frame(trigger: Instant, cx: &AsyncApp) {

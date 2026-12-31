@@ -9,15 +9,115 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::Window;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, class, define_class, msg_send, sel};
-use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSEventType, NSView, NSWindow};
+use objc2::{
+    AnyThread, DefinedClass, MainThreadMarker, Message, class, define_class, msg_send, sel,
+};
+use objc2_app_kit::{
+    NSApplication, NSEventModifierFlags, NSEventType, NSScreen, NSView, NSWindow, NSWindowStyleMask,
+};
+use objc2_foundation::{NSNumber, NSRect, NSString};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-/// Macht das Fenster zum Tastaturempfänger, ohne die App zu aktivieren. Für
-/// `WindowKind::PopUp` nötig, damit Esc ohne vorherigen Klick ankommt.
-pub fn make_key_window(window: &Window) -> Result<(), String> {
-    native_window(window)?.makeKeyWindow();
-    Ok(())
+/// Ein Fenster, das einen ganzen Bildschirm verdecken soll. Es hält das native
+/// Fenster fest, damit `cover_screen` ohne geliehene `App` laufen kann.
+pub struct CoverWindow(Retained<NSWindow>);
+
+pub fn cover_window(window: &Window) -> Result<CoverWindow, String> {
+    native_window(window).map(CoverWindow)
+}
+
+impl CoverWindow {
+    /// Legt das Fenster genau über den Bildschirm `display`, samt Menüleiste, zeigt
+    /// es und gibt ihm die Tastatur, ohne die App zu aktivieren. Gezeigt wird es
+    /// auch bei einem Fehler, sonst wartete die Auswahl unsichtbar.
+    ///
+    /// Nicht aus `App::update` heraus aufrufen: AppKit meldet neue Lage und Größe
+    /// sofort an GPUI.
+    pub fn cover_screen(&self, display: u32) -> Result<(), String> {
+        let window = &self.0;
+        // GPUI-Fenster haben immer eine Titelleiste, und die schiebt AppKit beim
+        // Anzeigen unter die Menüleiste. Deshalb muss sie vorher weg. Der Wechsel
+        // nimmt der GPUI-Ansicht die Tastatur, darum danach wieder einsetzen.
+        let responder = window.firstResponder();
+        window.setStyleMask(window.styleMask() & !NSWindowStyleMask::Titled);
+        let keeps_keyboard = window.makeFirstResponder(responder.as_deref());
+        window.setHasShadow(false);
+        let screen = screen_frame(display);
+        if let Some(screen) = screen {
+            window.setFrame_display(screen, false);
+        }
+        window.makeKeyAndOrderFront(None);
+
+        let screen =
+            screen.ok_or_else(|| format!("es gibt keinen Bildschirm mit der Kennung {display}"))?;
+        check_cover(window.frame(), screen)?;
+        if !keeps_keyboard {
+            return Err("die Ansicht nimmt keine Tastatureingaben an".into());
+        }
+        Ok(())
+    }
+}
+
+fn check_cover(window: NSRect, screen: NSRect) -> Result<(), String> {
+    if window == screen {
+        return Ok(());
+    }
+    Err(format!(
+        "das Fenster liegt bei {}, der Bildschirm bei {}",
+        describe(window),
+        describe(screen)
+    ))
+}
+
+fn describe(rect: NSRect) -> String {
+    let (origin, size) = (rect.origin, rect.size);
+    format!(
+        "{}/{} mit {} × {}",
+        origin.x, origin.y, size.width, size.height
+    )
+}
+
+/// `None` auch dann, wenn der Aufruf nicht vom Hauptthread kommt.
+fn screen_frame(display: u32) -> Option<NSRect> {
+    let key = NSString::from_str("NSScreenNumber");
+    NSScreen::screens(MainThreadMarker::new()?)
+        .iter()
+        .find(|screen| {
+            screen
+                .deviceDescription()
+                .objectForKey(&key)
+                .and_then(|number| number.downcast::<NSNumber>().ok())
+                .is_some_and(|number| number.unsignedIntValue() == display)
+        })
+        .map(|screen| screen.frame())
+}
+
+/// Wo ein Fenster wirklich liegt, in Koordinaten von AppKit (Ursprung unten links).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowPlacement {
+    pub window: NSRect,
+    /// Der Bildschirm, auf dem es liegt.
+    pub screen: NSRect,
+    /// Ob es die Tastatur hat.
+    pub key: bool,
+    /// Ob Tasten darin bei GPUI ankommen, also auch Esc.
+    pub keys_reach_gpui: bool,
+}
+
+pub fn window_placement(window: &Window) -> Result<WindowPlacement, String> {
+    let view = native_view(window)?;
+    let native = native_window(window)?;
+    let screen = native
+        .screen()
+        .ok_or("das Fenster liegt auf keinem Bildschirm")?;
+    Ok(WindowPlacement {
+        window: native.frame(),
+        screen: screen.frame(),
+        key: native.isKeyWindow(),
+        keys_reach_gpui: native
+            .firstResponder()
+            .is_some_and(|responder| std::ptr::eq(&*responder, &**view)),
+    })
 }
 
 /// Ein offener Hinweis (`Window::prompt`) an einem Fenster.
@@ -43,6 +143,13 @@ impl Sheet {
 }
 
 fn native_window(window: &Window) -> Result<Retained<NSWindow>, String> {
+    native_view(window)?
+        .window()
+        .ok_or_else(|| "die NSView gehört zu keinem NSWindow".to_string())
+}
+
+/// Die Ansicht, über die GPUI alle Eingaben bekommt.
+fn native_view(window: &Window) -> Result<Retained<NSView>, String> {
     // Vollqualifiziert, weil `Window::window_handle` das GPUI-Handle liefert.
     let handle = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;
     let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
@@ -52,8 +159,7 @@ fn native_window(window: &Window) -> Result<Retained<NSWindow>, String> {
     // Fensters. Sie lebt mindestens so lange wie `window`, das hier geliehen ist,
     // und GPUI gibt `&Window` nur auf dem Haupt-Thread heraus.
     let view: &NSView = unsafe { appkit.ns_view.cast::<NSView>().as_ref() };
-    view.window()
-        .ok_or_else(|| "die NSView gehört zu keinem NSWindow".to_string())
+    Ok(view.retain())
 }
 
 /// Ein Tastendruck, wie ihn das System meldet. GPUI kennt nur das Zeichen und
@@ -229,4 +335,32 @@ pub fn quit_requests() -> UnboundedReceiver<()> {
         ];
     }
     receiver
+}
+
+#[cfg(test)]
+mod tests {
+    use objc2_foundation::{NSPoint, NSSize};
+
+    use super::*;
+
+    fn rect(x: f64, y: f64) -> NSRect {
+        NSRect::new(NSPoint::new(x, y), NSSize::new(1728., 1117.))
+    }
+
+    #[test]
+    fn exact_cover_is_accepted_on_any_origin() {
+        assert_eq!(check_cover(rect(0., 0.), rect(0., 0.)), Ok(()));
+        assert_eq!(check_cover(rect(-1728., 80.), rect(-1728., 80.)), Ok(()));
+    }
+
+    #[test]
+    fn shifted_window_is_reported_with_both_frames() {
+        assert_eq!(
+            check_cover(rect(0., -33.), rect(0., 0.)),
+            Err(
+                "das Fenster liegt bei 0/-33 mit 1728 × 1117, der Bildschirm bei 0/0 mit 1728 × 1117"
+                    .to_string()
+            )
+        );
+    }
 }

@@ -28,6 +28,7 @@ use crate::capture::{Frozen, FrozenDisplay, Selection};
 use crate::platform;
 use crate::settings::Settings;
 
+pub use crate::platform::{WindowPlacement, window_placement};
 pub use preview::{PreviewLoader, preview_loader};
 pub use selection::{OverlayMode, SelectionState, WindowPart};
 
@@ -300,11 +301,37 @@ async fn open_windows(overlay: &Overlay, cx: &AsyncApp) -> Result<(), String> {
             let options = window_options(find_display(id, cx)?.as_ref());
             Ok::<_, String>(cx.open_window(options, move |window, cx| build(view, window, cx)))
         })?;
-        opening
+        let window = opening
             .await
             .map_err(|err| format!("Fenster auf Monitor {id} nicht geöffnet: {err:#}"))?;
+        show(window.into(), id, cx);
     }
     Ok(())
+}
+
+/// Zeigt das noch unsichtbare Fenster genau über dem Monitor. Nur aus einer eigenen
+/// Aufgabe aufrufen, wie `close_windows`.
+fn show(window: AnyWindowHandle, display: u32, cx: &AsyncApp) {
+    let native = cx.update(|cx| {
+        window
+            .update(cx, |_, window, _| platform::cover_window(window))
+            .unwrap_or_else(|err| Err(format!("{err:#}")))
+    });
+    // Außerhalb von `update`, denn AppKit meldet die neue Lage sofort an GPUI.
+    let covered = match native {
+        Ok(native) => native.cover_screen(display),
+        Err(err) => {
+            // Verschoben ist besser als unsichtbar: Sonst käme auch Esc nie an.
+            let shown = cx.update(|cx| window.update(cx, |_, window, _| window.activate_window()));
+            if let Err(err) = shown {
+                eprintln!("Overlay auf Monitor {display} nicht gezeigt: {err:#}");
+            }
+            Err(err)
+        }
+    };
+    if let Err(err) = covered {
+        eprintln!("Overlay deckt Monitor {display} womöglich nicht richtig ab: {err}");
+    }
 }
 
 fn window_options(display: &dyn PlatformDisplay) -> WindowOptions {
@@ -313,7 +340,8 @@ fn window_options(display: &dyn PlatformDisplay) -> WindowOptions {
         display_id: Some(display.id()),
         titlebar: None,
         kind: WindowKind::PopUp,
-        focus: true,
+        // Erst `show` zeigt es, vorher läge es unter der Menüleiste.
+        show: false,
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
@@ -334,9 +362,6 @@ fn build(view: OverlayView, window: &mut Window, cx: &mut App) -> Entity<Overlay
         state.mouse_move(view.display, pointer);
         cx.notify();
     });
-    if let Err(err) = platform::make_key_window(window) {
-        eprintln!("Overlay bekommt keine Tastatureingaben: {err}");
-    }
     cx.new(|cx| {
         cx.observe(&view.state, |_, _, cx| cx.notify()).detach();
         cx.observe(&view.previews, |_, _, cx| cx.notify()).detach();
@@ -580,6 +605,19 @@ mod tests {
     fn wait(cx: &mut TestAppContext) {
         cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
+    }
+
+    /// Die Testplattform hat keine nativen Fenster, wie bei einem Fehler im Betrieb.
+    #[gpui::test]
+    fn overlay_without_native_window_is_still_shown(cx: &mut TestAppContext) {
+        let task = start(&[FIRST], OverlayMode::Region, cx);
+        let window = cx.windows()[0];
+        let active = window
+            .update(cx, |_, window, _| window.is_window_active())
+            .unwrap();
+        assert!(active);
+        cx.simulate_keystrokes(window, "escape");
+        assert_eq!(finished(task, cx), Selection::Cancelled);
     }
 
     #[gpui::test]
