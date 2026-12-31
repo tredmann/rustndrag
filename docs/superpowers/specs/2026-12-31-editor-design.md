@@ -34,6 +34,8 @@ Etappe 2 ist geteilt [N]:
 
 **Zuerst ein Wegwerf-Test** [V]: ein Bild mit 5120 × 2880 Pixeln und 20 Objekten, eines wird verschoben. Ziel sind 60 Bilder pro Sekunde, unter 30 gilt Ansatz A als gescheitert. Dazwischen geht es mit A weiter, und der Nutzer erfährt den Messwert [E]. Das Bild selbst muss dafür nicht bei jedem Schritt neu gezeichnet werden, nur die Objekte darüber. Scheitert der Test, geht die Wahl zurück an den Nutzer.
 
+Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Rechteck aufziehen mindestens 117. Selbst wenn jedes Mal alles neu gezeichnet wird, sind es noch 75. Ansatz A gilt damit. Gezeichnet wird mit CoreGraphics und CoreText von macOS [E].
+
 ## Fenster und Ablauf
 
 ```
