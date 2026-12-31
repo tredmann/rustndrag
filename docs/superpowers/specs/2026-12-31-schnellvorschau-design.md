@@ -1,0 +1,54 @@
+# Schnellvorschau mit der Leertaste: Design
+
+Stand: 2026-12-31. Status: vom Nutzer freigegeben.
+
+Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** unwidersprochener Vorschlag, **[E]** Entscheidung des Autors.
+
+## Absicht
+
+In SnapNDrag vergrößert die Leertaste den markierten Screenshot in einem eigenen Fenster. Der Nutzer möchte das auch in Rustndrag, noch vor Etappe 2 [N]. Im Hauptdesign war es für Etappe 3 vorgesehen.
+
+## Verhalten
+
+- Leertaste in der Library öffnet das markierte Bild groß in einem eigenen Fenster, erneute Leertaste schließt es [N].
+- Bei offener Vorschau bewegen die Pfeiltasten die Markierung in der Library, und die Vorschau zeigt das neu markierte Bild [N]. Links und rechts gehen ein Bild weiter, hoch und runter eine Zeile, wie heute im Raster. Das Raster scrollt mit [E].
+- Die Tasten wirken gleich, egal ob gerade die Vorschau oder die Library vorn ist [E].
+- Auch Esc schließt die Vorschau [E].
+- Die Vorschau folgt der Markierung auch sonst: bei einem Klick auf ein anderes Bild, nach dem Löschen und nach einer neuen Aufnahme. Ist nichts mehr markiert, schließt sie sich [E].
+- Sind mehrere Bilder markiert, zeigt sie das zuletzt angesteuerte. Eine Pfeiltaste markiert danach wie bisher nur noch ein Bild [E].
+- Ist nichts markiert, passiert bei der Leertaste nichts [E].
+- Im Such- und im Namensfeld schreibt die Leertaste weiter ein Leerzeichen [E].
+- Eine gehaltene Leertaste öffnet und schließt nicht im Wechsel [E].
+- Das Fenster trägt den Namen der Aufnahme, nicht `original.png` [E].
+- Wird die Library geschlossen, schließt sich auch die Vorschau. Sie zählt nicht als eigenes Fenster und hält die App nicht offen [E].
+- Die Vorschau erscheint nie in einer Aufnahme, wie die anderen eigenen Fenster [E].
+- Fehlt die Bilddatei, erscheint eine Meldung in der Library [E].
+
+## Ansätze
+
+| | Idee | Vorteil | Nachteil |
+|---|---|---|---|
+| **A (gewählt [N])** | Quick Look von macOS (`QLPreviewPanel`), wie im Finder. SnapNDrag Pro 4.5.6 verwendet es ebenfalls. | Vertrautes Verhalten, Vergrößern und Vollbild sind dabei. | Aussehen und Knöpfe bestimmt macOS. |
+| B | Eigenes GPUI-Fenster. | Volle Kontrolle. | Zoom, Vollbild und Animation müssten nachgebaut werden. |
+
+## Original statt Kopie
+
+Quick Look bekommt das Original, keine Kopie [N]. Über den Knopf zum Öffnen in der Vorschau-App lässt sich das Original damit verändern. Der Nutzer kennt dieses Risiko und nimmt es an. Rustndrag selbst ändert Originale weiterhin nie.
+
+Folge: Nach einer solchen Änderung können Vorschaubild und Dateigröße in der Library veraltet sein [E]. Das wird nicht automatisch erkannt.
+
+## Nicht enthalten
+
+- Löschen, Umbenennen oder Kopieren aus der Vorschau heraus.
+- Mehrere Vorschaufenster zugleich.
+- Doppelklick: bleibt für den Editor aus Etappe 2 frei.
+
+## Technik
+
+- Natives nur in `src/platform.rs`. Voraussichtlich kommt eine Bindung für das Framework QuickLookUI dazu, passend zu `objc2` [E].
+- Zuerst wird geprüft, ob Quick Look mit einem GPUI-Fenster zusammenarbeitet und die Tasten ankommen. Klappt das nicht, geht die Entscheidung zwischen A und B zurück an den Nutzer [E].
+
+## Prüfung
+
+- Automatisch: Öffnen und Schließen, Folgen der Markierung, leere und mehrfache Auswahl, Textfelder, gehaltene Taste, Schließen mit der Library, Beenden der App.
+- Von Hand: Leertaste und Pfeiltasten im echten Fenster, Vergrößern und Vollbild, Aufnahme bei offener Vorschau.

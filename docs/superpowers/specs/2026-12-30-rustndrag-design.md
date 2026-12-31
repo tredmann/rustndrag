@@ -18,7 +18,7 @@ Am wichtigsten sind dem Nutzer [N]:
 
 - Vom Hotkey bis zum fertigen, annotierten Bild in einer anderen App ohne Umweg über den Finder.
 - Jede Aufnahme landet ohne Nachfrage in der Library.
-- Das Original bleibt immer erhalten, jede Bearbeitung ist rücknehmbar.
+- Das Original bleibt immer erhalten, jede Bearbeitung ist rücknehmbar. Ausnahme: Änderungen über die Vorschau-App, siehe [Schnellvorschau](2026-12-31-schnellvorschau-design.md).
 - Die App läuft auf einem zweiten Mac, nicht nur auf dem Entwicklungsrechner.
 
 ## Nicht-Ziele
@@ -106,7 +106,7 @@ Der Aufbau folgt SnapNDrag, die Optik ist aktuelles macOS mit hellem und dunklem
 - **Papierkorb:** Löschen verschiebt dorthin, Zurücklegen ist möglich. Geleert wird nur von Hand und mit Rückfrage.
 - **Umbenennen:** einzeln im Namensfeld unten im Fenster, mehrere mit Name plus fortlaufender Nummer (Startwert, Mindeststellen, älteste zuerst).
 - **Neue Aufnahmen** heißen `screenshot_1`, `screenshot_2` und so weiter. Präfix und Stellenzahl sind einstellbar.
-- **Leertaste** öffnet eine große Vorschau, **Doppelklick** den Editor [E].
+- **Leertaste** öffnet eine große Vorschau, **Doppelklick** den Editor [E]. Die Vorschau ist vor Etappe 2 vorgezogen, siehe [Schnellvorschau](2026-12-31-schnellvorschau-design.md).
 
 **Speicherung**
 
