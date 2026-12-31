@@ -1,0 +1,74 @@
+# Rustndrag
+
+Screenshot-App für macOS, geschrieben in Rust mit [GPUI](https://crates.io/crates/gpui).
+
+Rustndrag nimmt einen Bereich, ein einzelnes Fenster oder den ganzen Bildschirm auf. Jede Aufnahme landet ohne Nachfrage in einer Library. Dort lässt sie sich suchen, umbenennen, kopieren, löschen und als PNG-Datei in andere Apps ziehen. Für jede Aufnahmeart gibt es in den Einstellungen ein systemweites Tastenkürzel, anfangs ist keines belegt.
+
+Die App greift nicht auf das Netzwerk zu. Bearbeiten und Beschriften von Aufnahmen kommt erst später.
+
+## Voraussetzungen
+
+- Mac mit Apple Silicon, macOS 14 oder neuer
+- [rustup](https://rustup.rs): Die passende Rust-Version steht in `rust-toolchain.toml` und wird beim ersten Bauen geladen.
+- Xcode, weil eine Abhängigkeit Swift-Code übersetzt
+
+## Bauen
+
+Einmalig das Entwicklungszertifikat anlegen:
+
+```sh
+scripts/dev-cert.sh
+```
+
+Danach bei jedem Bauen:
+
+```sh
+scripts/bundle.sh
+open dist/Rustndrag.app
+```
+
+`bundle.sh` baut, signiert und prüft das Paket. Erst wenn alles geklappt hat, ersetzt es ein vorhandenes `dist/Rustndrag.app`.
+
+Tests laufen mit `cargo test`. Liegt auch ein Rust aus Homebrew auf dem Mac, muss `~/.cargo/bin` im `PATH` davor stehen; `bundle.sh` sorgt selbst dafür.
+
+## Signieren
+
+macOS knüpft die Erlaubnis zur Bildschirmaufnahme an die Signatur. Deshalb wird jeder Build mit demselben Zertifikat signiert, sonst müsste man sie nach jedem Bauen neu erteilen.
+
+`dev-cert.sh` erzeugt dafür das selbst signierte Zertifikat „Rustndrag Dev“ (zehn Jahre gültig) und legt es in den Anmelde-Schlüsselbund. Von den Programmen erhält nur `codesign` Zugriff auf den Schlüssel. Gibt es das Zertifikat schon, passiert nichts. Fragt macOS beim ersten Signieren nach dem Anmeldepasswort, ist „Immer erlauben“ die richtige Antwort.
+
+| Variable | Bedeutung | Vorgabe |
+|---|---|---|
+| `RUSTNDRAG_SIGN_IDENTITY` | genauer Name der Identität | `Rustndrag Dev` |
+| `RUSTNDRAG_CODESIGN_FLAGS` | weitere Optionen für `codesign` (nur `bundle.sh`) | leer |
+| `RUSTNDRAG_KEYCHAIN` | Pfad eines anderen Schlüsselbunds, zum Testen | Anmelde-Schlüsselbund, bei `bundle.sh` die Suchliste |
+
+Fehlt die Identität oder ist ihr Name nicht eindeutig, bricht `bundle.sh` ab. Es weicht nie auf eine andere aus.
+
+Das Zertifikat gilt nur auf diesem Mac. Die Weitergabe an einen anderen Mac, mit Developer ID und Notarisierung, steht noch aus.
+
+## Bildschirmaufnahme erlauben
+
+Fehlt die Erlaubnis, zeigt Rustndrag beim Aufnehmen einen Hinweis und öffnet auf Klick die passende Stelle in den Systemeinstellungen. Danach kann ein Neustart der App nötig sein.
+
+Die App dafür mit `open` oder im Finder starten. Startet man das Programm im Paket direkt aus dem Terminal, gilt die Erlaubnis des Terminals und nicht die von Rustndrag.
+
+## Speicherorte
+
+| Was | Wo |
+|---|---|
+| Aufnahmen | `~/Pictures/Rustndrag Library/`, pro Aufnahme ein Ordner mit `original.png` und `meta.json` |
+| Einstellungen | `~/Library/Application Support/Rustndrag/settings.json` |
+| Cache (Vorschaubilder, Dateien zum Herausziehen) | `~/Library/Caches/app.rustndrag.Rustndrag/` |
+
+Gelöschte Aufnahmen liegen im Papierkorb von macOS. Der Cache darf jederzeit weg, solange die App nicht läuft.
+
+Mit `RUSTNDRAG_LIBRARY` liegt alles zusammen in einem anderen Ordner, auch Einstellungen (`.settings.json`) und Cache (`.cache/`). Das ist für Versuche gedacht, die echte Library bleibt dabei unberührt:
+
+```sh
+open --env RUSTNDRAG_LIBRARY="$HOME/rustndrag-versuch" dist/Rustndrag.app
+```
+
+## Icon
+
+`resources/icon.icns` entsteht mit `scripts/icon.sh` aus `scripts/icon.swift`.
