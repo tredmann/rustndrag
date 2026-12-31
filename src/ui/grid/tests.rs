@@ -296,3 +296,27 @@ fn failed_thumbnail_is_tried_again_with_a_new_stamp(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(thumb(&grid, &entry.id, cx), Some(Ok(3)));
 }
+
+/// Die Ausgabe hat den Zuschnitt begrenzt, aber da kam schon der nächste Stand.
+#[gpui::test]
+fn late_output_leaves_a_newer_state_alone(cx: &mut TestAppContext) {
+    let (_dir, grid, cx) = grid(&["a"], cx);
+    let id = only_entry(&grid, cx).id;
+    edit(&grid, &id, 6, cx);
+    cx.run_until_parked();
+    let asked = only_entry(&grid, cx);
+    RgbaImage::new(4, 6).save(asked.original_path()).unwrap();
+    let model = grid.read_with(cx, |grid, _| grid.model.clone());
+    let store = model.read_with(cx, |model, _| model.store().unwrap().clone());
+    let output = futures::executor::block_on(store.output(&asked)).unwrap();
+    assert_ne!(output.stamp, asked.stamp);
+
+    edit(&grid, &id, 3, cx);
+    model.update(cx, |model, cx| model.output_ready(&asked, &output, cx));
+    assert_eq!(only_entry(&grid, cx), asked);
+    cx.run_until_parked();
+    let saved = only_entry(&grid, cx);
+    model.update(cx, |model, cx| model.output_ready(&asked, &output, cx));
+    assert_eq!(only_entry(&grid, cx), saved);
+    assert_eq!(store.load().unwrap().entries, [saved]);
+}

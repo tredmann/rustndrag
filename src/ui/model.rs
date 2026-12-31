@@ -75,6 +75,8 @@ pub struct LibraryModel {
     deleted_while_loading: HashSet<String>,
     /// Speichern der Bearbeitung je Eintrag, seit dem Start.
     saves: HashMap<String, EditSaves>,
+    /// Siehe `edits_revision`.
+    edits_revision: u64,
     permission_missing: bool,
     jobs: Jobs,
     /// Ende des letzten Schreibvorgangs. Jeder weitere wartet darauf, damit sich
@@ -108,6 +110,7 @@ impl LibraryModel {
             deleting: HashSet::new(),
             deleted_while_loading: HashSet::new(),
             saves: HashMap::new(),
+            edits_revision: 0,
             permission_missing: false,
             jobs: Jobs::default(),
             written: None,

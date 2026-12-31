@@ -120,8 +120,9 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
   - `edited.png`: das fertige Bild. Es lässt sich jederzeit neu erzeugen; fehlt es oder passt es nicht zu `edits.json`, geschieht das von selbst.
 - `original.png` wird nie geschrieben. Ohne Objekte und Zuschnitt gibt es keine der beiden Dateien, dann gilt das Original [E].
 - Gespeichert wird nach jedem abgeschlossenen Schritt im Hintergrund, geschrieben wird erst neben die Datei und dann umbenannt. Eine Texteingabe wird spätestens beim Schließen oder Beenden übernommen [E].
-- Eine Änderung, die erst während des Beendens kommt, wird nicht mehr angenommen. Bleibt die App danach doch offen, steht das im Editor, und die Aufnahme wird bis zum nächsten gelungenen Speichern nicht ausgegeben [E].
+- Eine Änderung, die erst während des Beendens kommt, wird nicht mehr angenommen. Die App bleibt dann offen, der Grund steht im Editor, und die Aufnahme wird bis zum nächsten gelungenen Speichern nicht ausgegeben [E].
 - Beenden wartet auf offenes Speichern wie bisher. Scheitert das Speichern, steht der Grund im Editor. Das erste Schließen lässt ihn dann offen, das zweite schließt ihn und verwirft den ungespeicherten Stand [E].
+- Ist beim Beenden eine Änderung nicht gespeichert, auch von einem früheren Versuch, bleibt die App einmal offen und nennt Aufnahme und Grund. Noch einmal beenden verwirft die Änderung; ändert sich vorher etwas an einer Bearbeitung, kommt der Hinweis erneut [E].
 - **Änderungen über die Vorschau-App:** Die Schnellvorschau zeigt bei bearbeiteten Aufnahmen `edited.png`, sonst wie bisher das Original.
   - Wird `edited.png` dort verändert, verwirft Rustndrag diese Änderung und erzeugt das Bild neu aus `edits.json` [E].
   - Hat sich das Original einer bearbeiteten Aufnahme geändert, wird das Bild neu erzeugt. Objekte behalten ihre Pixelposition, ein Zuschnitt wird auf die neue Bildgröße begrenzt. Bleibt davon nichts übrig, entfällt er, und eine Meldung sagt es [E].

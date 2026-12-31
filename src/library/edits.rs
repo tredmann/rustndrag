@@ -70,6 +70,8 @@ impl From<StoreError> for OutputError {
 pub struct Output {
     pub path: PathBuf,
     pub stamp: Stamp,
+    /// Der Stand auf der Platte, aus dem die Datei entstand.
+    pub edits: Option<Edits>,
     /// Der Zuschnitt passte nicht mehr zum Original und ist jetzt entfernt.
     pub crop_dropped: bool,
 }
@@ -260,17 +262,18 @@ impl Store {
             });
             // Sonst wurde inzwischen ein neuer Stand angekündigt, dieser ist veraltet.
             if let Some(crop_dropped) = crop_dropped {
-                let (path, stamp) = output?;
+                let (path, Saved { edits, stamp }) = output?;
                 return Ok(Output {
                     path,
                     stamp,
+                    edits,
                     crop_dropped,
                 });
             }
         }
     }
 
-    fn current_output(&self, entry: &Entry) -> Result<(PathBuf, Stamp), StoreError> {
+    fn current_output(&self, entry: &Entry) -> Result<(PathBuf, Saved), StoreError> {
         let dir = &entry.dir;
         let writer = self.writes.writer(&entry.id);
         let _writing = lock(&writer);
@@ -302,7 +305,7 @@ impl Store {
             Some(_) => EDITED_FILE,
             None => ORIGINAL_FILE,
         };
-        Ok((dir.join(name), saved.stamp))
+        Ok((dir.join(name), saved))
     }
 
     /// Schreibt den Stand. Entfällt dabei der Zuschnitt, meldet es das nächste

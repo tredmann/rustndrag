@@ -284,6 +284,19 @@ pub fn quit_timeout(pending: &[Job]) -> String {
     )
 }
 
+/// `error` ist der ganze Satz aus `edits_failed` oder `EDITS_WHILE_QUITTING`.
+pub fn quit_unsaved(name: &str, others: usize, error: &str) -> String {
+    let others = match others {
+        0 => String::new(),
+        1 => " und einer weiteren Aufnahme".to_string(),
+        _ => format!(" und {others} weiteren Aufnahmen"),
+    };
+    format!(
+        "Rustndrag ist noch offen, weil Änderungen an „{name}“{others} nicht gespeichert sind. {}. Noch einmal beenden verwirft sie und schließt die App.",
+        error.trim_end_matches('.')
+    )
+}
+
 fn job_name(job: Job) -> &'static str {
     match job {
         Job::Capture => "Aufnahme speichern",
@@ -595,6 +608,18 @@ mod tests {
         ] {
             assert_eq!(text, expected);
         }
+    }
+
+    #[test]
+    fn unsaved_captures_are_named_and_counted() {
+        let text =
+            |others| quit_unsaved("a", others, "Speichern fehlgeschlagen: Zugriff verweigert");
+        assert!(text(0).contains("Änderungen an „a“ nicht"), "{}", text(0));
+        assert!(text(1).contains("an „a“ und einer weiteren Aufnahme nicht"));
+        assert!(text(2).contains("an „a“ und 2 weiteren Aufnahmen nicht"));
+        // Manche Gründe enden schon mit einem Punkt.
+        let refused = quit_unsaved("a", 0, EDITS_WHILE_QUITTING);
+        assert!(!refused.contains(".."), "{refused}");
     }
 
     #[test]

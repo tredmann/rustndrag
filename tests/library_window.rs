@@ -17,7 +17,7 @@ use gpui::{
 };
 use image::RgbaImage;
 use rustndrag::capture::{CaptureBackend, CaptureError, DisplayInfo, WindowInfo};
-use rustndrag::edit::{Edits, PixelRect};
+use rustndrag::edit::{Color, Edits, Object, PixelRect, Rect, Shape};
 use rustndrag::geometry::RectF;
 use rustndrag::hotkeys::{HotKey, HotkeyError, Hotkeys, Registrar};
 use rustndrag::library::{CaptureMode, EDITS_FILE, Entry, Meta, NewEntry, Store, StoreError};
@@ -1425,17 +1425,101 @@ fn quit_waits_for_the_edits(cx: &mut TestAppContext) {
     assert_eq!(*widths.borrow(), [Some(crop(3))]);
 }
 
+const A_UNSAVED: &str = "Rustndrag ist noch offen, weil Änderungen an „a“ nicht gespeichert sind. Speichern fehlgeschlagen: edits.json ist ungültig (Zeile 1, Spalte 1). Noch einmal beenden verwirft sie und schließt die App.";
+
 #[gpui::test]
-fn failed_edits_prevent_the_first_quit(cx: &mut TestAppContext) {
+fn edits_that_fail_while_quitting_prevent_the_first_quit(cx: &mut TestAppContext) {
     let app = start(&["a"], cx);
     let exits = watch_exit(&app, cx);
     std::fs::write(entry("a", cx).dir.join(EDITS_FILE), "{").unwrap();
     save_edits("a", crop(5), cx);
     quit(cx);
     assert!(exits.borrow().is_empty());
-    assert_eq!(errors(cx), [strings::QUIT_AFTER_FAILURE]);
+    assert_eq!(errors(cx), [A_UNSAVED]);
     quit(cx);
     assert_eq!(exits.borrow().len(), 1);
+}
+
+#[gpui::test]
+fn edits_that_failed_before_quitting_prevent_the_first_quit(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let exits = watch_exit(&app, cx);
+    fail_to_edit("a", cx);
+    quit(cx);
+    assert!(exits.borrow().is_empty());
+    assert_eq!(errors(cx), [A_UNSAVED]);
+    only_window(cx);
+
+    // Eine neue Änderung nach dem Hinweis zählt wieder von vorn.
+    fail_to_edit("a", cx);
+    quit(cx);
+    assert!(exits.borrow().is_empty());
+    assert_eq!(errors(cx), [A_UNSAVED, A_UNSAVED]);
+    quit(cx);
+    assert_eq!(exits.borrow().len(), 1);
+}
+
+#[gpui::test]
+fn quit_names_what_is_still_unsaved_and_ends_once_all_is_repaired(cx: &mut TestAppContext) {
+    let app = start(&["a", "b"], cx);
+    let exits = watch_exit(&app, cx);
+    fail_to_edit("a", cx);
+    fail_to_edit("b", cx);
+    quit(cx);
+    let found = errors(cx);
+    assert_eq!(found.len(), 1);
+    assert!(
+        found[0].contains("Änderungen an „b“ und einer weiteren Aufnahme nicht gespeichert sind"),
+        "{found:?}"
+    );
+    edit("b", crop(4), cx);
+    quit(cx);
+    assert!(exits.borrow().is_empty());
+    assert_eq!(errors(cx)[1..], [A_UNSAVED]);
+    edit("a", crop(4), cx);
+    quit(cx);
+    assert_eq!(exits.borrow().len(), 1);
+    assert_eq!(errors(cx).len(), 2);
+}
+
+/// Sonst käme ein entfallener Zuschnitt mit dem nächsten Speichern zurück.
+#[gpui::test]
+fn entry_has_the_edits_on_disk_after_an_external_change(cx: &mut TestAppContext) {
+    let app = start(&["dropped", "clamped"], cx);
+    let mut window = open_library(cx);
+    let (y, w, h) = (0, 2, 2);
+    let object = Object {
+        shape: Shape::Rect {
+            rect: Rect {
+                x: 1.,
+                y: 1.,
+                w: 2.,
+                h: 2.,
+            },
+            line: 1.,
+        },
+        color: Color::Red,
+    };
+    let edits = |x, w| Edits {
+        crop: Some(PixelRect { x, y, w, h }),
+        objects: vec![object.clone()],
+    };
+    for (name, before, after) in [
+        ("dropped", edits(6, w), None),
+        ("clamped", edits(2, 5), edits(2, w).crop),
+    ] {
+        edit(name, before, cx);
+        let path = entry(name, cx).original_path();
+        RgbaImage::new(4, 6).save(path).unwrap();
+        select(name, cx);
+        window.simulate_keystrokes("cmd-c");
+        let entry = entry(name, cx);
+        let shown = entry.edits.clone().unwrap();
+        assert_eq!(shown.crop, after, "{name}");
+        assert_eq!(shown.objects, std::slice::from_ref(&object));
+        let loaded = app.store.load().unwrap().entries;
+        assert!(loaded.contains(&entry), "{name}: {loaded:?}");
+    }
 }
 
 /// Bleibt die App danach offen, darf der alte Stand nicht als der neue gelten.

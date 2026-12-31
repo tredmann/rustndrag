@@ -1,5 +1,6 @@
 //! Bearbeitungen speichern und übernehmen, was `Store::output` meldet.
 
+use std::cmp::Reverse;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui::{Context, SharedString};
@@ -42,6 +43,7 @@ impl LibraryModel {
         let (Some(store), Some(entry)) = (self.store.clone(), self.entry(id).cloned()) else {
             return;
         };
+        self.edits_revision += 1;
         let saves = self.saves.entry(id.to_string()).or_default();
         let waiting = saves.waiting.clone();
         // Das Ticket des abgelösten Standes zählt nicht mehr, sobald es ein neueres gibt.
@@ -82,6 +84,28 @@ impl LibraryModel {
         self.saves.get(id)?.error.as_ref()
     }
 
+    /// Aufnahmen, deren neuester Stand gescheitert ist, mit dem Grund; die neueste
+    /// Aufnahme zuerst.
+    pub(in crate::ui) fn unsaved(&self) -> Vec<(&Entry, &SharedString)> {
+        let mut unsaved = Vec::new();
+        for entry in &self.entries {
+            if let Some(saves) = self.saves.get(&entry.id)
+                && let Some(error) = &saves.error
+                // Sonst entscheidet erst der Stand, der noch gespeichert wird.
+                && (saves.open == 0 || saves.refused)
+            {
+                unsaved.push((entry, error));
+            }
+        }
+        unsaved.sort_by_key(|(entry, _)| Reverse(entry.meta.captured_at));
+        unsaved
+    }
+
+    /// Ändert sich mit jeder Bearbeitung und jedem Ergebnis eines Speicherns.
+    pub(in crate::ui) fn edits_revision(&self) -> u64 {
+        self.edits_revision
+    }
+
     fn edits_saved(
         &mut self,
         id: String,
@@ -93,6 +117,7 @@ impl LibraryModel {
         let Some(saves) = self.saves.get_mut(&id) else {
             return;
         };
+        self.edits_revision += 1;
         saves.open -= 1;
         let Some(result) = result else {
             return;
@@ -146,9 +171,7 @@ impl LibraryModel {
             // Eine andere App hat eine der Dateien verändert.
             entry.stamp = output.stamp;
             entry.file_size = output.stamp.len;
-            if output.path == entry.original_path() {
-                entry.edits = None;
-            }
+            entry.edits = output.edits.clone();
             cx.notify();
         }
         if let Some(message) = dropped {
