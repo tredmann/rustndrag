@@ -6,7 +6,7 @@
 
 **Architecture:** Ein Rust-Crate mit Library- und Binary-Target. Reine Logik (Geometrie, Speicher, Suche, Auswahlzustand) ist von GPUI und macOS getrennt und automatisch getestet. Systemzugriffe liegen hinter dem Trait `CaptureBackend`. Die Auswahl läuft auf einem Standbild in einem GPUI-Popup-Fenster pro Monitor.
 
-**Tech Stack:** Rust 1.99, `gpui` 0.3.0, `gpui_platform` 0.3.0, `gpui-component` 1.2.0, `screencapturekit` 12.0.2 (Feature `macos_14_0`), `global-hotkey` 0.11.0, `core-graphics`, `objc2-app-kit` 0.3.2, `image` 0.25, `serde`/`serde_json`, `chrono`, `trash` 5.4, `thiserror`, `anyhow`, `unicode-normalization`, `tempfile` (dev).
+**Tech Stack:** Rust 1.100.1, `gpui` 0.3.0, `gpui_platform` 0.3.0, `gpui-component` 1.2.0, `screencapturekit` 12.0.2 (Feature `macos_14_0`), `global-hotkey` 0.11.0, `core-graphics`, `objc2-app-kit` 0.3.2, `image` 0.25, `serde`/`serde_json`, `chrono`, `trash` 5.4, `thiserror`, `anyhow`, `unicode-normalization`, `tempfile` (dev).
 
 **Spec:** `docs/superpowers/specs/2026-12-30-rustndrag-design.md`
 

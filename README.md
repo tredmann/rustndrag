@@ -61,7 +61,14 @@ Die App dafür mit `open` oder im Finder starten. Startet man das Programm im Pa
 | Einstellungen | `~/Library/Application Support/Rustndrag/settings.json` |
 | Cache (Vorschaubilder, Dateien zum Herausziehen) | `~/Library/Caches/app.rustndrag.Rustndrag/` |
 
-Gelöschte Aufnahmen liegen im Papierkorb von macOS. Der Cache darf jederzeit weg, solange die App nicht läuft.
+Gelöschte Aufnahmen liegen im Papierkorb von macOS, jede als Ordner. Er heißt nicht wie die Aufnahme, sondern nach ihrem Zeitpunkt und vier zufälligen Zeichen, zum Beispiel `20261231-080100-096-ed6a`; das Bild darin ist `original.png`. So kommt eine Aufnahme zurück:
+
+1. Den ganzen Ordner aus dem Papierkorb direkt nach `~/Pictures/Rustndrag Library/` ziehen, nicht in einen Unterordner und ohne ihn umzubenennen. „Zurücklegen“ bietet der Finder hier nicht immer an.
+2. Rustndrag mit Cmd+Q beenden und neu starten. Die Library wird nur beim Start eingelesen, das Fenster zu schließen genügt nicht.
+
+Name und Aufnahmezeit sind danach wieder da, sie stehen in `meta.json` im selben Ordner.
+
+Der Cache darf jederzeit weg, solange die App nicht läuft.
 
 Mit `RUSTNDRAG_LIBRARY` liegt alles zusammen in einem anderen Ordner, auch Einstellungen (`.settings.json`) und Cache (`.cache/`). Das ist für Versuche gedacht, die echte Library bleibt dabei unberührt:
 

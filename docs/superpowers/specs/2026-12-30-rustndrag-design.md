@@ -1,6 +1,6 @@
 # Rustndrag: Design
 
-Stand: 2026-12-30. Status: Entwurf, noch nicht freigegeben.
+Stand: 2026-12-30. Status: vom Nutzer freigegeben, vor der Umsetzung des Plans.
 
 Kennzeichnung: **[N]** hat der Nutzer so gesagt oder gewählt. **[V]** ist ein Vorschlag aus dem Gespräch, dem nicht widersprochen wurde. **[E]** ist eine Entscheidung des Autors, die der Nutzer beim Lesen prüfen soll.
 
@@ -36,7 +36,7 @@ Am wichtigsten sind dem Nutzer [N]:
 ## Rahmenbedingungen
 
 - Der Ziel-Mac ist der gleiche wie der Entwicklungs-Mac [N]: Apple Silicon, dort läuft macOS 27.3.1. Mindestversion der App ist macOS 14 [V], kein Intel-Build.
-- Rust, GPUI 0.3 mit `gpui-component` 1.2 [E]. Beide sind auf crates.io veröffentlicht (geprüft am 2026-12-30: `gpui` 0.3.0, `gpui-component` 1.2.0). GPUI bringt eine Schnittstelle zum Herausziehen von Dateien (`external_drag_payload`) und Fenster über allen anderen (`WindowKind::PopUp`) mit. Ob beides auf macOS ausreicht, klärt Etappe 0. Die gegenseitige Verträglichkeit der beiden Versionen ist ungeprüft.
+- Rust, GPUI 0.3 mit `gpui-component` 1.2 [E]. Beide sind auf crates.io veröffentlicht (geprüft am 2026-12-30: `gpui` 0.3.0, `gpui-component` 1.2.0). GPUI bringt eine Schnittstelle zum Herausziehen von Dateien (`external_drag_payload`) und Fenster über allen anderen (`WindowKind::PopUp`) mit. Beides reicht auf macOS aus, das hat Etappe 0 an einem MacBook mit eingebautem Display gezeigt; mehrere Monitore sind noch ungeprüft (`docs/superpowers/notes/etappe-0.md`). `Cargo.toml` legt beide Versionen zusammen fest: `gpui` auf genau 0.3.0, `gpui-component` auf genau 1.2.0.
 - Oberflächen entstehen in GPUI. Wo GPUI eine Systemfunktion nicht anbietet (Fensterebene, Menüleiste, Teilen, Drucken, notfalls Herausziehen), ist ein schmaler nativer Aufruf über `objc2` erlaubt [E].
 - Aufnahme über ScreenCaptureKit.
 - Vergleichsmaßstab ist SnapNDrag Pro 4.5.6, installiert auf dem Entwicklungs-Mac. Der Umfang steht vollständig in diesem Dokument.
@@ -104,7 +104,7 @@ Der Aufbau folgt SnapNDrag, die Optik ist aktuelles macOS mit hellem und dunklem
 - **Ansichten:** Raster mit stufenloser Größe und Liste. Sortierung nach Datum, Name oder Größe, optional nach Datum gruppiert.
 - **Suche:** filtert beim Tippen in Name, App-Name und Fenstertitel.
 - **Papierkorb:** Löschen verschiebt dorthin, Zurücklegen ist möglich. Geleert wird nur von Hand und mit Rückfrage.
-- **Umbenennen:** einzeln direkt am Bild, mehrere mit Name plus fortlaufender Nummer (Startwert, Mindeststellen, älteste zuerst).
+- **Umbenennen:** einzeln im Namensfeld unten im Fenster, mehrere mit Name plus fortlaufender Nummer (Startwert, Mindeststellen, älteste zuerst).
 - **Neue Aufnahmen** heißen `screenshot_1`, `screenshot_2` und so weiter. Präfix und Stellenzahl sind einstellbar.
 - **Leertaste** öffnet eine große Vorschau, **Doppelklick** den Editor [E].
 
