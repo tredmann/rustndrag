@@ -33,7 +33,10 @@ impl CoverWindow {
     ///
     /// Nicht aus `App::update` heraus aufrufen: AppKit meldet neue Lage und Größe
     /// sofort an GPUI.
-    pub fn cover_screen(&self, display: u32) -> Result<(), String> {
+    ///
+    /// Zurück kommt jedes Problem als Satzteil nach „das Overlay …“.
+    #[must_use]
+    pub fn cover_screen(&self, display: u32) -> Vec<String> {
         let window = &self.0;
         // GPUI-Fenster haben immer eine Titelleiste, und die schiebt AppKit beim
         // Anzeigen unter die Menüleiste. Deshalb muss sie vorher weg. Der Wechsel
@@ -47,26 +50,25 @@ impl CoverWindow {
             window.setFrame_display(screen, false);
         }
         window.makeKeyAndOrderFront(None);
-
-        let screen =
-            screen.ok_or_else(|| format!("es gibt keinen Bildschirm mit der Kennung {display}"))?;
-        check_cover(window.frame(), screen)?;
-        if !keeps_keyboard {
-            return Err("die Ansicht nimmt keine Tastatureingaben an".into());
-        }
-        Ok(())
+        cover_problems(window.frame(), screen, keeps_keyboard)
     }
 }
 
-fn check_cover(window: NSRect, screen: NSRect) -> Result<(), String> {
-    if window == screen {
-        return Ok(());
+fn cover_problems(window: NSRect, screen: Option<NSRect>, keeps_keyboard: bool) -> Vec<String> {
+    let mut problems = Vec::new();
+    match screen {
+        None => problems.push("findet seinen Bildschirm nicht".to_string()),
+        Some(screen) if window != screen => problems.push(format!(
+            "deckt den Bildschirm nicht genau ab: Es liegt bei {}, der Bildschirm bei {}",
+            describe(window),
+            describe(screen)
+        )),
+        Some(_) => {}
     }
-    Err(format!(
-        "das Fenster liegt bei {}, der Bildschirm bei {}",
-        describe(window),
-        describe(screen)
-    ))
+    if !keeps_keyboard {
+        problems.push("nimmt keine Tasten an, auch nicht Esc".to_string());
+    }
+    problems
 }
 
 fn describe(rect: NSRect) -> String {
@@ -93,6 +95,8 @@ fn screen_frame(display: u32) -> Option<NSRect> {
 }
 
 /// Wo ein Fenster wirklich liegt, in Koordinaten von AppKit (Ursprung unten links).
+/// Nur für die Handprobe `overlay_smoke`.
+#[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WindowPlacement {
     pub window: NSRect,
@@ -104,6 +108,8 @@ pub struct WindowPlacement {
     pub keys_reach_gpui: bool,
 }
 
+/// Nur für die Handprobe `overlay_smoke`.
+#[doc(hidden)]
 pub fn window_placement(window: &Window) -> Result<WindowPlacement, String> {
     let view = native_view(window)?;
     let native = native_window(window)?;
@@ -349,18 +355,34 @@ mod tests {
 
     #[test]
     fn exact_cover_is_accepted_on_any_origin() {
-        assert_eq!(check_cover(rect(0., 0.), rect(0., 0.)), Ok(()));
-        assert_eq!(check_cover(rect(-1728., 80.), rect(-1728., 80.)), Ok(()));
+        for at in [rect(0., 0.), rect(-1728., 80.)] {
+            assert_eq!(cover_problems(at, Some(at), true), [""; 0]);
+        }
     }
 
     #[test]
     fn shifted_window_is_reported_with_both_frames() {
         assert_eq!(
-            check_cover(rect(0., -33.), rect(0., 0.)),
-            Err(
-                "das Fenster liegt bei 0/-33 mit 1728 × 1117, der Bildschirm bei 0/0 mit 1728 × 1117"
-                    .to_string()
-            )
+            cover_problems(rect(0., -33.), Some(rect(0., 0.)), true),
+            [
+                "deckt den Bildschirm nicht genau ab: Es liegt bei 0/-33 mit 1728 × 1117, der Bildschirm bei 0/0 mit 1728 × 1117"
+            ]
         );
+    }
+
+    #[test]
+    fn lost_keyboard_is_reported_besides_a_wrong_frame() {
+        let (shifted, screen) = (rect(0., -33.), rect(0., 0.));
+        let keyboard = "nimmt keine Tasten an, auch nicht Esc";
+        assert_eq!(cover_problems(screen, Some(screen), false), [keyboard]);
+        for (screen, first) in [
+            (Some(screen), "deckt den Bildschirm nicht genau ab"),
+            (None, "findet seinen Bildschirm nicht"),
+        ] {
+            let problems = cover_problems(shifted, screen, false);
+            assert_eq!(problems.len(), 2, "{problems:?}");
+            assert!(problems[0].starts_with(first), "{problems:?}");
+            assert_eq!(problems[1], keyboard);
+        }
     }
 }

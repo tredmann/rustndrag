@@ -28,6 +28,7 @@ use crate::capture::{CaptureError, Frozen, FrozenDisplay, Selection};
 use crate::platform;
 use crate::settings::Settings;
 
+#[doc(hidden)]
 pub use crate::platform::{WindowPlacement, window_placement};
 pub use preview::{PreviewLoader, preview_loader};
 pub use selection::{OverlayMode, SelectionState, WindowPart};
@@ -318,7 +319,7 @@ fn show(window: AnyWindowHandle, display: u32, cx: &AsyncApp) {
             .unwrap_or_else(|err| Err(format!("{err:#}")))
     });
     // Außerhalb von `update`, denn AppKit meldet die neue Lage sofort an GPUI.
-    let covered = match native {
+    let problems = match native {
         Ok(native) => native.cover_screen(display),
         Err(err) => {
             // Verschoben ist besser als unsichtbar: Sonst käme auch Esc nie an.
@@ -326,11 +327,11 @@ fn show(window: AnyWindowHandle, display: u32, cx: &AsyncApp) {
             if let Err(err) = shown {
                 eprintln!("Overlay auf Monitor {display} nicht gezeigt: {err:#}");
             }
-            Err(err)
+            vec![format!("liegt womöglich unter der Menüleiste: {err}")]
         }
     };
-    if let Err(err) = covered {
-        eprintln!("Overlay deckt Monitor {display} womöglich nicht richtig ab: {err}");
+    for problem in problems {
+        eprintln!("Das Overlay auf Monitor {display} {problem}");
     }
 }
 
@@ -340,7 +341,8 @@ fn window_options(display: &dyn PlatformDisplay) -> WindowOptions {
         display_id: Some(display.id()),
         titlebar: None,
         kind: WindowKind::PopUp,
-        // Erst `show` zeigt es, vorher läge es unter der Menüleiste.
+        // Erst `show` zeigt es: Vorher muss die Titelleiste weg, sonst schiebt AppKit
+        // es beim Anzeigen unter die Menüleiste.
         show: false,
         is_movable: false,
         is_resizable: false,
