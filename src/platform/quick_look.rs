@@ -205,16 +205,23 @@ impl Viewer for QuickLook {
     fn show(&self, path: &Path, title: &str) -> Result<(), String> {
         let mtm = self.controller.mtm();
         let failed = || strings::PREVIEW_NOT_OPENED.to_string();
+        let url = NSURL::from_file_path(path).ok_or_else(failed)?;
         let item = Item::alloc(mtm).set_ivars(ItemIvars {
-            url: NSURL::from_file_path(path).ok_or_else(failed)?,
+            url: url.clone(),
             title: NSString::from_str(title),
         });
         // SAFETY: `init` von `NSObject` hat diese Signatur, die Ivars sind gesetzt.
         let item: Retained<Item> = unsafe { msg_send![super(item), init] };
-        *self.controller.ivars().item.borrow_mut() = Some(item);
+        let previous = self.controller.ivars().item.replace(Some(item));
+        let same_file = previous.is_some_and(|previous| previous.ivars().url == url);
         if let Some(panel) = self.open_panel() {
             // SAFETY: Hauptthread, das Panel gehört `controller`.
             unsafe { panel.reloadData() };
+            if same_file {
+                // `reloadData` allein erneuert ein Bild nicht, das gleich aussieht.
+                // SAFETY: wie oben.
+                unsafe { panel.refreshCurrentPreviewItem() };
+            }
             return Ok(());
         }
         // SAFETY: Hauptthread.

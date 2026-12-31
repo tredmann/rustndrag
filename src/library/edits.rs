@@ -42,11 +42,15 @@ impl Stamp {
 
 #[derive(Debug, thiserror::Error)]
 pub enum OutputError {
-    /// Der neueste Stand ließ sich nicht speichern, mit dem Grund.
-    #[error("Die letzte Änderung ist nicht gespeichert: {0}")]
-    Unsaved(String),
+    /// Der neueste Stand ließ sich nicht speichern, mit dem Grund. `None`, wenn
+    /// das Speichern abgebrochen wurde.
+    #[error("Die letzte Änderung ist nicht gespeichert: {0:?}")]
+    Unsaved(Option<Arc<StoreError>>),
     #[error(transparent)]
-    Io(io::Error),
+    Io(#[from] io::Error),
+    /// Die Bearbeitung auf der Platte ist nicht zu gebrauchen.
+    #[error(transparent)]
+    Broken(BrokenReason),
     #[error("{0}")]
     Render(String),
 }
@@ -55,6 +59,7 @@ impl From<StoreError> for OutputError {
     fn from(err: StoreError) -> OutputError {
         match err {
             StoreError::Io { source, .. } => OutputError::Io(source),
+            StoreError::Broken { reason, .. } => OutputError::Broken(reason),
             err => OutputError::Render(err.to_string()),
         }
     }
@@ -116,7 +121,7 @@ enum Newest {
     #[default]
     Saved,
     Pending(Shared<oneshot::Receiver<()>>),
-    Failed(String),
+    Failed(Option<Arc<StoreError>>),
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -159,7 +164,7 @@ pub struct Ticket {
     writes: Writes,
     id: String,
     number: u64,
-    result: Result<(), String>,
+    result: Result<(), Option<Arc<StoreError>>>,
 }
 
 impl Drop for Ticket {
@@ -200,7 +205,7 @@ impl Store {
             writes: self.writes.clone(),
             id: id.to_string(),
             number,
-            result: Err("Das Speichern wurde abgebrochen".to_string()),
+            result: Err(None),
         }
     }
 
@@ -213,7 +218,7 @@ impl Store {
         entry: &Entry,
         edits: &Edits,
         mut ticket: Ticket,
-    ) -> Result<Entry, StoreError> {
+    ) -> Result<Entry, Arc<StoreError>> {
         debug_assert_eq!(ticket.id, entry.id);
         let writer = self.writes.writer(&entry.id);
         let _writing = lock(&writer);
@@ -226,8 +231,9 @@ impl Store {
             read_edits(&entry.dir)
                 .map_err(|reason| broken(&entry.dir, reason))
                 .and_then(|_| self.write(entry, edits))
-        };
-        ticket.result = result.as_ref().map(|_| ()).map_err(ToString::to_string);
+        }
+        .map_err(Arc::new);
+        ticket.result = result.as_ref().map(|_| ()).map_err(|err| Some(err.clone()));
         // Vor dem Ende der Sperre, sonst überschriebe ein älterer Stand diesen.
         drop(ticket);
         let saved = result?;
@@ -357,7 +363,10 @@ fn broken(dir: &Path, reason: BrokenReason) -> StoreError {
     let source = match reason {
         BrokenReason::Unreadable { source, .. } => source,
         BrokenReason::Missing { .. } => io::ErrorKind::NotFound.into(),
-        reason => io::Error::new(io::ErrorKind::InvalidData, reason.to_string()),
+        reason => {
+            let dir = dir.to_path_buf();
+            return StoreError::Broken { dir, reason };
+        }
     };
     io_err(dir)(source)
 }
@@ -378,7 +387,9 @@ fn write(
         return remove(dir, || ());
     }
     // JSON kennt weder NaN noch unendlich, der Eintrag wäre danach unlesbar.
-    serde_json::from_slice::<Edits>(&serde_json::to_vec(edits)?)?;
+    serde_json::to_vec(edits)
+        .and_then(|json| serde_json::from_slice::<Edits>(&json))
+        .map_err(StoreError::Edits)?;
 
     let (image, original) = read_original(dir)?;
     let mut edits = edits.clone();
@@ -397,7 +408,8 @@ fn write(
         objects: edits.objects.clone(),
         stamps: Stamps { original, result },
     };
-    replace_file(&dir.join(EDITS_FILE), &serde_json::to_vec_pretty(&file)?)?;
+    let json = serde_json::to_vec_pretty(&file).map_err(StoreError::Edits)?;
+    replace_file(&dir.join(EDITS_FILE), &json)?;
     if !fits {
         crop_dropped();
     }

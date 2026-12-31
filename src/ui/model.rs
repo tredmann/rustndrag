@@ -1,6 +1,6 @@
 //! Einträge, Suche und Auswahl der Library, unabhängig von Fenstern.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Weak;
@@ -10,12 +10,15 @@ use std::time::Duration;
 use futures::channel::oneshot;
 use gpui::{AppContext as _, Context, EventEmitter, SharedString, Task};
 
+use self::edits::EditSaves;
 use super::jobs::{Job, JobGuard, Jobs};
 use super::strings;
 use crate::library::{
     BrokenReason, Entry, LoadResult, SearchText, Store, StoreError, filter_sorted_with,
 };
 use crate::{output, thumbs};
+
+mod edits;
 
 type DeleteEntry = Arc<dyn Fn(&Entry) -> Result<(), StoreError> + Send + Sync>;
 
@@ -30,7 +33,7 @@ pub enum Direction {
     Down,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LibraryEvent {
     /// Der zuletzt ausgewählte Eintrag soll sichtbar sein.
     Reveal,
@@ -38,6 +41,8 @@ pub enum LibraryEvent {
     QueryChanged,
     /// Ein Name wurde nicht geschrieben, es gilt weiter der alte.
     RenameFailed,
+    /// Die Bearbeitung des Eintrags mit dieser Id ist gespeichert oder gescheitert.
+    EditsChanged(String),
 }
 
 pub struct LibraryModel {
@@ -68,6 +73,8 @@ pub struct LibraryModel {
     deleting: HashSet<String>,
     /// Während des Ladens gelöscht. Das Ergebnis des Ladens kann sie noch enthalten.
     deleted_while_loading: HashSet<String>,
+    /// Speichern der Bearbeitung je Eintrag, seit dem Start.
+    saves: HashMap<String, EditSaves>,
     permission_missing: bool,
     jobs: Jobs,
     /// Ende des letzten Schreibvorgangs. Jeder weitere wartet darauf, damit sich
@@ -100,6 +107,7 @@ impl LibraryModel {
             loading: true,
             deleting: HashSet::new(),
             deleted_while_loading: HashSet::new(),
+            saves: HashMap::new(),
             permission_missing: false,
             jobs: Jobs::default(),
             written: None,
@@ -140,8 +148,17 @@ impl LibraryModel {
         &self.jobs
     }
 
+    /// Fehlt nur, wenn es auch keine Einträge gibt.
+    pub(super) fn store(&self) -> Option<&Store> {
+        self.store.as_ref()
+    }
+
     pub fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    pub fn entry(&self, id: &str) -> Option<&Entry> {
+        self.entries.iter().find(|entry| entry.id == id)
     }
 
     pub fn visible(&self) -> &[usize] {
@@ -322,8 +339,7 @@ impl LibraryModel {
         if name.trim().is_empty() {
             return Err(StoreError::EmptyName);
         }
-        let entry = self.entries.iter().find(|entry| entry.id == id);
-        let (Some(store), Some(entry)) = (self.store.clone(), entry) else {
+        let (Some(store), Some(entry)) = (self.store.clone(), self.entry(id)) else {
             return Ok(());
         };
         let mut entry = entry.clone();
@@ -338,7 +354,8 @@ impl LibraryModel {
             |this, result, job, cx| match result {
                 Ok(renamed) => {
                     if let Some(entry) = this.entries.iter_mut().find(|e| e.id == renamed.id) {
-                        *entry = renamed;
+                        // Die Bearbeitung kann inzwischen eine andere sein.
+                        entry.meta = renamed.meta;
                     }
                     this.entries_changed(cx);
                 }
@@ -417,6 +434,7 @@ impl LibraryModel {
             .position(|&index| gone.contains(&self.entries[index].id));
         let selection_affected = self.selected.iter().any(|id| gone.contains(id));
         self.entries.retain(|entry| !gone.contains(&entry.id));
+        self.saves.retain(|id, _| !gone.contains(id));
         self.entries_changed(cx);
         // Ist sonst nichts mehr ausgewählt, rückt der Nachbar an die Stelle des
         // ersten gelöschten Eintrags.

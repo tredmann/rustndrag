@@ -1,15 +1,16 @@
 //! Vorschaubilder für das Raster: im Hintergrund geladen, im Speicher begrenzt.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{AppContext as _, Context, RenderImage};
+use gpui::{AppContext as _, Context, Entity, RenderImage, SharedString};
 use image::{Frame, RgbaImage};
 
+use super::model::LibraryModel;
 use super::strings;
-use crate::library::Entry;
-use crate::thumbs::{self, ThumbError};
+use crate::library::{Entry, Output, OutputError, Stamp, Store};
+use crate::thumbs;
 
 /// Gleichzeitig erzeugte oder gelesene Vorschaubilder.
 const MAX_JOBS: usize = 4;
@@ -21,31 +22,42 @@ const FRESH: u64 = 8;
 
 pub(super) enum Slot {
     Loading,
+    /// Bleibt stehen, bis das Bild zu einem neuen Stempel da ist.
     Ready {
         image: Arc<RenderImage>,
+        /// Der des Eintrags beim Bestellen. So lädt jeder Stempel höchstens einmal.
+        stamp: Stamp,
         last_wanted: u64,
     },
-    /// Mit Ursache. Wird nicht noch einmal versucht, solange das Fenster offen ist.
-    Failed(&'static str),
+    /// Mit Ursache. Erst bei einem neuen Stempel gibt es einen weiteren Versuch,
+    /// oder wenn das Fenster wieder aufgeht.
+    Failed {
+        cause: SharedString,
+        stamp: Stamp,
+    },
 }
 
 /// Lädt Vorschaubilder im Hintergrund und hält nur die zuletzt gebrauchten.
 pub(super) struct Thumbs {
+    model: Entity<LibraryModel>,
     cache: PathBuf,
     slots: HashMap<String, Slot>,
     /// Noch nicht begonnen, mit dem Aufruf, der das Bild zuletzt wollte.
     waiting: Vec<(Entry, u64)>,
-    running: usize,
+    /// Ids mit laufendem Auftrag, höchstens einem je Id: Beide schrieben sonst
+    /// dieselbe Datei im Cache.
+    running: HashSet<String>,
     calls: u64,
 }
 
 impl Thumbs {
-    pub fn new(cache: PathBuf) -> Thumbs {
+    pub fn new(model: Entity<LibraryModel>, cache: PathBuf) -> Thumbs {
         Thumbs {
+            model,
             cache,
             slots: HashMap::new(),
             waiting: Vec::new(),
-            running: 0,
+            running: HashSet::new(),
             calls: 0,
         }
     }
@@ -54,17 +66,29 @@ impl Thumbs {
         self.slots.get(id)
     }
 
+    #[cfg(test)]
+    pub fn running(&self) -> usize {
+        self.running.len()
+    }
+
     /// Meldet die Einträge, deren Bilder jetzt gebraucht werden.
     pub fn want(&mut self, entries: Vec<Entry>, cx: &mut Context<Self>) {
         self.calls += 1;
         for entry in entries {
-            match self.slots.get_mut(&entry.id) {
-                Some(Slot::Ready { last_wanted, .. }) => *last_wanted = self.calls,
-                Some(Slot::Loading | Slot::Failed(_)) => {}
-                None => {
-                    self.waiting.retain(|(waiting, _)| waiting.id != entry.id);
-                    self.waiting.push((entry, self.calls));
+            let current = match self.slots.get_mut(&entry.id) {
+                Some(Slot::Ready {
+                    stamp, last_wanted, ..
+                }) => {
+                    *last_wanted = self.calls;
+                    *stamp == entry.stamp
                 }
+                Some(Slot::Failed { stamp, .. }) => *stamp == entry.stamp,
+                Some(Slot::Loading) | None => false,
+            };
+            self.waiting.retain(|(waiting, _)| waiting.id != entry.id);
+            // Nach einem laufenden Auftrag wird neu gezeichnet und wieder gefragt.
+            if !current && !self.running.contains(&entry.id) {
+                self.waiting.push((entry, self.calls));
             }
         }
         // Schon wieder weggescrollt.
@@ -74,21 +98,28 @@ impl Thumbs {
     }
 
     fn start_jobs(&mut self, cx: &mut Context<Self>) {
-        while self.running < MAX_JOBS && !self.waiting.is_empty() {
+        let Some(store) = self.model.read(cx).store().cloned() else {
+            return;
+        };
+        while self.running.len() < MAX_JOBS && !self.waiting.is_empty() {
             let (entry, wanted) = self.waiting.remove(0);
-            self.running += 1;
-            self.slots.insert(entry.id.clone(), Slot::Loading);
-            let cache = self.cache.clone();
+            let started = self.running.insert(entry.id.clone());
+            debug_assert!(started, "zwei Aufträge für {}", entry.id);
+            self.slots.entry(entry.id.clone()).or_insert(Slot::Loading);
+            let (store, cache) = (store.clone(), self.cache.clone());
+            let model = self.model.clone();
             cx.spawn(async move |this, cx| {
-                let id = entry.id.clone();
-                let loaded = cx
+                let (entry, output, loaded) = cx
                     .background_spawn(async move {
-                        thumbs::load_thumbnail(&entry.id, &entry.shown_path(), &cache)
-                            .map(to_render)
+                        let (output, loaded) = load(&store, &entry, &cache).await;
+                        (entry, output, loaded)
                     })
                     .await;
+                if let Some(output) = output {
+                    model.update(cx, |model, cx| model.output_ready(&entry, &output, cx));
+                }
                 // Scheitert nur, wenn das Fenster inzwischen geschlossen ist.
-                this.update(cx, |this, cx| this.job_ended(id, wanted, loaded, cx))
+                this.update(cx, |this, cx| this.job_ended(entry, wanted, loaded, cx))
                     .ok();
             })
             .detach();
@@ -97,18 +128,29 @@ impl Thumbs {
 
     fn job_ended(
         &mut self,
-        id: String,
-        last_wanted: u64,
-        loaded: Result<Arc<RenderImage>, ThumbError>,
+        entry: Entry,
+        mut last_wanted: u64,
+        loaded: Result<Arc<RenderImage>, SharedString>,
         cx: &mut Context<Self>,
     ) {
-        self.running -= 1;
+        let Entry { id, stamp, .. } = entry;
+        self.running.remove(&id);
+        if let Some(Slot::Ready {
+            image,
+            last_wanted: wanted,
+            ..
+        }) = self.slots.remove(&id)
+        {
+            last_wanted = last_wanted.max(wanted);
+            cx.drop_image(image, None);
+        }
         let slot = match loaded {
-            Ok(image) => Slot::Ready { image, last_wanted },
-            Err(err) => {
-                eprintln!("Kein Vorschaubild für {id}: {err}");
-                Slot::Failed(strings::thumbnail_error(&err))
-            }
+            Ok(image) => Slot::Ready {
+                image,
+                stamp,
+                last_wanted,
+            },
+            Err(cause) => Slot::Failed { cause, stamp },
         };
         self.slots.insert(id, slot);
         self.evict(cx);
@@ -121,7 +163,10 @@ impl Thumbs {
         let mut total = 0;
         let mut old = Vec::new();
         for (id, slot) in &self.slots {
-            if let Slot::Ready { image, last_wanted } = slot {
+            if let Slot::Ready {
+                image, last_wanted, ..
+            } = slot
+            {
                 let bytes = image.as_bytes(0).map_or(0, <[u8]>::len);
                 total += bytes;
                 if last_wanted + FRESH <= self.calls {
@@ -141,6 +186,30 @@ impl Thumbs {
             }
         }
     }
+}
+
+/// Das Vorschaubild oder die Ursache, und was `Store::output` dazu ergab.
+async fn load(
+    store: &Store,
+    entry: &Entry,
+    cache: &Path,
+) -> (Option<Output>, Result<Arc<RenderImage>, SharedString>) {
+    let id = &entry.id;
+    let (path, output) = match store.output(entry).await {
+        Ok(output) => (output.path.clone(), Some(output)),
+        // Das Raster zeigt nur an: Bis das Speichern gelingt, gilt das letzte
+        // gespeicherte Bild.
+        Err(OutputError::Unsaved(_)) => (entry.shown_path(), None),
+        Err(err) => {
+            eprintln!("Kein Vorschaubild für {id}: {err}");
+            return (None, Err(strings::output_error(&err).into()));
+        }
+    };
+    let image = thumbs::load_thumbnail(id, &path, cache).map_err(|err| {
+        eprintln!("Kein Vorschaubild für {id}: {err}");
+        strings::thumbnail_error(&err).into()
+    });
+    (output, image.map(to_render))
 }
 
 /// GPUI erwartet BGRA.

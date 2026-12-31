@@ -1,10 +1,15 @@
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use chrono::{DateTime, Local, TimeZone};
 use gpui::{AppContext as _, Entity, TestAppContext};
 use image::RgbaImage;
-use rustndrag::library::{CaptureMode, Entry, Meta, NewEntry, Store, StoreError};
-use rustndrag::ui::{Direction, LibraryModel};
+use rustndrag::edit::{Edits, PixelRect};
+use rustndrag::library::{
+    CaptureMode, EDITED_FILE, EDITS_FILE, Entry, Meta, NewEntry, Store, StoreError,
+};
+use rustndrag::ui::{Direction, LibraryEvent, LibraryModel};
 use tempfile::TempDir;
 
 fn at(secs: i64) -> DateTime<Local> {
@@ -376,4 +381,199 @@ fn extending_toggles_an_entry(cx: &mut TestAppContext) {
     assert_eq!(library.selected(cx), ["c"]);
     library.select("b", false, cx);
     assert_eq!(library.selected(cx), ["b"]);
+}
+
+fn crop(w: u32, h: u32) -> Edits {
+    Edits {
+        crop: Some(PixelRect { x: 0, y: 0, w, h }),
+        objects: vec![],
+    }
+}
+
+impl Fixture {
+    fn entry(&self, name: &str, cx: &TestAppContext) -> Entry {
+        self.model.read_with(cx, |model, _| {
+            let entry = model.entries().iter().find(|e| e.meta.name == name);
+            entry.unwrap().clone()
+        })
+    }
+
+    fn save(&self, id: &str, edits: Edits, cx: &mut TestAppContext) {
+        self.model
+            .update(cx, |model, cx| model.save_edits(id, edits, cx));
+    }
+
+    fn pending(&self, id: &str, cx: &TestAppContext) -> bool {
+        self.model.read_with(cx, |model, _| model.edits_pending(id))
+    }
+
+    fn edits_error(&self, id: &str, cx: &TestAppContext) -> Option<String> {
+        self.model
+            .read_with(cx, |model, _| model.edits_error(id).map(|e| e.to_string()))
+    }
+
+    /// Ab jetzt die Ids aus `EditsChanged`.
+    fn watch_edits(&self, cx: &mut TestAppContext) -> Rc<RefCell<Vec<String>>> {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let events = seen.clone();
+        cx.update(|cx| {
+            cx.subscribe(&self.model, move |_, event, _| {
+                if let LibraryEvent::EditsChanged(id) = event {
+                    events.borrow_mut().push(id.clone());
+                }
+            })
+            .detach()
+        });
+        seen
+    }
+}
+
+#[gpui::test]
+fn saved_edits_change_the_entry_and_its_size(cx: &mut TestAppContext) {
+    let library = library(&["a", "b"], cx);
+    let before = library.entry("a", cx);
+    let events = library.watch_edits(cx);
+    library.save(&before.id, crop(2, 2), cx);
+    assert!(library.pending(&before.id, cx));
+    assert!(events.borrow().is_empty());
+    cx.run_until_parked();
+
+    assert!(!library.pending(&before.id, cx));
+    assert_eq!(*events.borrow(), [before.id.as_str()]);
+    let after = library.entry("a", cx);
+    assert_eq!(after.edits, Some(crop(2, 2)));
+    assert_ne!(after.stamp, before.stamp);
+    let size = std::fs::metadata(before.dir.join(EDITED_FILE)).unwrap();
+    assert_eq!(after.file_size, size.len());
+    assert_eq!(
+        library
+            .store
+            .load()
+            .unwrap()
+            .entries
+            .iter()
+            .find(|e| e.id == after.id),
+        Some(&after)
+    );
+
+    library.save(&before.id, Edits::default(), cx);
+    cx.run_until_parked();
+    assert_eq!(library.entry("a", cx), before);
+    assert_eq!(library.edits_error(&before.id, cx), None);
+}
+
+/// Der gespeicherte Zuschnitt kann kleiner sein als der verlangte.
+#[gpui::test]
+fn entry_takes_the_crop_that_was_really_saved(cx: &mut TestAppContext) {
+    let library = library(&["a"], cx);
+    let id = library.entry("a", cx).id;
+    library.save(&id, crop(2, 90), cx);
+    cx.run_until_parked();
+    assert_eq!(library.entry("a", cx).edits, Some(crop(2, 3)));
+}
+
+#[gpui::test]
+fn only_the_newest_waiting_edits_are_written(cx: &mut TestAppContext) {
+    let library = library(&["a"], cx);
+    let id = library.entry("a", cx).id;
+    let events = library.watch_edits(cx);
+    for w in 1..=3 {
+        library.save(&id, crop(w, 1), cx);
+    }
+    cx.run_until_parked();
+    assert_eq!(library.entry("a", cx).edits, Some(crop(3, 1)));
+    assert_eq!(events.borrow().len(), 1);
+    assert!(!library.pending(&id, cx));
+}
+
+#[gpui::test]
+fn failed_save_says_why_until_one_succeeds(cx: &mut TestAppContext) {
+    let library = library(&["a"], cx);
+    let before = library.entry("a", cx);
+    let events = library.watch_edits(cx);
+    let broken = before.dir.join(EDITS_FILE);
+    std::fs::write(&broken, "{").unwrap();
+    library.save(&before.id, crop(2, 2), cx);
+    cx.run_until_parked();
+    assert_eq!(
+        library.edits_error(&before.id, cx).as_deref(),
+        Some("Speichern fehlgeschlagen: edits.json ist ungültig (Zeile 1, Spalte 1)")
+    );
+    assert!(!library.pending(&before.id, cx));
+    assert_eq!(events.borrow().len(), 1);
+    assert_eq!(library.entry("a", cx), before);
+    assert_eq!(library.errors(cx), [""; 0], "steht im Editor");
+
+    std::fs::remove_file(broken).unwrap();
+    library.save(&before.id, crop(2, 2), cx);
+    cx.run_until_parked();
+    assert_eq!(library.edits_error(&before.id, cx), None);
+    assert_eq!(library.entry("a", cx).edits, Some(crop(2, 2)));
+}
+
+#[gpui::test(iterations = 10)]
+fn renaming_and_editing_at_once_keep_each_other(cx: &mut TestAppContext) {
+    for rename_first in [true, false] {
+        let library = library(&["a"], cx);
+        let id = library.entry("a", cx).id;
+        library.select("a", false, cx);
+        library.model.update(cx, |model, cx| {
+            if rename_first {
+                model.rename_selected("Plan", cx).unwrap();
+                model.save_edits(&id, crop(2, 2), cx);
+            } else {
+                model.save_edits(&id, crop(2, 2), cx);
+                model.rename_selected("Plan", cx).unwrap();
+            }
+        });
+        cx.run_until_parked();
+        let entry = library.entry("Plan", cx);
+        assert_eq!(entry.edits, Some(crop(2, 2)));
+        assert_eq!(library.store.load().unwrap().entries, [entry]);
+        assert_eq!(library.visible(cx), ["Plan"]);
+    }
+}
+
+#[gpui::test(iterations = 10)]
+fn deleting_waits_for_the_save_and_ends_all_writing(cx: &mut TestAppContext) {
+    let library = library_with_delete(&["a"], cx, |entry| {
+        assert!(entry.dir.join(EDITS_FILE).is_file(), "zu früh gelöscht");
+        std::fs::remove_dir_all(&entry.dir).unwrap();
+        Ok(())
+    });
+    let entry = library.entry("a", cx);
+    library.select("a", false, cx);
+    library.model.update(cx, |model, cx| {
+        model.save_edits(&entry.id, crop(2, 2), cx);
+        model.delete_selected(cx).unwrap();
+        // Das Löschen könnte noch scheitern, deshalb zählt auch dieser Stand.
+        model.save_edits(&entry.id, crop(1, 1), cx);
+    });
+    cx.run_until_parked();
+    assert!(library.visible(cx).is_empty());
+    assert!(!entry.dir.exists());
+
+    let events = library.watch_edits(cx);
+    library.save(&entry.id, crop(1, 1), cx);
+    cx.run_until_parked();
+    assert!(!entry.dir.exists());
+    assert!(events.borrow().is_empty());
+    assert!(!library.pending(&entry.id, cx));
+    assert_eq!(library.edits_error(&entry.id, cx), None);
+    assert_eq!(library.errors(cx), [""; 0]);
+}
+
+#[gpui::test]
+fn edits_made_during_a_failing_deletion_are_kept(cx: &mut TestAppContext) {
+    let library = library_with_delete(&["a"], cx, |_| Err(StoreError::EmptyName));
+    let id = library.entry("a", cx).id;
+    library.select("a", false, cx);
+    library.model.update(cx, |model, cx| {
+        model.delete_selected(cx).unwrap();
+        model.save_edits(&id, crop(2, 2), cx);
+    });
+    cx.run_until_parked();
+    let entry = library.entry("a", cx);
+    assert_eq!(entry.edits, Some(crop(2, 2)));
+    assert_eq!(library.store.load().unwrap().entries, [entry]);
 }

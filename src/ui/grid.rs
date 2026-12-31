@@ -1,8 +1,8 @@
 //! Das Raster der Vorschaubilder: Zeilen, Auswahl mit Maus und Tasten, Kopieren
 //! und Herausziehen.
 
+use std::cell::Cell;
 use std::collections::HashSet;
-use std::io;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
@@ -23,10 +23,10 @@ use gpui_component::tooltip::Tooltip;
 use super::app::AppState;
 use super::jobs::Job;
 use super::model::{Direction, LibraryEvent, LibraryModel};
-use super::preview::{self, Target};
+use super::preview::Target;
 use super::strings;
 use super::thumb_cache::{Slot, Thumbs};
-use crate::library::Entry;
+use crate::library::{Entry, OutputError};
 use crate::output;
 
 #[cfg(test)]
@@ -105,6 +105,8 @@ pub struct Grid {
     layout: Layout,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
+    /// Nummer des letzten Kopierens.
+    copy: Rc<Cell<u64>>,
     drag_files: Option<mpsc::Receiver<DragFiles>>,
     /// Nummer des letzten Ziehens.
     drag: u64,
@@ -129,7 +131,7 @@ impl Grid {
         cx: &mut Context<Self>,
     ) -> Grid {
         let cache = AppState::cache_dir(cx).to_path_buf();
-        let thumbs = cx.new(|_| Thumbs::new(cache));
+        let thumbs = cx.new(|_| Thumbs::new(model.clone(), cache));
         let _subscriptions = [
             cx.observe(&model, |this, _, cx| {
                 this.follow_selection(cx);
@@ -141,7 +143,7 @@ impl Grid {
                 LibraryEvent::QueryChanged => {
                     this.scroll.scroll_to_item_strict(0, ScrollStrategy::Top)
                 }
-                LibraryEvent::RenameFailed => {}
+                LibraryEvent::RenameFailed | LibraryEvent::EditsChanged(_) => {}
             }),
         ];
         let target = Target::of(model.read(cx));
@@ -152,6 +154,7 @@ impl Grid {
             layout: Layout::new(window.viewport_size().width, thumb_size),
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle().tab_stop(true),
+            copy: Rc::default(),
             drag_files: None,
             drag: 0,
             timed_out: HashSet::new(),
@@ -166,10 +169,10 @@ impl Grid {
 
     /// Bewegt die Auswahl auch, während die Vorschau die Tastatur hat.
     fn listen_to_preview(window: &Window, cx: &mut Context<Self>) {
-        let Some(viewer) = AppState::viewer(cx) else {
+        let Some(preview) = AppState::preview(cx) else {
             return;
         };
-        let mut arrows = match viewer.attach(window) {
+        let mut arrows = match preview.attach(window) {
             Ok(arrows) => arrows,
             Err(err) => return eprintln!("Vorschau ohne Verbindung zur Library: {err}"),
         };
@@ -191,32 +194,23 @@ impl Grid {
             return;
         }
         self.target = target.clone();
-        let Some(viewer) = AppState::viewer(cx) else {
-            return;
-        };
-        cx.spawn(async move |_, cx| {
-            if viewer.is_open() {
-                preview::present(&*viewer, target, cx);
-            }
-        })
-        .detach();
+        if let Some(preview) = AppState::preview(cx) {
+            cx.spawn(async move |_, cx| preview.follow(target, cx).await)
+                .detach();
+        }
     }
 
     fn toggle_preview(&self, cx: &mut Context<Self>) {
-        let Some(viewer) = AppState::viewer(cx) else {
-            return;
-        };
-        let target = self.target.clone();
-        cx.spawn(async move |_, cx| {
-            let target = if viewer.is_open() { None } else { target };
-            preview::present(&*viewer, target, cx);
-        })
-        .detach();
+        if let Some(preview) = AppState::preview(cx) {
+            let target = self.target.clone();
+            cx.spawn(async move |_, cx| preview.toggle(target, cx).await)
+                .detach();
+        }
     }
 
     fn close_preview(&self, cx: &mut Context<Self>) {
-        if let Some(viewer) = AppState::viewer(cx) {
-            cx.spawn(async move |_, _| viewer.close()).detach();
+        if let Some(preview) = AppState::preview(cx) {
+            cx.spawn(async move |_, _| preview.close()).detach();
         }
     }
 
@@ -284,17 +278,36 @@ impl Grid {
 
     fn copy(&mut self, _: &CopyImage, _: &mut Window, cx: &mut Context<Self>) {
         let first = self.model.read(cx).selected().first().copied().cloned();
-        let Some(entry) = first else {
+        let store = self.model.read(cx).store().cloned();
+        let (Some(entry), Some(store)) = (first, store) else {
             return;
         };
         let Some(job) = self.model.read(cx).jobs().start(Job::Copy) else {
             return;
         };
+        let model = self.model.clone();
+        let newest = self.copy.clone();
+        let number = newest.get() + 1;
+        newest.set(number);
         cx.spawn(async move |_, cx| {
-            let item = cx
-                .background_spawn(async move { output::clipboard_item(&entry.shown_path()) })
+            let (entry, copied) = cx
+                .background_spawn(async move {
+                    let copied = async {
+                        let output = store.output(&entry).await?;
+                        let item = output::clipboard_item(&output.path);
+                        Ok::<_, OutputError>((output, item))
+                    };
+                    let copied = copied.await;
+                    (entry, copied)
+                })
                 .await;
+            let item = copied.and_then(|(output, item)| {
+                model.update(cx, |model, cx| model.output_ready(&entry, &output, cx));
+                Ok(item?)
+            });
             cx.update(|cx| match item {
+                // Ein späteres Kopieren war schneller, weil es nicht warten musste.
+                Ok(_) if newest.get() != number => {}
                 Ok(item) => cx.write_to_clipboard(item),
                 Err(err) => {
                     job.fail();
@@ -320,13 +333,9 @@ impl Grid {
                 model.select(id, false, cx);
             }
         });
-        let entries: Vec<Entry> = self
-            .model
-            .read(cx)
-            .selected()
-            .into_iter()
-            .cloned()
-            .collect();
+        let model = self.model.read(cx);
+        let entries: Vec<Entry> = model.selected().into_iter().cloned().collect();
+        let store = model.store().cloned();
         let ids: HashSet<String> = entries.iter().map(|entry| entry.id.clone()).collect();
         self.model
             .update(cx, |model, _| model.set_dragged(running, ids));
@@ -339,26 +348,47 @@ impl Grid {
         self.drag_files = Some(receiver);
         self.drag += 1;
         let drag = self.drag;
+        let Some(store) = store else {
+            return label.into();
+        };
+        let model = self.model.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let prepared = cx
+            let (outputs, failure) = cx
                 .background_spawn(async move {
-                    let prepared = entries
-                        .iter()
-                        .map(|entry| {
-                            output::prepare_drag_file(entry, &entry.shown_path(), &cache)
-                                .map_err(|err| (entry.meta.name.clone(), err))
-                        })
-                        .collect::<Result<Vec<PathBuf>, (String, io::Error)>>();
-                    let (files, failure) = match prepared {
-                        Ok(files) => (Ok(files), None),
-                        Err(failure) => (Err(()), Some(failure)),
+                    let mut outputs = Vec::new();
+                    let mut files = Vec::new();
+                    let mut failure = None;
+                    for entry in entries {
+                        let prepared = async {
+                            let output = store.output(&entry).await?;
+                            let file = output::prepare_drag_file(&entry, &output.path, &cache);
+                            outputs.push((entry.clone(), output));
+                            Ok::<_, OutputError>(file?)
+                        };
+                        match prepared.await {
+                            Ok(file) => files.push(file),
+                            Err(err) => {
+                                failure = Some((entry.meta.name, err));
+                                break;
+                            }
+                        }
+                    }
+                    let files = if failure.is_none() {
+                        Ok(files)
+                    } else {
+                        Err(())
                     };
                     // Der Empfänger fehlt, wenn schon ein neues Ziehen begonnen hat.
                     sender.send(files).ok();
-                    failure
+                    (outputs, failure)
                 })
                 .await;
-            if let Some((name, err)) = prepared {
+            model.update(cx, |model, cx| {
+                for (entry, output) in &outputs {
+                    model.output_ready(entry, output, cx);
+                }
+            });
+            if let Some((name, err)) = failure {
                 let handled = this.update_in(cx, |this, window, cx| {
                     this.drag_failed(drag, &name, &err, window, cx)
                 });
@@ -377,7 +407,7 @@ impl Grid {
         &mut self,
         drag: u64,
         name: &str,
-        err: &io::Error,
+        err: &OutputError,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -474,8 +504,8 @@ impl Grid {
                 )
                 .object_fit(ObjectFit::Contain)
                 .into_any_element(),
-            Some(Slot::Failed(cause)) => {
-                let cause = *cause;
+            Some(Slot::Failed { cause, .. }) => {
+                let cause = cause.clone();
                 div()
                     .id("failed")
                     .size_full()
@@ -484,7 +514,7 @@ impl Grid {
                     .justify_center()
                     .text_xs()
                     .text_color(muted)
-                    .tooltip(move |window, cx| Tooltip::new(cause).build(window, cx))
+                    .tooltip(move |window, cx| Tooltip::new(cause.clone()).build(window, cx))
                     .child(strings::NO_THUMBNAIL)
                     .into_any_element()
             }

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use crate::capture::CaptureError;
 use crate::hotkeys::{Code, HotKey, HotkeyError, Modifiers};
-use crate::library::{BrokenReason, CaptureMode, StoreError};
+use crate::library::{BrokenReason, CaptureMode, OutputError, StoreError};
 use crate::settings::SettingsProblem;
 use crate::thumbs::ThumbError;
 use crate::ui::Job;
@@ -51,6 +51,9 @@ pub const OVERLAY_NOT_OPENED: &str =
 
 pub const PREVIEW_FILE_MISSING: &str = "Die Bilddatei fehlt";
 pub const PREVIEW_NOT_OPENED: &str = "Das Fenster ließ sich nicht öffnen";
+
+/// Eine Änderung kam, während die App schon beendet wurde.
+pub const EDITS_WHILE_QUITTING: &str = "Speichern fehlgeschlagen: Rustndrag wurde gerade beendet. Die nächste Änderung wird wieder gespeichert.";
 
 pub const DRAG_TIMEOUT: &str =
     "Herausziehen fehlgeschlagen: Die Dateien waren nicht rechtzeitig bereit.";
@@ -108,7 +111,11 @@ pub fn broken_entries(count: usize) -> String {
 
 pub fn broken_reason(dir: &Path, reason: &BrokenReason) -> String {
     let name = dir.file_name().unwrap_or(dir.as_os_str()).to_string_lossy();
-    let reason = match reason {
+    format!("{name}: {}", broken_cause(reason))
+}
+
+fn broken_cause(reason: &BrokenReason) -> String {
+    match reason {
         BrokenReason::Missing { file } => format!("{file} fehlt"),
         BrokenReason::Unreadable { file, source } => {
             let cause = known_io_error(source).unwrap_or(UNKNOWN_IO_ERROR);
@@ -126,13 +133,12 @@ pub fn broken_reason(dir: &Path, reason: &BrokenReason) -> String {
             "Mit einer neueren Version von Rustndrag bearbeitet".to_string()
         }
         BrokenReason::Unfinished => "Das Speichern wurde nicht beendet".to_string(),
-    };
-    format!("{name}: {reason}")
+    }
 }
 
 pub fn thumbnail_error(err: &ThumbError) -> &'static str {
     match err {
-        ThumbError::Original(_) => "Das Original lässt sich nicht lesen",
+        ThumbError::Original(_) => "Die Bilddatei lässt sich nicht lesen",
         ThumbError::Cache(_) => "Das Vorschaubild ließ sich nicht im Cache ablegen",
     }
 }
@@ -209,18 +215,26 @@ pub fn delete_rejected(err: &StoreError) -> String {
     format!("Löschen fehlgeschlagen: {}", store_error(err))
 }
 
-pub fn copy_failed(err: &io::Error) -> String {
-    format!("Kopieren fehlgeschlagen: {}", io_error(err))
+pub fn copy_failed(err: &OutputError) -> String {
+    format!("Kopieren fehlgeschlagen: {}", output_error(err))
+}
+
+pub fn edits_failed(err: &StoreError) -> String {
+    format!("Speichern fehlgeschlagen: {}", store_error(err))
+}
+
+pub fn crop_dropped(name: &str) -> String {
+    format!("Der Zuschnitt von „{name}“ passte nicht mehr zum Original und wurde entfernt.")
 }
 
 pub fn preview_failed(name: &str, reason: &str) -> String {
     format!("Vorschau von „{name}“ fehlgeschlagen: {reason}")
 }
 
-pub fn drag_failed(name: &str, err: &io::Error) -> String {
+pub fn drag_failed(name: &str, err: &OutputError) -> String {
     format!(
         "Herausziehen von „{name}“ fehlgeschlagen: {}",
-        io_error(err)
+        output_error(err)
     )
 }
 
@@ -275,6 +289,7 @@ fn job_name(job: Job) -> &'static str {
         Job::Capture => "Aufnahme speichern",
         Job::Rename => "Umbenennen",
         Job::Delete => "Löschen",
+        Job::Edit => "Bearbeitung speichern",
         Job::Copy => "Kopieren",
         Job::Settings => "Einstellungen speichern",
     }
@@ -370,10 +385,29 @@ fn store_error(err: &StoreError) -> String {
         }
         StoreError::Trash(err) => trash_error(err),
         StoreError::Image(err) => logged("Das Bild ließ sich nicht als PNG schreiben", err),
-        StoreError::Render(err) => logged("Das bearbeitete Bild ließ sich nicht erzeugen", err),
+        StoreError::Render(err) => logged(NOT_RENDERED, err),
         StoreError::Json(err) => logged("Die Metadaten ließen sich nicht schreiben", err),
+        StoreError::Edits(err) => logged("Die Bearbeitung ließ sich nicht schreiben", err),
+        StoreError::Broken { reason, .. } => broken_cause(reason),
         StoreError::EmptyName => "Der Name darf nicht leer sein".to_string(),
     }
+}
+
+const NOT_RENDERED: &str = "Das bearbeitete Bild ließ sich nicht erzeugen";
+
+pub fn output_error(err: &OutputError) -> String {
+    let unsaved = match err {
+        OutputError::Unsaved(Some(cause)) => match &**cause {
+            // Der Pfad wäre eine Klammer in der Klammer.
+            StoreError::Io { source, .. } => io_error(source),
+            cause => store_error(cause),
+        },
+        OutputError::Unsaved(None) => "Das Speichern wurde abgebrochen".to_string(),
+        OutputError::Io(err) => return io_error(err),
+        OutputError::Broken(reason) => return broken_cause(reason),
+        OutputError::Render(err) => return logged(NOT_RENDERED, err),
+    };
+    format!("Die letzte Änderung ist nicht gespeichert ({unsaved})")
 }
 
 const UNKNOWN_IO_ERROR: &str = "Unerwarteter Fehler beim Dateizugriff";
@@ -417,6 +451,8 @@ fn trash_error(err: &trash::Error) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     #[test]
@@ -488,6 +524,7 @@ mod tests {
             path: "/x".into(),
             source,
         };
+        let unsaved = |cause: Option<StoreError>| OutputError::Unsaved(cause.map(Arc::new));
         let no_dir = io::Error::new(io::ErrorKind::NotADirectory, "/x ist kein Ordner");
         for (text, expected) in [
             (
@@ -515,12 +552,35 @@ mod tests {
                 "„a“ konnte nicht gelöscht werden: Der Papierkorb hat die Aufnahme nicht angenommen",
             ),
             (
-                copy_failed(&raw()),
+                copy_failed(&raw().into()),
                 "Kopieren fehlgeschlagen: Unerwarteter Fehler beim Dateizugriff",
             ),
             (
-                drag_failed("a", &no_dir),
+                drag_failed("a", &no_dir.into()),
                 "Herausziehen von „a“ fehlgeschlagen: Statt eines Ordners liegt dort etwas anderes",
+            ),
+            (
+                edits_failed(&StoreError::Edits(json())),
+                "Speichern fehlgeschlagen: Die Bearbeitung ließ sich nicht schreiben",
+            ),
+            (
+                copy_failed(&unsaved(Some(store(io::ErrorKind::StorageFull.into())))),
+                "Kopieren fehlgeschlagen: Die letzte Änderung ist nicht gespeichert (Kein Speicherplatz mehr frei)",
+            ),
+            (
+                copy_failed(&unsaved(None)),
+                "Kopieren fehlgeschlagen: Die letzte Änderung ist nicht gespeichert (Das Speichern wurde abgebrochen)",
+            ),
+            (
+                drag_failed(
+                    "a",
+                    &unsaved(Some(StoreError::Render("bad context".into()))),
+                ),
+                "Herausziehen von „a“ fehlgeschlagen: Die letzte Änderung ist nicht gespeichert (Das bearbeitete Bild ließ sich nicht erzeugen)",
+            ),
+            (
+                copy_failed(&OutputError::Broken(BrokenReason::NewerEdits)),
+                "Kopieren fehlgeschlagen: Mit einer neueren Version von Rustndrag bearbeitet",
             ),
             (
                 broken_reason(

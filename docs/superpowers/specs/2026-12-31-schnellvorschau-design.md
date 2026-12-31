@@ -33,6 +33,8 @@ In SnapNDrag vergrößert die Leertaste den markierten Screenshot in einem eigen
 
 ## Original statt Kopie
 
+Seit dem [Editor](2026-12-31-editor-design.md) gilt das nur noch für unbearbeitete Aufnahmen, bei bearbeiteten zeigt Quick Look `edited.png`. Was bei Änderungen über die Vorschau-App geschieht, steht dort unter „Speichern“.
+
 Quick Look bekommt das Original, keine Kopie [N]. Über den Knopf zum Öffnen in der Vorschau-App lässt sich das Original damit verändern. Der Nutzer kennt dieses Risiko und nimmt es an. Rustndrag selbst ändert Originale weiterhin nie.
 
 Folge: Nach einer solchen Änderung können Vorschaubild und Dateigröße in der Library veraltet sein [E]. Das wird nicht automatisch erkannt.

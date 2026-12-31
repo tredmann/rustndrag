@@ -4,6 +4,7 @@ use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use chrono::Local;
@@ -81,7 +82,7 @@ fn objects(crop: Option<PixelRect>) -> Edits {
     }
 }
 
-fn save(store: &Store, entry: &Entry, edits: &Edits) -> Result<Entry, StoreError> {
+fn save(store: &Store, entry: &Entry, edits: &Edits) -> Result<Entry, Arc<StoreError>> {
     store.save_edits(entry, edits, store.announce(&entry.id))
 }
 
@@ -448,10 +449,10 @@ fn failed_save_blocks_the_output_until_one_succeeds() {
     set_mode(&entry.dir, 0o555);
     let failed = save(&store, &saved, &second);
     set_mode(&entry.dir, 0o755);
-    let reason = failed.unwrap_err().to_string();
+    let reason = failed.unwrap_err();
     for _ in 0..2 {
         match output(&store, &saved) {
-            Err(OutputError::Unsaved(text)) => assert_eq!(text, reason),
+            Err(OutputError::Unsaved(Some(cause))) => assert!(Arc::ptr_eq(&cause, &reason)),
             other => panic!("{other:?}"),
         }
     }
@@ -476,10 +477,8 @@ fn unreadable_numbers_are_not_saved() {
         },
         line: 3.,
     };
-    assert!(matches!(
-        save(&store, &entry, &edits),
-        Err(StoreError::Json(_))
-    ));
+    let failed = save(&store, &entry, &edits).unwrap_err();
+    assert!(matches!(*failed, StoreError::Edits(_)), "{failed:?}");
     assert_eq!(store.load().unwrap().entries, [entry]);
 }
 
@@ -505,7 +504,7 @@ fn broken_and_newer_edits_are_reported_and_never_put_out() {
             other => panic!("{other:?}"),
         }
         let result = output(&store, &saved);
-        assert!(matches!(result, Err(OutputError::Io(_))), "{result:?}");
+        assert!(matches!(result, Err(OutputError::Broken(_))), "{result:?}");
         for edits in [objects(None), Edits::default()] {
             assert!(save(&store, &saved, &edits).is_err());
             let result = output(&store, &saved);

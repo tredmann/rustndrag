@@ -1,6 +1,7 @@
 //! Übergabe an das System beim Herausziehen. Was `TestWindow` davon festhält,
 //! ist außerhalb von GPUI nicht lesbar, deshalb wird hier `drag_payload` geprüft.
 
+use std::io;
 use std::sync::Arc;
 
 use chrono::{Local, TimeZone as _};
@@ -10,8 +11,9 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::capture::{CaptureBackend, CaptureError, DisplayInfo, WindowInfo};
+use crate::edit::{Edits, PixelRect};
 use crate::hotkeys::{Hotkeys, NoRegistrar};
-use crate::library::{CaptureMode, Meta, NewEntry, Store};
+use crate::library::{CaptureMode, Meta, NewEntry, Store, Ticket};
 use crate::settings::Settings;
 use crate::ui::Paths;
 
@@ -157,7 +159,7 @@ fn files_that_are_too_late_end_the_drag_and_are_reported_once(cx: &mut TestAppCo
     assert!(!cx.update(|_, cx| cx.has_active_drag()));
     assert_eq!(errors(cx), [strings::DRAG_TIMEOUT]);
 
-    let late = io::ErrorKind::NotFound.into();
+    let late = OutputError::Io(io::ErrorKind::NotFound.into());
     grid.update_in(cx, |grid, window, cx| {
         grid.drag_failed(drag, "a", &late, window, cx)
     });
@@ -172,7 +174,7 @@ fn late_failure_of_an_old_drag_leaves_the_new_one_alone(cx: &mut TestAppContext)
     end_drag(cx);
     start_drag("cell-b", cx);
 
-    let late = io::ErrorKind::NotFound.into();
+    let late = OutputError::Io(io::ErrorKind::NotFound.into());
     grid.update_in(cx, |grid, window, cx| {
         grid.drag_failed(old, "a", &late, window, cx)
     });
@@ -202,11 +204,95 @@ fn every_drag_that_was_too_late_is_reported_once(cx: &mut TestAppContext) {
         leave_window(cx);
         end_drag(cx);
     }
-    let late = io::ErrorKind::NotFound.into();
+    let late = OutputError::Io(io::ErrorKind::NotFound.into());
     for drag in drags {
         grid.update_in(cx, |grid, window, cx| {
             grid.drag_failed(drag, "a", &late, window, cx)
         });
     }
     assert_eq!(errors(cx), [strings::DRAG_TIMEOUT; 2]);
+}
+
+/// Breite des Vorschaubilds; `Err` bei „Keine Vorschau“, `None` ohne beides.
+fn thumb(grid: &Entity<Grid>, id: &str, cx: &mut VisualTestContext) -> Option<Result<i32, String>> {
+    grid.read_with(cx, |grid, cx| match grid.thumbs.read(cx).slot(id)? {
+        Slot::Ready { image, .. } => Some(Ok(image.size(0).width.0)),
+        Slot::Failed { cause, .. } => Some(Err(cause.to_string())),
+        Slot::Loading => None,
+    })
+}
+
+fn edit(grid: &Entity<Grid>, id: &str, w: u32, cx: &mut VisualTestContext) {
+    let (x, y, h) = (0, 0, 2);
+    let edits = Edits {
+        crop: Some(PixelRect { x, y, w, h }),
+        objects: vec![],
+    };
+    let model = grid.read_with(cx, |grid, _| grid.model.clone());
+    model.update(cx, |model, cx| model.save_edits(id, edits, cx));
+}
+
+fn only_entry(grid: &Entity<Grid>, cx: &mut VisualTestContext) -> Entry {
+    grid.read_with(cx, |grid, cx| grid.model.read(cx).entries()[0].clone())
+}
+
+/// Ein Stand, auf den ab jetzt jede Ausgabe wartet.
+fn announce(grid: &Entity<Grid>, id: &str, cx: &mut VisualTestContext) -> Ticket {
+    grid.read_with(cx, |grid, cx| {
+        grid.model.read(cx).store().unwrap().announce(id)
+    })
+}
+
+#[gpui::test]
+fn old_thumbnail_stays_until_the_new_one_is_there(cx: &mut TestAppContext) {
+    let (_dir, grid, cx) = grid(&["a"], cx);
+    let id = only_entry(&grid, cx).id;
+    assert_eq!(thumb(&grid, &id, cx), Some(Ok(8)));
+
+    edit(&grid, &id, 5, cx);
+    // Der Stempel ist gleich neu, aber jede Ausgabe wartet noch auf dieses Ticket.
+    let slow = announce(&grid, &id, cx);
+    cx.run_until_parked();
+    assert!(only_entry(&grid, cx).edits.is_some());
+    let running =
+        |cx: &mut VisualTestContext| grid.read_with(cx, |grid, cx| grid.thumbs.read(cx).running());
+    assert_eq!(running(cx), 1);
+    assert_eq!(thumb(&grid, &id, cx), Some(Ok(8)));
+    // Noch ein Stempel, aber kein zweiter Auftrag.
+    edit(&grid, &id, 3, cx);
+    let slower = announce(&grid, &id, cx);
+    cx.run_until_parked();
+    assert_eq!(running(cx), 1);
+    assert_eq!(thumb(&grid, &id, cx), Some(Ok(8)));
+
+    drop((slow, slower));
+    cx.run_until_parked();
+    // Der letzte Stand ist gescheitert, das gespeicherte Bild ist trotzdem zu sehen.
+    assert_eq!(thumb(&grid, &id, cx), Some(Ok(3)));
+    assert_eq!(running(cx), 0);
+    edit(&grid, &id, 4, cx);
+    cx.run_until_parked();
+    assert_eq!(thumb(&grid, &id, cx), Some(Ok(4)));
+    assert_eq!(errors(cx), [""; 0]);
+}
+
+#[gpui::test]
+fn failed_thumbnail_is_tried_again_with_a_new_stamp(cx: &mut TestAppContext) {
+    let (_dir, grid, cx) = grid(&["a"], cx);
+    let entry = only_entry(&grid, cx);
+    let original = std::fs::read(entry.original_path()).unwrap();
+    edit(&grid, &entry.id, 5, cx);
+    let slow = announce(&grid, &entry.id, cx);
+    cx.run_until_parked();
+    std::fs::remove_file(entry.original_path()).unwrap();
+    std::fs::remove_file(only_entry(&grid, cx).shown_path()).unwrap();
+    drop(slow);
+    cx.run_until_parked();
+    let failed = thumb(&grid, &entry.id, cx);
+    assert!(matches!(failed, Some(Err(_))), "{failed:?}");
+
+    std::fs::write(entry.original_path(), original).unwrap();
+    edit(&grid, &entry.id, 3, cx);
+    cx.run_until_parked();
+    assert_eq!(thumb(&grid, &entry.id, cx), Some(Ok(3)));
 }

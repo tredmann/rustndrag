@@ -30,6 +30,10 @@ pub enum StoreError {
     Render(String),
     #[error("Metadaten konnten nicht geschrieben werden: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("Bearbeitung konnte nicht geschrieben werden: {0}")]
+    Edits(serde_json::Error),
+    #[error("Eintrag {} ist defekt: {reason}", dir.display())]
+    Broken { dir: PathBuf, reason: BrokenReason },
     #[error("Der Name darf nicht leer sein")]
     EmptyName,
     #[error("Papierkorb fehlgeschlagen: {0}")]

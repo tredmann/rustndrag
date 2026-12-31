@@ -20,7 +20,7 @@ use gpui_component::Root;
 use super::jobs::{Job, JobGuard, Jobs};
 use super::library_window::LibraryWindow;
 use super::model::LibraryModel;
-use super::preview::Viewer;
+use super::preview::{Preview, Viewer};
 use super::strings;
 use crate::capture::{CaptureBackend, CaptureError, CaptureFlow, Frozen, Selection};
 use crate::hotkeys::{HotkeyError, Hotkeys, SystemRegistrar};
@@ -148,7 +148,7 @@ pub struct AppState {
     key_press: fn() -> Option<KeyPress>,
     view: WeakEntity<LibraryWindow>,
     /// Fehlt in Tests, dann gibt es keine Vorschau.
-    viewer: Option<Rc<dyn Viewer>>,
+    preview: Option<Rc<Preview>>,
     /// Ob die Kopien fehlender Einträge schon aufgeräumt sind.
     swept: bool,
     /// Ob Änderungen auf die Platte dürfen. Sonst gelten sie nur bis zum Beenden.
@@ -248,7 +248,7 @@ impl AppState {
             hotkeys_suspended: false,
             key_press: platform::current_key_press,
             view: WeakEntity::new_invalid(),
-            viewer: None,
+            preview: None,
             swept: false,
             keeps_settings: true,
             saving: false,
@@ -368,11 +368,11 @@ impl AppState {
 
     /// Gilt für Library-Fenster, die danach geöffnet werden.
     pub fn set_viewer(viewer: Rc<dyn Viewer>, cx: &mut App) {
-        cx.global_mut::<AppState>().viewer = Some(viewer);
+        cx.global_mut::<AppState>().preview = Some(Rc::new(Preview::new(viewer)));
     }
 
-    pub(super) fn viewer(cx: &App) -> Option<Rc<dyn Viewer>> {
-        cx.global::<AppState>().viewer.clone()
+    pub(super) fn preview(cx: &App) -> Option<Rc<Preview>> {
+        cx.global::<AppState>().preview.clone()
     }
 
     pub fn report(message: impl Into<SharedString>, cx: &mut App) {

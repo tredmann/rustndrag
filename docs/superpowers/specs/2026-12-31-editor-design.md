@@ -108,6 +108,9 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - Ist beim Kopieren oder Herausziehen noch ein Zuschneiderahmen oder eine Texteingabe offen, wird sie vorher übernommen. Sonst ginge hinaus, was abgedunkelt schon wie entfernt aussieht [E].
 - Der Griff im Editor ist erst benutzbar, wenn das Bild fertig ist. In der Library bleibt es bei höchstens 2 Sekunden Warten, danach bricht das Ziehen mit einer Meldung ab [E].
 - Solange sich ein Stand nicht speichern lässt, wird diese Aufnahme nirgends ausgegeben, auch nicht aus der Library. Eine Meldung nennt den Grund [E].
+  - Vorschaubild und Schnellvorschau geben nichts weiter. Sie zeigen dann das letzte gespeicherte Bild [E].
+- Wird mehrmals kurz nacheinander kopiert, gilt das letzte Kopieren, auch wenn ein früheres länger auf das Speichern wartet [E].
+- Bis ein neues Vorschaubild fertig ist, bleibt das alte stehen. In der Schnellvorschau löst jeder neue Wunsch den vorigen ab, und Schließen geht immer vor [E].
 - Ausgegebene Dateien enthalten weder Weggeschnittenes noch Objektdaten.
 
 ## Speichern
@@ -117,11 +120,13 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
   - `edited.png`: das fertige Bild. Es lässt sich jederzeit neu erzeugen; fehlt es oder passt es nicht zu `edits.json`, geschieht das von selbst.
 - `original.png` wird nie geschrieben. Ohne Objekte und Zuschnitt gibt es keine der beiden Dateien, dann gilt das Original [E].
 - Gespeichert wird nach jedem abgeschlossenen Schritt im Hintergrund, geschrieben wird erst neben die Datei und dann umbenannt. Eine Texteingabe wird spätestens beim Schließen oder Beenden übernommen [E].
+- Eine Änderung, die erst während des Beendens kommt, wird nicht mehr angenommen. Bleibt die App danach doch offen, steht das im Editor, und die Aufnahme wird bis zum nächsten gelungenen Speichern nicht ausgegeben [E].
 - Beenden wartet auf offenes Speichern wie bisher. Scheitert das Speichern, steht der Grund im Editor. Das erste Schließen lässt ihn dann offen, das zweite schließt ihn und verwirft den ungespeicherten Stand [E].
 - **Änderungen über die Vorschau-App:** Die Schnellvorschau zeigt bei bearbeiteten Aufnahmen `edited.png`, sonst wie bisher das Original.
   - Wird `edited.png` dort verändert, verwirft Rustndrag diese Änderung und erzeugt das Bild neu aus `edits.json` [E].
   - Hat sich das Original einer bearbeiteten Aufnahme geändert, wird das Bild neu erzeugt. Objekte behalten ihre Pixelposition, ein Zuschnitt wird auf die neue Bildgröße begrenzt. Bleibt davon nichts übrig, entfällt er, und eine Meldung sagt es [E].
   - Der begrenzte Zuschnitt ersetzt den alten in `edits.json`. Bekommt das Original später wieder seine frühere Größe, bleibt es dabei. So stimmen Datei, Anzeige und Meldung überein [E].
+  - Bemerkt Rustndrag eine solche Änderung beim Anzeigen oder Weitergeben, übernimmt die Library Dateigröße und Vorschaubild. Gesucht wird danach nicht [E].
   - Ob eine Datei noch dieselbe ist, zeigen Größe und Änderungszeit, die `edits.json` für Original und Ergebnis festhält [E].
 - `edits.json` ist getrennt von `meta.json`, damit Umbenennen und Bearbeiten nie dieselbe Datei schreiben [E]. Der zurückgestellte Mangel, dass Umbenennen die Metadaten nicht neu einliest, kann dadurch keine Bearbeitung überschreiben.
 - Eine unlesbare `edits.json` oder eine mit neuerer Version macht die Aufnahme zu einem defekten Eintrag: gemeldet, nie gelöscht, nicht ausgebbar. Das Original ersatzweise auszugeben könnte Weggeschnittenes verraten [E].

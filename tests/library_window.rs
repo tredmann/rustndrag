@@ -1,7 +1,7 @@
 //! App-Zustand und Library-Fenster auf der GPUI-Testplattform: keine echten
 //! Fenster, keine echte Zwischenablage, Dateien nur in Temp-Ordnern.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Local, TimeZone};
+use futures::FutureExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{
     AnyWindowHandle, KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels, Point,
@@ -16,9 +17,10 @@ use gpui::{
 };
 use image::RgbaImage;
 use rustndrag::capture::{CaptureBackend, CaptureError, DisplayInfo, WindowInfo};
+use rustndrag::edit::{Edits, PixelRect};
 use rustndrag::geometry::RectF;
 use rustndrag::hotkeys::{HotKey, HotkeyError, Hotkeys, Registrar};
-use rustndrag::library::{CaptureMode, Meta, NewEntry, Store, StoreError};
+use rustndrag::library::{CaptureMode, EDITS_FILE, Entry, Meta, NewEntry, Store, StoreError};
 use rustndrag::settings::{AfterCapture, Settings};
 use rustndrag::ui::{AppState, Direction, Job, Paths, Viewer, strings};
 use tempfile::TempDir;
@@ -952,7 +954,11 @@ fn default_library_is_in_pictures() {
 #[derive(Default)]
 struct FakeViewer {
     shown: RefCell<Option<String>>,
+    /// Jedes gezeigte Bild mit Titel und Breite.
+    history: RefCell<Vec<(String, u32)>>,
     arrows: RefCell<Option<UnboundedSender<Direction>>>,
+    /// Zählt nach dem Schließen noch als offen.
+    lingers: Cell<bool>,
 }
 
 impl FakeViewer {
@@ -973,10 +979,11 @@ impl Viewer for FakeViewer {
         Ok(receiver)
     }
     fn is_open(&self) -> bool {
-        self.shown.borrow().is_some()
+        self.shown.borrow().is_some() || self.lingers.get()
     }
     fn show(&self, path: &Path, title: &str) -> Result<(), String> {
-        assert!(path.ends_with("original.png") && path.is_file(), "{path:?}");
+        let (width, _) = image::image_dimensions(path).unwrap();
+        self.history.borrow_mut().push((title.to_string(), width));
         *self.shown.borrow_mut() = Some(title.to_string());
         Ok(())
     }
@@ -1117,4 +1124,371 @@ fn missing_image_closes_the_preview_with_a_message(cx: &mut TestAppContext) {
         errors(cx),
         ["Vorschau von „a“ fehlgeschlagen: Die Bilddatei fehlt"]
     );
+}
+
+fn crop(w: u32) -> Edits {
+    Edits {
+        crop: Some(PixelRect {
+            x: 0,
+            y: 0,
+            w,
+            h: 2,
+        }),
+        objects: vec![],
+    }
+}
+
+fn entry(name: &str, cx: &TestAppContext) -> Entry {
+    cx.read(|cx| {
+        let model = AppState::model(cx);
+        let entries = model.read(cx).entries();
+        entries
+            .iter()
+            .find(|e| e.meta.name == name)
+            .unwrap()
+            .clone()
+    })
+}
+
+/// Ohne auf das Ende zu warten.
+fn save_edits(name: &str, edits: Edits, cx: &mut TestAppContext) {
+    let id = entry(name, cx).id;
+    cx.update(|cx| {
+        AppState::model(cx).update(cx, |model, cx| model.save_edits(&id, edits, cx));
+    });
+}
+
+fn edit(name: &str, edits: Edits, cx: &mut TestAppContext) {
+    save_edits(name, edits, cx);
+    cx.run_until_parked();
+}
+
+/// Lässt das nächste Speichern scheitern und danach wieder zu.
+fn fail_to_edit(name: &str, cx: &mut TestAppContext) {
+    let path = entry(name, cx).dir.join(EDITS_FILE);
+    let saved = std::fs::read(&path).ok();
+    std::fs::write(&path, "{").unwrap();
+    edit(name, crop(1), cx);
+    match saved {
+        Some(saved) => std::fs::write(&path, saved).unwrap(),
+        None => std::fs::remove_file(&path).unwrap(),
+    }
+}
+
+fn png_width(bytes: &[u8]) -> u32 {
+    image::load_from_memory(bytes).unwrap().width()
+}
+
+fn copied_width(cx: &TestAppContext) -> Option<u32> {
+    let item = cx.read_from_clipboard()?;
+    item.entries().iter().find_map(|entry| match entry {
+        gpui::ClipboardEntry::Image(image) => Some(png_width(&image.bytes)),
+        _ => None,
+    })
+}
+
+const UNSAVED: &str =
+    "Die letzte Änderung ist nicht gespeichert (edits.json ist ungültig (Zeile 1, Spalte 1))";
+const CROP_DROPPED: &str =
+    "Der Zuschnitt von „a“ passte nicht mehr zum Original und wurde entfernt.";
+
+#[gpui::test(iterations = 10)]
+fn copy_right_after_an_edit_takes_the_new_state(cx: &mut TestAppContext) {
+    let _app = start(&["a"], cx);
+    let mut window = open_library(cx);
+    window.simulate_keystrokes("right");
+    for w in [5, 3] {
+        save_edits("a", crop(w), cx);
+        window.simulate_keystrokes("cmd-c");
+        assert_eq!(copied_width(cx), Some(w));
+    }
+}
+
+/// Das erste Kopieren wartet noch auf das Speichern, das zweite ist schon fertig.
+#[gpui::test]
+fn the_last_copy_wins_even_if_an_older_one_ends_later(cx: &mut TestAppContext) {
+    let app = start(&["a", "b"], cx);
+    let mut window = open_library(cx);
+    edit("a", crop(3), cx);
+    let waiting = app.store.announce(&entry("b", cx).id);
+    window.simulate_keystrokes("right cmd-c");
+    assert_eq!(copied_width(cx), None);
+    window.simulate_keystrokes("right cmd-c");
+    assert_eq!(copied_width(cx), Some(3));
+
+    let b = entry("b", cx);
+    app.store.save_edits(&b, &crop(5), waiting).unwrap();
+    cx.run_until_parked();
+    assert_eq!(copied_width(cx), Some(3));
+    assert_eq!(errors(cx), [""; 0]);
+}
+
+#[gpui::test]
+fn copy_after_a_failed_save_is_refused_with_the_cause(cx: &mut TestAppContext) {
+    let _app = start(&["a"], cx);
+    let mut window = open_library(cx);
+    edit("a", crop(5), cx);
+    window.simulate_keystrokes("right cmd-c");
+    fail_to_edit("a", cx);
+    window.simulate_keystrokes("cmd-c");
+    assert_eq!(copied_width(cx), Some(5), "bleibt, wie sie war");
+    assert_eq!(errors(cx), [format!("Kopieren fehlgeschlagen: {UNSAVED}")]);
+
+    edit("a", crop(4), cx);
+    window.simulate_keystrokes("cmd-c");
+    assert_eq!(copied_width(cx), Some(4));
+}
+
+#[gpui::test]
+fn dragging_takes_the_edited_image_or_nothing(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let mut window = open_library(cx);
+    save_edits("a", crop(3), cx);
+    drag_out("cell-a", &mut window);
+    assert_eq!(drag_files(&app), ["a.png"]);
+    let file = app.dir.path().join(".cache/drag").join(entry("a", cx).id);
+    let bytes = std::fs::read(file.join("a.png")).unwrap();
+    assert_eq!(png_width(&bytes), 3);
+    window.simulate_mouse_up(point(px(5.), px(5.)), MouseButton::Left, Modifiers::none());
+
+    fail_to_edit("a", cx);
+    drag_out("cell-a", &mut window);
+    assert!(!cx.read(|cx| cx.has_active_drag()));
+    assert_eq!(
+        errors(cx),
+        [format!("Herausziehen von „a“ fehlgeschlagen: {UNSAVED}")]
+    );
+}
+
+/// Verkleinert das Original so, dass der Zuschnitt daneben liegt.
+fn lose_the_crop(cx: &mut TestAppContext) {
+    let mut edits = crop(2);
+    edits.crop.as_mut().unwrap().x = 6;
+    edit("a", edits, cx);
+    let path = entry("a", cx).original_path();
+    RgbaImage::new(4, 6).save(path).unwrap();
+}
+
+#[gpui::test]
+fn dropped_crop_is_reported_once_by_whoever_notices(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let mut window = open_library(cx);
+    lose_the_crop(cx);
+    window.simulate_keystrokes("right cmd-c cmd-c");
+    assert_eq!(errors(cx), [CROP_DROPPED]);
+    assert_eq!(copied_width(cx), Some(4));
+    // Größe und Bearbeitung in der Library stimmen wieder mit der Platte überein.
+    assert_eq!(app.store.load().unwrap().entries, [entry("a", cx)]);
+}
+
+#[gpui::test]
+fn dropped_crop_is_reported_by_drag_thumbnail_and_preview(cx: &mut TestAppContext) {
+    let _app = start(&["a"], cx);
+    let clear = |cx: &mut TestAppContext| {
+        cx.update(|cx| AppState::model(cx).update(cx, |model, cx| model.clear_errors(cx)))
+    };
+    lose_the_crop(cx);
+    // Das Vorschaubild.
+    let (viewer, mut window) = open_with_viewer(cx);
+    assert_eq!(errors(cx), [CROP_DROPPED]);
+    clear(cx);
+
+    let grow = |cx: &mut TestAppContext| {
+        RgbaImage::new(8, 6)
+            .save(entry("a", cx).original_path())
+            .unwrap()
+    };
+    grow(cx);
+    lose_the_crop(cx);
+    drag_out("cell-a", &mut window);
+    assert_eq!(errors(cx), [CROP_DROPPED]);
+    window.simulate_mouse_up(point(px(5.), px(5.)), MouseButton::Left, Modifiers::none());
+    clear(cx);
+
+    grow(cx);
+    lose_the_crop(cx);
+    window.simulate_keystrokes("space");
+    assert_eq!(errors(cx), [CROP_DROPPED]);
+    assert_eq!(viewer.history.borrow().last(), Some(&("a".to_string(), 4)));
+}
+
+#[gpui::test]
+fn preview_shows_the_edited_image_and_follows_it(cx: &mut TestAppContext) {
+    let _app = start(&["a"], cx);
+    let (viewer, mut window) = open_with_viewer(cx);
+    window.simulate_keystrokes("right space");
+    edit("a", crop(5), cx);
+    edit("a", crop(3), cx);
+    // Der gescheiterte Stand ist nicht zu sehen, die Vorschau bleibt stehen.
+    fail_to_edit("a", cx);
+    let shown = |width| ("a".to_string(), width);
+    assert_eq!(*viewer.history.borrow(), [shown(8), shown(5), shown(3)]);
+
+    window.simulate_keystrokes("space space");
+    assert_eq!(viewer.history.borrow().last(), Some(&shown(3)));
+    edit("a", Edits::default(), cx);
+    assert_eq!(viewer.history.borrow().last(), Some(&shown(8)));
+    assert_eq!(viewer.shown().as_deref(), Some("a"));
+    assert_eq!(errors(cx), [""; 0]);
+}
+
+#[gpui::test]
+fn slow_older_picture_never_replaces_the_newer_one(cx: &mut TestAppContext) {
+    let app = start(&["a", "b", "c"], cx);
+    let (viewer, mut window) = open_with_viewer(cx);
+    window.simulate_keystrokes("right space");
+    let slow = app.store.announce(&entry("b", cx).id);
+    window.simulate_keystrokes("right");
+    assert_eq!(
+        viewer.shown().as_deref(),
+        Some("c"),
+        "„b“ ist noch nicht da"
+    );
+    window.simulate_keystrokes("right");
+    assert_eq!(viewer.shown().as_deref(), Some("a"));
+    drop(slow);
+    cx.run_until_parked();
+    assert_eq!(viewer.shown().as_deref(), Some("a"));
+    assert_eq!(viewer.history.borrow().len(), 2);
+    assert_eq!(errors(cx), [""; 0]);
+}
+
+#[gpui::test]
+fn closing_wins_over_a_preview_that_is_still_loading(cx: &mut TestAppContext) {
+    let app = start(&["a", "b"], cx);
+    let (viewer, mut window) = open_with_viewer(cx);
+    window.simulate_keystrokes("right");
+    let id = entry("b", cx).id;
+    for close in ["escape", "space"] {
+        let slow = app.store.announce(&id);
+        window.simulate_keystrokes("space");
+        window.simulate_keystrokes(close);
+        drop(slow);
+        cx.run_until_parked();
+        assert_eq!(viewer.shown(), None, "{close}");
+    }
+
+    // Im Vorschaufenster selbst geschlossen, während das nächste Bild noch fehlt.
+    window.simulate_keystrokes("right space");
+    let slow = app.store.announce(&id);
+    window.simulate_keystrokes("left");
+    viewer.close();
+    drop(slow);
+    cx.run_until_parked();
+    assert_eq!(viewer.shown(), None);
+
+    window.simulate_keystrokes("right space");
+    let slow = app.store.announce(&id);
+    window.simulate_keystrokes("left");
+    viewer.lingers.set(true);
+    window.simulate_keystrokes("escape");
+    drop(slow);
+    cx.run_until_parked();
+    assert_eq!(viewer.shown(), None);
+    viewer.lingers.set(false);
+
+    // Noch nicht offen, aber schon bestellt: Das Bild folgt der Auswahl.
+    let slow = app.store.announce(&id);
+    window.simulate_keystrokes("space right");
+    assert_eq!(viewer.shown().as_deref(), Some("a"));
+    window.simulate_keystrokes("space left");
+    drop(slow);
+
+    let slow = app.store.announce(&id);
+    window.simulate_keystrokes("space");
+    only_window(cx)
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    drop(slow);
+    cx.run_until_parked();
+    assert_eq!(viewer.shown(), None);
+}
+
+#[gpui::test]
+fn quit_waits_for_the_edits(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let widths = Rc::new(RefCell::new(Vec::new()));
+    let (store, seen) = (app.store.clone(), widths.clone());
+    cx.update(|cx| {
+        AppState::set_exit(
+            move |_| {
+                let edits = store.load().unwrap().entries.remove(0).edits;
+                seen.borrow_mut().push(edits);
+            },
+            cx,
+        )
+    });
+    save_edits("a", crop(5), cx);
+    save_edits("a", crop(3), cx);
+    quit(cx);
+    assert_eq!(*widths.borrow(), [Some(crop(3))]);
+}
+
+#[gpui::test]
+fn failed_edits_prevent_the_first_quit(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let exits = watch_exit(&app, cx);
+    std::fs::write(entry("a", cx).dir.join(EDITS_FILE), "{").unwrap();
+    save_edits("a", crop(5), cx);
+    quit(cx);
+    assert!(exits.borrow().is_empty());
+    assert_eq!(errors(cx), [strings::QUIT_AFTER_FAILURE]);
+    quit(cx);
+    assert_eq!(exits.borrow().len(), 1);
+}
+
+/// Bleibt die App danach offen, darf der alte Stand nicht als der neue gelten.
+#[gpui::test]
+fn edits_refused_while_quitting_are_not_forgotten(cx: &mut TestAppContext) {
+    let _app = start(&["a"], cx);
+    let mut window = open_library(cx);
+    let stuck = cx.update(|cx| {
+        let model = AppState::model(cx);
+        let jobs = model.read(cx).jobs().clone();
+        jobs.start(Job::Delete)
+    });
+    quit(cx);
+    edit("a", crop(5), cx);
+    let id = entry("a", cx).id;
+    let error = |cx: &TestAppContext| {
+        cx.read(|cx| {
+            let model = AppState::model(cx);
+            model.read(cx).edits_error(&id).map(|e| e.to_string())
+        })
+    };
+    assert_eq!(error(cx).as_deref(), Some(strings::EDITS_WHILE_QUITTING));
+    cx.executor().advance_clock(Duration::from_secs(11));
+    cx.run_until_parked();
+    drop(stuck);
+
+    window.simulate_keystrokes("right cmd-c");
+    assert_eq!(copied_width(cx), None);
+    edit("a", crop(4), cx);
+    assert_eq!(error(cx), None);
+    window.simulate_keystrokes("cmd-c");
+    assert_eq!(copied_width(cx), Some(4));
+}
+
+/// Der erste Stand scheitert, aber da wartet schon der nächste.
+#[gpui::test(iterations = 20)]
+fn failure_of_a_superseded_state_does_not_count(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let exits = watch_exit(&app, cx);
+    let a = entry("a", cx);
+    let path = a.dir.join(EDITS_FILE);
+    std::fs::write(&path, "{").unwrap();
+    save_edits("a", crop(5), cx);
+    while app.store.output(&a).now_or_never().is_none() {
+        assert!(cx.executor().tick());
+    }
+    std::fs::remove_file(&path).unwrap();
+    let pending =
+        |cx: &TestAppContext| cx.read(|cx| AppState::model(cx).read(cx).edits_pending(&a.id));
+    assert!(pending(cx), "der Fehler ist noch nicht übernommen");
+    save_edits("a", crop(3), cx);
+    quit(cx);
+    assert_eq!(exits.borrow().len(), 1);
+    assert_eq!(entry("a", cx).edits, Some(crop(3)));
+    assert!(!pending(cx));
 }

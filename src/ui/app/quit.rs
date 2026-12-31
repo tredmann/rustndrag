@@ -131,9 +131,9 @@ impl AppState {
         let state = cx.global_mut::<AppState>();
         if state.window.is(id) {
             state.window = WindowSlot::Closed;
-            if let Some(viewer) = state.viewer.clone() {
+            if let Some(preview) = state.preview.clone() {
                 // Sie bliebe sonst ohne Library stehen.
-                cx.spawn(async move |_| viewer.close()).detach();
+                cx.spawn(async move |_| preview.close()).detach();
             }
         } else if state.settings_window.is(id) {
             state.settings_window = WindowSlot::Closed;

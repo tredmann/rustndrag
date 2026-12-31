@@ -10,6 +10,7 @@ pub enum Job {
     Capture,
     Rename,
     Delete,
+    Edit,
     Copy,
     Settings,
 }
