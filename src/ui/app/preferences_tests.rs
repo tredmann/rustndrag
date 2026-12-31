@@ -5,13 +5,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use global_hotkey::hotkey::HotKey;
 use gpui::{AnyWindowHandle, Modifiers, TestAppContext, VisualTestContext, point, px};
 use tempfile::TempDir;
 
 use super::tests::OneDisplay;
 use super::*;
-use crate::hotkeys::{Registrar, notation, parse_hotkey};
+use crate::hotkeys::{HotKey, Registrar, notation, parse_hotkey};
 
 const A: u16 = 0x00;
 const Q: u16 = 0x0c;
@@ -320,6 +319,15 @@ fn failed_hotkey_does_not_keep_the_app_running(cx: &mut TestAppContext) {
     assert_eq!(app.exits.borrow().len(), 1);
 }
 
+fn drag_region(overlay: AnyWindowHandle, cx: &mut TestAppContext) {
+    let mut overlay = VisualTestContext::from_window(overlay, cx);
+    let button = gpui::MouseButton::Left;
+    overlay.simulate_mouse_down(point(px(50.), px(40.)), button, Modifiers::none());
+    overlay.simulate_mouse_move(point(px(90.), px(70.)), button, Modifiers::none());
+    overlay.simulate_mouse_up(point(px(90.), px(70.)), button, Modifiers::none());
+    overlay.run_until_parked();
+}
+
 #[gpui::test]
 fn capture_outlives_the_last_window(cx: &mut TestAppContext) {
     let app = Harness::new(Settings::default(), &[], cx);
@@ -331,12 +339,27 @@ fn capture_outlives_the_last_window(cx: &mut TestAppContext) {
     assert_eq!(cx.windows(), [overlay], "die Auswahl bleibt offen");
     assert!(app.exits.borrow().is_empty());
 
-    let mut overlay = VisualTestContext::from_window(overlay, cx);
-    let button = gpui::MouseButton::Left;
-    overlay.simulate_mouse_down(point(px(50.), px(40.)), button, Modifiers::none());
-    overlay.simulate_mouse_move(point(px(90.), px(70.)), button, Modifiers::none());
-    overlay.simulate_mouse_up(point(px(90.), px(70.)), button, Modifiers::none());
-    overlay.run_until_parked();
+    drag_region(overlay, cx);
+    let entries: Vec<usize> = app.exits.borrow().iter().map(|exit| exit.0).collect();
+    assert_eq!(entries, [1], "erst gespeichert, dann beendet");
+    assert_eq!(cx.windows().len(), 0);
+}
+
+/// Der zweite Auslöser endet sofort ohne Bild, die erste Auswahl ist noch offen.
+#[gpui::test]
+fn second_start_leaves_the_open_selection_alone(cx: &mut TestAppContext) {
+    let app = Harness::new(Settings::default(), &[], cx);
+    let mut library = open(AppState::show_library, cx);
+    cx.update(|cx| AppState::start_capture(CaptureMode::Region, cx));
+    cx.run_until_parked();
+    let overlay = *cx.windows().last().unwrap();
+    close(&mut library);
+    cx.update(|cx| AppState::start_capture(CaptureMode::Region, cx));
+    cx.run_until_parked();
+    assert_eq!(cx.windows(), [overlay], "die Auswahl bleibt offen");
+    assert!(app.exits.borrow().is_empty());
+
+    drag_region(overlay, cx);
     let entries: Vec<usize> = app.exits.borrow().iter().map(|exit| exit.0).collect();
     assert_eq!(entries, [1], "erst gespeichert, dann beendet");
     assert_eq!(cx.windows().len(), 0);
@@ -394,15 +417,68 @@ fn typing_is_saved_after_a_pause(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     assert_eq!(app.saved().name_prefix, "bild");
+}
 
-    // Leer gilt nicht, beim Verlassen steht der bisherige wieder da.
-    window.simulate_keystrokes("cmd-a backspace enter");
+/// Öffnet die Einstellungen und löscht das Präfix „ab_“ Zeichen für Zeichen.
+/// Dazwischen vergeht genug Zeit, dass jeder Zwischenstand auf die Platte kommt.
+fn delete_prefix(app: &Harness, cx: &mut TestAppContext) -> VisualTestContext {
+    let mut window = open(AppState::show_settings, cx);
+    click("prefix", &mut window);
+    window.simulate_keystrokes("end");
+    for left in ["ab", "a"] {
+        window.simulate_keystrokes("backspace");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(app.saved().name_prefix, left);
+    }
+    window.simulate_keystrokes("backspace");
+    window
+}
+
+fn with_prefix() -> Settings {
+    Settings {
+        name_prefix: "ab_".into(),
+        ..Settings::default()
+    }
+}
+
+#[gpui::test]
+fn leaving_an_emptied_prefix_restores_it(cx: &mut TestAppContext) {
+    let app = Harness::new(with_prefix(), &[], cx);
+    let mut window = delete_prefix(&app, cx);
+    window.update(|window, cx| window.blur(cx));
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
-    assert_eq!(app.saved().name_prefix, "bild");
+    cx.read(|cx| assert_eq!(AppState::settings(cx).name_prefix, "ab_"));
+    assert_eq!(app.saved().name_prefix, "ab_");
+
+    // Auch im Feld steht es wieder, Weitertippen hängt daran an.
+    click("prefix", &mut window);
     window.simulate_keystrokes("end");
-    window.simulate_input("_");
-    cx.read(|cx| assert_eq!(AppState::settings(cx).name_prefix, "bild_"));
+    window.simulate_input("x");
+    cx.read(|cx| assert_eq!(AppState::settings(cx).name_prefix, "ab_x"));
+}
+
+#[gpui::test]
+fn closing_or_quitting_restores_an_emptied_prefix(cx: &mut TestAppContext) {
+    let app = Harness::new(with_prefix(), &[], cx);
+    let _library = open(AppState::show_library, cx);
+    let mut window = delete_prefix(&app, cx);
+    close(&mut window);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(app.saved().name_prefix, "ab_", "Fenster geschlossen");
+
+    delete_prefix(&app, cx);
+    cx.update(AppState::quit);
+    cx.run_until_parked();
+    let saved: Vec<_> = app
+        .exits
+        .borrow()
+        .iter()
+        .map(|exit| exit.1.name_prefix.clone())
+        .collect();
+    assert_eq!(saved, ["ab_"], "beendet");
 }
 
 #[gpui::test]

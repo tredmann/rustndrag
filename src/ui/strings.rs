@@ -3,10 +3,8 @@
 use std::io;
 use std::path::Path;
 
-use global_hotkey::hotkey::{Code, HotKey, Modifiers};
-
 use crate::capture::CaptureError;
-use crate::hotkeys::HotkeyError;
+use crate::hotkeys::{Code, HotKey, HotkeyError, Modifiers};
 use crate::library::{CaptureMode, StoreError};
 use crate::ui::Job;
 
@@ -234,7 +232,7 @@ pub fn hotkey_error(err: &HotkeyError) -> String {
         HotkeyError::NeedsModifier => "Nur zusammen mit ⌘, ⌃ oder ⌥ möglich".to_string(),
         HotkeyError::Duplicate(other) => format!("Schon für „{}“ vergeben", mode(*other)),
         HotkeyError::Taken => "Schon von einer anderen App belegt".to_string(),
-        HotkeyError::System(cause) => format!("Vom System abgelehnt: {cause}"),
+        HotkeyError::System(_) => "Das System hat diese Kombination nicht angenommen".to_string(),
     }
 }
 
@@ -347,6 +345,15 @@ mod tests {
         assert_eq!(file_size(999_600), "1,0 MB");
         assert_eq!(file_size(1_800_000), "1,8 MB");
         assert_eq!(file_size(2_300_000_000), "2,3 GB");
+    }
+
+    #[test]
+    fn system_causes_of_hotkeys_stay_out_of_the_window() {
+        let err = HotkeyError::System("Unable to register hotkey".into());
+        assert_eq!(
+            hotkey_error(&err),
+            "Das System hat diese Kombination nicht angenommen"
+        );
     }
 
     #[test]

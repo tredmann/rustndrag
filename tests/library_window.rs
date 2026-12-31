@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, Local, TimeZone};
-use global_hotkey::hotkey::HotKey;
 use gpui::{
     AnyWindowHandle, KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels, Point,
     TestAppContext, VisualTestContext, point, px,
@@ -17,7 +16,7 @@ use gpui::{
 use image::RgbaImage;
 use rustndrag::capture::{CaptureBackend, CaptureError, DisplayInfo, WindowInfo};
 use rustndrag::geometry::RectF;
-use rustndrag::hotkeys::{HotkeyError, Hotkeys, Registrar};
+use rustndrag::hotkeys::{HotKey, HotkeyError, Hotkeys, Registrar};
 use rustndrag::library::{CaptureMode, Meta, NewEntry, Store, StoreError};
 use rustndrag::settings::{AfterCapture, Settings};
 use rustndrag::ui::{AppState, Job, Paths, strings};

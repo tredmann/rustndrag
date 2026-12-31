@@ -2,7 +2,7 @@
 //! Anmeldung beim System.
 
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
-use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+pub use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
 use crate::library::CaptureMode;
@@ -19,7 +19,7 @@ pub enum HotkeyError {
     Duplicate(CaptureMode),
     /// Das System meldet die Kombination als vergeben.
     Taken,
-    /// Eine andere Meldung des Systems.
+    /// Eine andere Meldung des Systems, auf Englisch. Nur für die Konsole.
     System(String),
 }
 
@@ -260,7 +260,12 @@ impl Hotkeys {
             };
             match registered {
                 Ok(()) => self.active.push((mode, hotkey)),
-                Err(err) => errors.push((mode, err)),
+                Err(err) => {
+                    if let HotkeyError::System(cause) = &err {
+                        eprintln!("{} wurde nicht angemeldet: {cause}", notation(&hotkey));
+                    }
+                    errors.push((mode, err));
+                }
             }
         }
         errors

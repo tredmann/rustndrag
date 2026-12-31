@@ -27,6 +27,9 @@ const TYPING: Duration = Duration::from_millis(400);
 pub struct SettingsWindow {
     model: Entity<LibraryModel>,
     prefix: Entity<InputState>,
+    /// Das Präfix, als das Feld den Fokus bekam. Es gilt wieder, sobald das Feld
+    /// leer ist.
+    prefix_before: String,
     /// Ein Knopf je Modus, in der Reihenfolge von `CaptureMode::ALL`.
     fields: [(CaptureMode, FocusHandle); 3],
     /// Das Feld, das auf eine Kombination wartet. Die Hotkeys ruhen so lange.
@@ -45,7 +48,7 @@ impl SettingsWindow {
         Theme::sync_system_appearance(Some(window), cx);
         let model = AppState::model(cx);
         let name_prefix = AppState::settings(cx).name_prefix.clone();
-        let prefix = cx.new(|cx| InputState::new(window, cx).default_value(name_prefix));
+        let prefix = cx.new(|cx| InputState::new(window, cx).default_value(name_prefix.clone()));
         let fields = CaptureMode::ALL.map(|mode| (mode, cx.focus_handle()));
         let this = cx.weak_entity();
         let id = window.window_handle().window_id();
@@ -87,6 +90,7 @@ impl SettingsWindow {
         SettingsWindow {
             model,
             prefix,
+            prefix_before: name_prefix,
             fields,
             recording: None,
             rejected: None,
@@ -104,8 +108,16 @@ impl SettingsWindow {
     ) {
         let value = prefix.read(cx).value().to_string();
         match event {
-            InputEvent::Change if is_valid_prefix(&value) => {
-                AppState::change_settings(TYPING, |s| s.name_prefix = value, cx)
+            InputEvent::Focus => self.prefix_before = AppState::settings(cx).name_prefix.clone(),
+            InputEvent::Change => {
+                // Sofort und nicht erst beim Verlassen, dann stimmt es auch, wenn
+                // das Fenster zugeht oder die App endet.
+                let prefix = if is_valid_prefix(&value) {
+                    value
+                } else {
+                    self.prefix_before.clone()
+                };
+                AppState::change_settings(TYPING, |s| s.name_prefix = prefix, cx)
             }
             InputEvent::PressEnter { .. } | InputEvent::Blur if !is_valid_prefix(&value) => {
                 let valid = AppState::settings(cx).name_prefix.clone();

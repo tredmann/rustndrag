@@ -310,9 +310,14 @@ impl AppState {
         if result.is_err() {
             job.fail();
         }
-        let leaving = std::mem::take(&mut cx.global_mut::<AppState>().quit_after_capture)
+        drop(job);
+        let leaving = cx.global::<AppState>().quit_after_capture
             && AppState::is_unattended(cx)
             && result.is_ok();
+        // Ein zweiter Auslöser endet sofort, während die erste Auswahl noch offen
+        // ist. Beenden bräche sie ab, also entscheidet erst die letzte Aufnahme.
+        let last = !AppState::jobs(cx).pending().contains(&Job::Capture);
+        cx.global_mut::<AppState>().quit_after_capture = leaving && !last;
         match result {
             // Abgebrochen, zu klein oder es lief schon eine Aufnahme.
             Ok(entries) if entries.is_empty() => {}
@@ -341,7 +346,7 @@ impl AppState {
                 AppState::show_library(cx);
             }
         }
-        if leaving {
+        if leaving && last {
             AppState::quit(cx);
         }
     }
