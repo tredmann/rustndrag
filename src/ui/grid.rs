@@ -399,7 +399,7 @@ impl Grid {
                 .object_fit(ObjectFit::Contain)
                 .into_any_element(),
             Some(Slot::Failed(cause)) => {
-                let cause = cause.clone();
+                let cause = *cause;
                 div()
                     .id("failed")
                     .size_full()
@@ -408,7 +408,7 @@ impl Grid {
                     .justify_center()
                     .text_xs()
                     .text_color(muted)
-                    .tooltip(move |window, cx| Tooltip::new(cause.clone()).build(window, cx))
+                    .tooltip(move |window, cx| Tooltip::new(cause).build(window, cx))
                     .child(strings::NO_THUMBNAIL)
                     .into_any_element()
             }

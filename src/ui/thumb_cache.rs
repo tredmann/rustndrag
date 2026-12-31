@@ -1,15 +1,15 @@
 //! Vorschaubilder für das Raster: im Hintergrund geladen, im Speicher begrenzt.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::Context as _;
-use gpui::{AppContext as _, Context, RenderImage, SharedString};
-use image::Frame;
+use gpui::{AppContext as _, Context, RenderImage};
+use image::{Frame, RgbaImage};
 
+use super::strings;
 use crate::library::Entry;
-use crate::thumbs;
+use crate::thumbs::{self, ThumbError};
 
 /// Gleichzeitig erzeugte oder gelesene Vorschaubilder.
 const MAX_JOBS: usize = 4;
@@ -26,7 +26,7 @@ pub(super) enum Slot {
         last_wanted: u64,
     },
     /// Mit Ursache. Wird nicht noch einmal versucht, solange das Fenster offen ist.
-    Failed(SharedString),
+    Failed(&'static str),
 }
 
 /// Lädt Vorschaubilder im Hintergrund und hält nur die zuletzt gebrauchten.
@@ -82,7 +82,9 @@ impl Thumbs {
             cx.spawn(async move |this, cx| {
                 let id = entry.id.clone();
                 let loaded = cx
-                    .background_spawn(async move { load_thumbnail(&entry, &cache) })
+                    .background_spawn(async move {
+                        thumbs::load_thumbnail(&entry, &cache).map(to_render)
+                    })
                     .await;
                 // Scheitert nur, wenn das Fenster inzwischen geschlossen ist.
                 this.update(cx, |this, cx| this.job_ended(id, wanted, loaded, cx))
@@ -96,15 +98,15 @@ impl Thumbs {
         &mut self,
         id: String,
         last_wanted: u64,
-        loaded: anyhow::Result<Arc<RenderImage>>,
+        loaded: Result<Arc<RenderImage>, ThumbError>,
         cx: &mut Context<Self>,
     ) {
         self.running -= 1;
         let slot = match loaded {
             Ok(image) => Slot::Ready { image, last_wanted },
             Err(err) => {
-                eprintln!("Kein Vorschaubild für {id}: {err:#}");
-                Slot::Failed(format!("{err:#}").into())
+                eprintln!("Kein Vorschaubild für {id}: {err}");
+                Slot::Failed(strings::thumbnail_error(&err))
             }
         };
         self.slots.insert(id, slot);
@@ -140,13 +142,10 @@ impl Thumbs {
     }
 }
 
-fn load_thumbnail(entry: &Entry, cache: &Path) -> anyhow::Result<Arc<RenderImage>> {
-    let path = thumbs::thumbnail(entry, cache)?;
-    let image = image::open(&path).with_context(|| format!("{} lesen", path.display()))?;
-    let mut image = image.into_rgba8();
-    // GPUI erwartet BGRA.
+/// GPUI erwartet BGRA.
+fn to_render(mut image: RgbaImage) -> Arc<RenderImage> {
     for pixel in image.pixels_mut() {
         pixel.0.swap(0, 2);
     }
-    Ok(Arc::new(RenderImage::new(vec![Frame::new(image)])))
+    Arc::new(RenderImage::new(vec![Frame::new(image)]))
 }

@@ -11,7 +11,7 @@ use super::{AppState, WindowKind};
 use crate::hotkeys::{self, HotkeyError};
 use crate::library::CaptureMode;
 use crate::platform::KeyPress;
-use crate::settings::Settings;
+use crate::settings::{Settings, SettingsProblem};
 use crate::ui::jobs::{Job, JobGuard};
 use crate::ui::settings_window::SettingsWindow;
 use crate::ui::strings;
@@ -20,13 +20,26 @@ const SETTINGS_WINDOW: WindowKind = WindowKind {
     slot: |state| &mut state.settings_window,
     options: window_options,
     build: |window, cx| cx.new(|cx| SettingsWindow::new(window, cx)).into(),
-    failed: |cause, cx| {
-        AppState::report(strings::settings_not_opened(cause), cx);
+    failed: |cx| {
+        AppState::report(strings::SETTINGS_NOT_OPENED, cx);
         AppState::show_library(cx);
     },
 };
 
 impl AppState {
+    /// Meldet einmal beim Start im Library-Fenster, was von den Einstellungen nicht
+    /// gilt. Steht auf der Platte ein Stand, den es sonst nirgends gibt, wird ab
+    /// jetzt nichts mehr gespeichert.
+    pub(super) fn report_start_problems(problem: Option<SettingsProblem>, cx: &mut App) {
+        if let Some(problem) = problem {
+            cx.global_mut::<AppState>().keeps_settings = !problem.forbids_saving();
+            AppState::report(strings::settings_problem(&problem), cx);
+        }
+        for (mode, err) in cx.global::<AppState>().hotkey_errors.clone() {
+            AppState::report(strings::hotkey_failed(mode, &err), cx);
+        }
+    }
+
     /// Holt das Einstellungsfenster nach vorn und öffnet es, falls es zu ist.
     pub fn show_settings(cx: &mut App) {
         AppState::show_window(&SETTINGS_WINDOW, cx);
@@ -39,7 +52,8 @@ impl AppState {
 
     /// Ändert die Einstellungen. Das gilt sofort, geschrieben wird im Hintergrund.
     /// `delay` sammelt schnell folgende Änderungen; Beenden wartet das nicht ab,
-    /// sondern schreibt gleich. Während die App beendet wird, passiert nichts.
+    /// sondern schreibt gleich. Darf die Datei nicht überschrieben werden, gilt die
+    /// Änderung nur bis zum Beenden. Während die App beendet wird, passiert nichts.
     pub(in crate::ui) fn change_settings(
         delay: Duration,
         change: impl FnOnce(&mut Settings),
@@ -60,7 +74,9 @@ impl AppState {
         if rebind {
             AppState::apply_hotkeys(cx);
         }
-        AppState::save_settings(job, delay, cx);
+        if cx.global::<AppState>().keeps_settings {
+            AppState::save_settings(job, delay, cx);
+        }
     }
 
     /// Schreibt immer den neuesten Stand und nie zweimal gleichzeitig.

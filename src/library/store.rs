@@ -1,13 +1,18 @@
+use std::collections::HashSet;
 use std::collections::hash_map::RandomState;
 use std::fs::{self, File};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Cursor, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use chrono::{DateTime, Local};
 use image::ImageFormat;
 
-use super::entry::{Entry, LoadResult, META_FILE, Meta, NewEntry, ORIGINAL_FILE};
+use super::entry::{BrokenReason, Entry, LoadResult, META_FILE, Meta, NewEntry, ORIGINAL_FILE};
+
+/// Beginn des Ordnernamens, solange ein Eintrag noch geschrieben wird.
+const TMP_PREFIX: &str = ".tmp-";
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -34,16 +39,60 @@ fn io_err(path: &Path) -> impl FnOnce(io::Error) -> StoreError + '_ {
     }
 }
 
-/// Die Bibliothek im Wurzelordner. Hält nur den Pfad und ist billig zu klonen.
+/// Die Bibliothek im Wurzelordner. Billig zu klonen; Klone wissen voneinander,
+/// was gerade gespeichert wird.
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
+    saving: Saving,
+}
+
+/// Temp-Ordner, in die gerade geschrieben wird.
+#[derive(Debug, Clone, Default)]
+struct Saving(Arc<Mutex<HashSet<PathBuf>>>);
+
+impl Saving {
+    fn dirs(&self) -> MutexGuard<'_, HashSet<PathBuf>> {
+        // Die Menge ist nach jedem Schritt gültig, auch nach einem Absturz.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Gilt, bis der Rückgabewert verworfen wird.
+    fn start(&self, dir: &Path) -> SavingDir<'_> {
+        self.dirs().insert(dir.to_path_buf());
+        SavingDir {
+            saving: self,
+            dir: dir.to_path_buf(),
+        }
+    }
+
+    /// Ob `dir` von einem Speichern übrig ist, das niemand mehr beendet. Die
+    /// Reihenfolge zählt: Endet das Speichern vor der ersten Frage, ist der Ordner
+    /// bei der zweiten schon umbenannt oder entfernt.
+    fn is_abandoned(&self, dir: &Path) -> bool {
+        let running = self.dirs().contains(dir);
+        !running && dir.is_dir()
+    }
+}
+
+struct SavingDir<'a> {
+    saving: &'a Saving,
+    dir: PathBuf,
+}
+
+impl Drop for SavingDir<'_> {
+    fn drop(&mut self) {
+        self.saving.dirs().remove(&self.dir);
+    }
 }
 
 impl Store {
     pub fn open(root: PathBuf) -> Result<Store, StoreError> {
         fs::create_dir_all(&root).map_err(io_err(&root))?;
-        Ok(Store { root })
+        Ok(Store {
+            root,
+            saving: Saving::default(),
+        })
     }
 
     pub fn load(&self) -> Result<LoadResult, StoreError> {
@@ -54,11 +103,17 @@ impl Store {
         for dirent in fs::read_dir(&self.root).map_err(io_err(&self.root))? {
             let dirent = dirent.map_err(io_err(&self.root))?;
             let name = dirent.file_name().to_string_lossy().into_owned();
-            // Versteckte Einträge (.DS_Store, .tmp-*) und lose Dateien gehören nicht dazu.
-            if name.starts_with('.') || !dirent.path().is_dir() {
+            let dir = dirent.path();
+            if name.starts_with(TMP_PREFIX) {
+                if self.saving.is_abandoned(&dir) {
+                    result.broken.push((dir, BrokenReason::Unfinished));
+                }
                 continue;
             }
-            let dir = dirent.path();
+            // Andere versteckte Einträge (.DS_Store) und lose Dateien gehören nicht dazu.
+            if name.starts_with('.') || !dir.is_dir() {
+                continue;
+            }
             match read_entry(name, dir.clone()) {
                 Ok(entry) => result.entries.push(entry),
                 Err(reason) => result.broken.push((dir, reason)),
@@ -78,9 +133,11 @@ impl Store {
         new.meta.width = new.image.width();
         new.meta.height = new.image.height();
         let id = new_id(new.meta.captured_at);
-        let tmp_dir = self.root.join(format!(".tmp-{id}"));
+        let tmp_dir = self.root.join(format!("{TMP_PREFIX}{id}"));
         let dir = self.root.join(&id);
 
+        // Vor dem Anlegen, damit `load` den Ordner nie ohne diese Angabe sieht.
+        let _saving = self.saving.start(&tmp_dir);
         fs::create_dir(&tmp_dir).map_err(io_err(&tmp_dir))?;
         match write_entry(&tmp_dir, &dir, &new) {
             Ok(file_size) => Ok(Entry {
@@ -134,16 +191,13 @@ impl Store {
     }
 }
 
-fn read_entry(id: String, dir: PathBuf) -> Result<Entry, String> {
+fn read_entry(id: String, dir: PathBuf) -> Result<Entry, BrokenReason> {
     let meta_path = dir.join(META_FILE);
-    let bytes = fs::read(&meta_path).map_err(|e| unreadable(META_FILE, &e))?;
-    let meta: Meta = serde_json::from_slice(&bytes).map_err(|e| {
-        let (line, column) = (e.line(), e.column());
-        format!("{META_FILE} ist ungültig (Zeile {line}, Spalte {column})")
-    })?;
+    let bytes = fs::read(&meta_path).map_err(unreadable(META_FILE))?;
+    let meta: Meta = serde_json::from_slice(&bytes).map_err(BrokenReason::InvalidMeta)?;
     let original = dir.join(ORIGINAL_FILE);
     let file_size = fs::metadata(&original)
-        .map_err(|e| unreadable(ORIGINAL_FILE, &e))?
+        .map_err(unreadable(ORIGINAL_FILE))?
         .len();
     Ok(Entry {
         id,
@@ -153,12 +207,10 @@ fn read_entry(id: String, dir: PathBuf) -> Result<Entry, String> {
     })
 }
 
-/// Der Grund steht so im Library-Fenster.
-fn unreadable(file: &str, err: &io::Error) -> String {
-    match err.kind() {
-        io::ErrorKind::NotFound => format!("{file} fehlt"),
-        io::ErrorKind::PermissionDenied => format!("{file} nicht lesbar: Zugriff verweigert"),
-        _ => format!("{file} nicht lesbar: {err}"),
+fn unreadable(file: &'static str) -> impl FnOnce(io::Error) -> BrokenReason {
+    move |source| match source.kind() {
+        io::ErrorKind::NotFound => BrokenReason::Missing { file },
+        _ => BrokenReason::Unreadable { file, source },
     }
 }
 

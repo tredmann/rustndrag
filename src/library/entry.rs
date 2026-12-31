@@ -1,3 +1,4 @@
+use std::io;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Local};
@@ -59,9 +60,25 @@ pub struct NewEntry {
     pub meta: Meta,
 }
 
+/// Was an einem Ordner der Library nicht stimmt.
+#[derive(Debug, thiserror::Error)]
+pub enum BrokenReason {
+    #[error("{file} fehlt")]
+    Missing { file: &'static str },
+    #[error("{file} nicht lesbar: {source}")]
+    Unreadable {
+        file: &'static str,
+        source: io::Error,
+    },
+    #[error("meta.json ist ungültig: {0}")]
+    InvalidMeta(serde_json::Error),
+    #[error("das Speichern wurde nicht beendet")]
+    Unfinished,
+}
+
 #[derive(Debug)]
 pub struct LoadResult {
     pub entries: Vec<Entry>,
     /// Ordner, die nicht gelesen werden konnten, mit dem Grund.
-    pub broken: Vec<(PathBuf, String)>,
+    pub broken: Vec<(PathBuf, BrokenReason)>,
 }

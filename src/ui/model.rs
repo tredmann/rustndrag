@@ -12,7 +12,9 @@ use gpui::{AppContext as _, Context, EventEmitter, SharedString, Task};
 
 use super::jobs::{Job, JobGuard, Jobs};
 use super::strings;
-use crate::library::{Entry, LoadResult, SearchText, Store, StoreError, filter_sorted_with};
+use crate::library::{
+    BrokenReason, Entry, LoadResult, SearchText, Store, StoreError, filter_sorted_with,
+};
 use crate::{output, thumbs};
 
 type DeleteEntry = Arc<dyn Fn(&Entry) -> Result<(), StoreError> + Send + Sync>;
@@ -59,7 +61,7 @@ pub struct LibraryModel {
     selected: HashSet<String>,
     /// Zuletzt ausgewählter Eintrag, Ausgangspunkt der Pfeiltasten.
     cursor: Option<String>,
-    broken: Vec<(PathBuf, String)>,
+    broken: Vec<(PathBuf, BrokenReason)>,
     errors: Vec<SharedString>,
     loading: bool,
     /// Einträge, deren Löschen noch läuft.
@@ -157,7 +159,7 @@ impl LibraryModel {
         &self.query
     }
 
-    pub fn broken(&self) -> &[(PathBuf, String)] {
+    pub fn broken(&self) -> &[(PathBuf, BrokenReason)] {
         &self.broken
     }
 
@@ -207,6 +209,9 @@ impl LibraryModel {
                 .into_iter()
                 .filter(|entry| !known.contains(&entry.id) && !deleted.contains(&entry.id)),
         );
+        for (dir, reason) in &loaded.broken {
+            eprintln!("Defekter Eintrag {}: {reason}", dir.display());
+        }
         self.broken = loaded.broken;
         self.entries_changed(cx);
     }

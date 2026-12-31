@@ -493,6 +493,88 @@ fn failed_save_is_reported(cx: &mut TestAppContext) {
     assert!(errors[0].starts_with("Die Einstellungen konnten nicht gespeichert werden"));
 }
 
+fn errors(cx: &TestAppContext) -> Vec<String> {
+    cx.read(|cx| {
+        let errors = AppState::model(cx).read(cx).errors().to_vec();
+        errors.iter().map(|error| error.to_string()).collect()
+    })
+}
+
+/// Eine defekte Datei ohne Sicherung ist der einzige Stand, den es noch gibt.
+#[gpui::test]
+fn broken_settings_without_a_backup_are_never_overwritten(cx: &mut TestAppContext) {
+    let app = Harness::new(Settings::default(), &[], cx);
+    let file = app.dir.path().join(".settings.json");
+    std::fs::write(&file, "{ kaputt").unwrap();
+    std::fs::create_dir(app.dir.path().join(".settings.json.bak")).unwrap();
+    let (_, problem) = Settings::load(&file);
+    cx.update(|cx| AppState::report_start_problems(problem, cx));
+    let reported = errors(cx);
+    assert_eq!(reported.len(), 1, "{reported:?}");
+    assert!(reported[0].starts_with("Die Einstellungen sind defekt"));
+
+    cx.update(|cx| AppState::set_thumb_size(250., cx));
+    cx.run_until_parked();
+    cx.read(|cx| assert_eq!(AppState::settings(cx).thumb_size, 250., "gilt trotzdem"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ kaputt");
+    assert_eq!(errors(cx), reported, "kein weiterer Hinweis");
+    cx.update(AppState::quit);
+    cx.run_until_parked();
+    assert_eq!(app.exits.borrow().len(), 1);
+}
+
+#[gpui::test]
+fn unreadable_settings_are_reported_and_not_saved(cx: &mut TestAppContext) {
+    let app = Harness::new(Settings::default(), &[], cx);
+    let file = app.dir.path().join(".settings.json");
+    std::fs::create_dir(&file).unwrap();
+    let (_, problem) = Settings::load(&file);
+    cx.update(|cx| {
+        AppState::report_start_problems(problem, cx);
+        AppState::set_thumb_size(250., cx);
+    });
+    cx.run_until_parked();
+    let reported = errors(cx);
+    assert_eq!(reported.len(), 1, "{reported:?}");
+    assert!(reported[0].starts_with("Die Einstellungen konnten nicht gelesen werden"));
+}
+
+/// Nach einer gelungenen Sicherung ist der Platz frei.
+#[gpui::test]
+fn settings_are_saved_again_after_a_reset(cx: &mut TestAppContext) {
+    let app = Harness::new(Settings::default(), &[], cx);
+    let file = app.dir.path().join(".settings.json");
+    std::fs::write(&file, "{ kaputt").unwrap();
+    let (_, problem) = Settings::load(&file);
+    cx.update(|cx| {
+        AppState::report_start_problems(problem, cx);
+        AppState::set_thumb_size(250., cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(errors(cx).len(), 1);
+    assert_eq!(app.saved().thumb_size, 250.);
+}
+
+#[gpui::test]
+fn failed_hotkeys_are_reported_once_at_launch(cx: &mut TestAppContext) {
+    let settings = Settings {
+        hotkey_window: Some("cmd+KeyB".into()),
+        hotkey_screen: Some("cmd+KeyA".into()),
+        ..Settings::default()
+    };
+    let _app = Harness::new(settings, &["cmd+KeyB"], cx);
+    cx.update(|cx| AppState::report_start_problems(None, cx));
+    let expected = [
+        "Das Tastenkürzel für „Fenster“ gilt nicht: Schon von einer anderen App belegt. In den Einstellungen lässt es sich ändern.",
+    ];
+    assert_eq!(errors(cx), expected);
+
+    let clear = |s: &mut Settings| s.set_hotkey(CaptureMode::Screen, None);
+    cx.update(|cx| AppState::change_settings(Duration::ZERO, clear, cx));
+    open(AppState::show_library, cx);
+    assert_eq!(errors(cx), expected, "danach nur noch in den Einstellungen");
+}
+
 #[gpui::test]
 fn settings_open_only_once(cx: &mut TestAppContext) {
     let _app = Harness::new(Settings::default(), &[], cx);

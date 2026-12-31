@@ -108,8 +108,8 @@ struct WindowKind {
     slot: fn(&mut AppState) -> &mut WindowSlot,
     options: fn(&App) -> WindowOptions,
     build: fn(&mut Window, &mut App) -> AnyView,
-    /// Bekommt den Grund, wenn es sich nicht öffnen ließ.
-    failed: fn(&str, &mut App),
+    /// Meldet, dass es sich nicht öffnen ließ.
+    failed: fn(&mut App),
 }
 
 const LIBRARY_WINDOW: WindowKind = WindowKind {
@@ -120,7 +120,7 @@ const LIBRARY_WINDOW: WindowKind = WindowKind {
         cx.global_mut::<AppState>().view = view.downgrade();
         view.into()
     },
-    failed: |cause, cx| AppState::report(strings::window_not_opened(cause), cx),
+    failed: |cx| AppState::report(strings::WINDOW_NOT_OPENED, cx),
 };
 
 pub struct AppState {
@@ -147,6 +147,8 @@ pub struct AppState {
     view: WeakEntity<LibraryWindow>,
     /// Ob die Kopien fehlender Einträge schon aufgeräumt sind.
     swept: bool,
+    /// Ob Änderungen auf die Platte dürfen. Sonst gelten sie nur bis zum Beenden.
+    keeps_settings: bool,
     /// Ob gerade Einstellungen gespeichert werden. Das übernimmt auch `unsaved`.
     saving: bool,
     /// Ein Auftrag für jede Änderung, die beim laufenden Speichern noch fehlt.
@@ -176,7 +178,7 @@ pub fn launch(paths: Paths, backend: Arc<dyn CaptureBackend>, cx: &mut App) {
     .detach();
     cx.spawn(async move |cx| {
         let on_disk = paths.clone();
-        let ((settings, backup), store) = cx
+        let ((settings, problem), store) = cx
             .background_spawn(async move {
                 (
                     Settings::load(&on_disk.settings),
@@ -188,9 +190,7 @@ pub fn launch(paths: Paths, backend: Arc<dyn CaptureBackend>, cx: &mut App) {
             let hotkeys = Hotkeys::new(Box::new(SystemRegistrar::new()));
             AppState::init(paths, store, settings, backend, hotkeys, cx);
             AppState::listen_for_hotkeys(cx);
-            if let Some(backup) = backup {
-                AppState::report(strings::settings_reset(&backup), cx);
-            }
+            AppState::report_start_problems(problem, cx);
             AppState::show_library(cx);
             AppState::load_library(cx);
             AppState::clean_drag_files(cx);
@@ -241,6 +241,7 @@ impl AppState {
             key_press: platform::current_key_press,
             view: WeakEntity::new_invalid(),
             swept: false,
+            keeps_settings: true,
             saving: false,
             unsaved: Vec::new(),
         });
@@ -393,10 +394,9 @@ impl AppState {
                         cx.activate(true);
                     }
                     Err(err) => {
-                        let cause = format!("{err:#}");
-                        eprintln!("Fenster nicht geöffnet: {cause}");
+                        eprintln!("Fenster nicht geöffnet: {err:#}");
                         *(kind.slot)(cx.global_mut::<AppState>()) = WindowSlot::Closed;
-                        (kind.failed)(&cause, cx);
+                        (kind.failed)(cx);
                     }
                 });
             })

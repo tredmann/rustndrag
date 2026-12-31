@@ -8,7 +8,9 @@ use rustndrag::library::{CaptureMode, Entry, Meta, NewEntry, Store};
 use rustndrag::output::{
     cleanup_drag_files, prepare_drag_file, remove_drag_files, safe_file_name, sweep_drag_files,
 };
-use rustndrag::thumbs::{remove_thumbnail, sweep_thumbnails, thumbnail};
+use rustndrag::thumbs::{
+    ThumbError, load_thumbnail, remove_thumbnail, sweep_thumbnails, thumbnail,
+};
 use serde_json::Map;
 
 fn add_entry(store: &Store, name: &str, width: u32, height: u32) -> Entry {
@@ -179,6 +181,39 @@ fn existing_thumbnail_is_reused() {
 
     assert_eq!(again, path);
     assert_eq!(fs::read(&again).unwrap(), before);
+}
+
+#[test]
+fn damaged_thumbnail_is_generated_once_more() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().join("lib")).unwrap();
+    let entry = add_entry(&store, "x", 1024, 512);
+    let original = fs::read(entry.original_path()).unwrap();
+    let cache = tmp.path().join("cache");
+    let path = thumbnail(&entry, &cache).unwrap();
+    let whole = fs::read(&path).unwrap();
+    for damaged in [&b""[..], b"kein png", &whole[..whole.len() / 2]] {
+        fs::write(&path, damaged).unwrap();
+        let image = load_thumbnail(&entry, &cache).unwrap();
+        assert_eq!(image.dimensions(), (512, 256));
+        assert_eq!(fs::read(&path).unwrap(), whole);
+    }
+    assert_eq!(fs::read(entry.original_path()).unwrap(), original);
+}
+
+#[test]
+fn damaged_thumbnail_of_a_damaged_original_fails_and_keeps_the_original() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().join("lib")).unwrap();
+    let entry = add_entry(&store, "x", 100, 100);
+    let cache = tmp.path().join("cache");
+    let path = thumbnail(&entry, &cache).unwrap();
+    fs::write(&path, b"kein png").unwrap();
+    fs::write(entry.original_path(), b"auch keins").unwrap();
+    let result = load_thumbnail(&entry, &cache);
+    assert!(matches!(result, Err(ThumbError::Original(_))), "{result:?}");
+    assert_eq!(fs::read(entry.original_path()).unwrap(), b"auch keins");
+    assert!(!path.exists());
 }
 
 #[test]

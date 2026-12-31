@@ -5,12 +5,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::Context;
 use image::imageops::FilterType;
+use image::{DynamicImage, RgbaImage};
 
 use crate::cache_dir::{check_id, for_each_name, ignore_missing, own_dir};
 use crate::library::Entry;
 
 const MAX_EDGE: u32 = 512;
 const THUMBS_DIR: &str = "thumbs";
+
+/// Warum es kein Vorschaubild gibt, mit der technischen Ursache.
+#[derive(Debug, thiserror::Error)]
+pub enum ThumbError {
+    #[error("{0:#}")]
+    Original(anyhow::Error),
+    #[error("{0:#}")]
+    Cache(anyhow::Error),
+}
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -19,16 +29,18 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// zurückgegeben, ohne das Original zu dekodieren: Originale ändern sich nie.
 /// Parallele Aufrufe sind sicher, weil erst fertig geschrieben und dann
 /// umbenannt wird.
-pub fn thumbnail(entry: &Entry, cache: &Path) -> anyhow::Result<PathBuf> {
+pub fn thumbnail(entry: &Entry, cache: &Path) -> Result<PathBuf, ThumbError> {
     let dir = cache.join(THUMBS_DIR);
     let target = dir.join(format!("{}.png", entry.id));
     if target.is_file() {
         return Ok(target);
     }
-    fs::create_dir_all(&dir).with_context(|| format!("{} anlegen", dir.display()))?;
+    fs::create_dir_all(&dir)
+        .with_context(|| format!("{} anlegen", dir.display()))
+        .map_err(ThumbError::Cache)?;
 
     let original = entry.original_path();
-    let image = image::open(&original).with_context(|| format!("{} lesen", original.display()))?;
+    let image = open(&original).map_err(ThumbError::Original)?;
     let (width, height) = fit(image.width(), image.height());
     let image = if (width, height) == (image.width(), image.height()) {
         image
@@ -55,15 +67,37 @@ pub fn thumbnail(entry: &Entry, cache: &Path) -> anyhow::Result<PathBuf> {
         {
             eprintln!("Temp-Datei {} nicht entfernt: {cleanup}", tmp.display());
         }
-        return Err(err);
+        return Err(ThumbError::Cache(err));
     }
     // Wurde der Eintrag inzwischen gelöscht, lief das Aufräumen vielleicht schon.
     if !original.exists() {
         ignore_missing(fs::remove_file(&target))
-            .with_context(|| format!("{} entfernen", target.display()))?;
-        anyhow::bail!("{} gibt es nicht mehr", original.display());
+            .with_context(|| format!("{} entfernen", target.display()))
+            .map_err(ThumbError::Cache)?;
+        let gone = anyhow::anyhow!("{} gibt es nicht mehr", original.display());
+        return Err(ThumbError::Original(gone));
     }
     Ok(target)
+}
+
+fn open(path: &Path) -> anyhow::Result<DynamicImage> {
+    image::open(path).with_context(|| format!("{} lesen", path.display()))
+}
+
+/// Das Vorschaubild selbst. Lässt sich die Datei im Cache nicht lesen, wird sie
+/// einmal gelöscht und neu erzeugt.
+pub fn load_thumbnail(entry: &Entry, cache: &Path) -> Result<RgbaImage, ThumbError> {
+    let image = match open(&thumbnail(entry, cache)?) {
+        Ok(image) => image,
+        Err(err) => {
+            eprintln!("Vorschaubild wird neu erzeugt: {err:#}");
+            remove_thumbnail(&entry.id, cache)
+                .context("defektes Vorschaubild entfernen")
+                .map_err(ThumbError::Cache)?;
+            open(&thumbnail(entry, cache)?).map_err(ThumbError::Cache)?
+        }
+    };
+    Ok(image.into_rgba8())
 }
 
 /// Entfernt das Vorschaubild eines gelöschten Eintrags.

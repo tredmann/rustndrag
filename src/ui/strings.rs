@@ -1,11 +1,14 @@
 //! Alle sichtbaren Texte der Oberfläche, samt Mehrzahlformen und Fehlermeldungen.
 
+use std::fmt::Display;
 use std::io;
 use std::path::Path;
 
 use crate::capture::CaptureError;
 use crate::hotkeys::{Code, HotKey, HotkeyError, Modifiers};
-use crate::library::{CaptureMode, StoreError};
+use crate::library::{BrokenReason, CaptureMode, StoreError};
+use crate::settings::SettingsProblem;
+use crate::thumbs::ThumbError;
 use crate::ui::Job;
 
 pub const APP_NAME: &str = "Rustndrag";
@@ -41,6 +44,8 @@ pub const CANCEL: &str = "Abbrechen";
 pub const QUITTING: &str = "Wird beendet…";
 pub const QUIT_AFTER_FAILURE: &str = "Rustndrag ist noch offen, weil etwas nicht geklappt hat. Noch einmal beenden schließt die App.";
 
+pub const WINDOW_NOT_OPENED: &str = "Das Library-Fenster konnte nicht geöffnet werden.";
+pub const SETTINGS_NOT_OPENED: &str = "Die Einstellungen konnten nicht geöffnet werden.";
 pub const OVERLAY_NOT_OPENED: &str =
     "Aufnahme fehlgeschlagen: Die Auswahl konnte nicht geöffnet werden";
 
@@ -85,7 +90,12 @@ pub fn entries(count: usize) -> String {
 }
 
 pub fn selection_status(selected: usize, total: usize) -> String {
-    format!("{selected} von {total} ausgewählt")
+    let copies = if selected > 1 {
+        ", ⌘C kopiert nur das erste Bild"
+    } else {
+        ""
+    };
+    format!("{selected} von {total} ausgewählt{copies}")
 }
 
 pub fn broken_entries(count: usize) -> String {
@@ -93,9 +103,28 @@ pub fn broken_entries(count: usize) -> String {
     format!("{} {verb} nicht gelesen werden", entries(count))
 }
 
-pub fn broken_reason(dir: &Path, reason: &str) -> String {
-    let name = dir.file_name().unwrap_or(dir.as_os_str());
-    format!("{}: {reason}", name.to_string_lossy())
+pub fn broken_reason(dir: &Path, reason: &BrokenReason) -> String {
+    let name = dir.file_name().unwrap_or(dir.as_os_str()).to_string_lossy();
+    let reason = match reason {
+        BrokenReason::Missing { file } => format!("{file} fehlt"),
+        BrokenReason::Unreadable { file, source } => {
+            let cause = known_io_error(source).unwrap_or(UNKNOWN_IO_ERROR);
+            format!("{file} ist nicht lesbar: {cause}")
+        }
+        BrokenReason::InvalidMeta(err) => {
+            let (line, column) = (err.line(), err.column());
+            format!("meta.json ist ungültig (Zeile {line}, Spalte {column})")
+        }
+        BrokenReason::Unfinished => "Das Speichern wurde nicht beendet".to_string(),
+    };
+    format!("{name}: {reason}")
+}
+
+pub fn thumbnail_error(err: &ThumbError) -> &'static str {
+    match err {
+        ThumbError::Original(_) => "Das Original lässt sich nicht lesen",
+        ThumbError::Cache(_) => "Das Vorschaubild ließ sich nicht im Cache ablegen",
+    }
 }
 
 pub fn no_hits(query: &str) -> String {
@@ -126,9 +155,18 @@ pub fn capture_failed(err: &CaptureError) -> String {
             "Die Aufnahme konnte nicht gespeichert werden: {}",
             store_error(err)
         ),
-        CaptureError::System(cause) => format!("Aufnahme fehlgeschlagen: {cause}"),
-        CaptureError::Overlay(_) => OVERLAY_NOT_OPENED.to_string(),
-        err => format!("Aufnahme fehlgeschlagen: {err}"),
+        CaptureError::PermissionMissing => PERMISSION_TITLE.to_string(),
+        CaptureError::DisplayGone => {
+            "Aufnahme fehlgeschlagen: Der Monitor ist nicht mehr vorhanden".to_string()
+        }
+        CaptureError::WindowGone => {
+            "Aufnahme fehlgeschlagen: Das Fenster ist nicht mehr vorhanden".to_string()
+        }
+        CaptureError::System(cause) => logged(
+            "Aufnahme fehlgeschlagen: macOS hat kein Bild geliefert",
+            cause,
+        ),
+        CaptureError::Overlay(cause) => logged(OVERLAY_NOT_OPENED, cause),
     }
 }
 
@@ -179,10 +217,27 @@ pub fn drag_cleanup_failed(err: &io::Error) -> String {
     )
 }
 
-pub fn settings_reset(backup: &Path) -> String {
+pub fn settings_problem(problem: &SettingsProblem) -> String {
+    let (what, path, source) = match problem {
+        SettingsProblem::Reset(backup) => {
+            return format!(
+                "Die Einstellungen waren defekt und wurden zurückgesetzt. Die alte Datei liegt unter {}.",
+                backup.display()
+            );
+        }
+        SettingsProblem::Unreadable { path, source } => {
+            ("konnten nicht gelesen werden", path, source)
+        }
+        SettingsProblem::NotBackedUp { path, source } => (
+            "sind defekt und konnten nicht gesichert werden",
+            path,
+            source,
+        ),
+    };
     format!(
-        "Die Einstellungen waren defekt und wurden zurückgesetzt. Die alte Datei liegt unter {}.",
-        backup.display()
+        "Die Einstellungen {what}: {}. Bis zum Beenden gelten die Vorgaben und deine Änderungen, gespeichert wird nichts. Die Datei {} bleibt, wie sie ist.",
+        io_error(source),
+        path.display()
     )
 }
 
@@ -211,14 +266,6 @@ fn job_name(job: Job) -> &'static str {
     }
 }
 
-pub fn window_not_opened(cause: &str) -> String {
-    format!("Das Library-Fenster konnte nicht geöffnet werden: {cause}")
-}
-
-pub fn settings_not_opened(cause: &str) -> String {
-    format!("Die Einstellungen konnten nicht geöffnet werden: {cause}")
-}
-
 pub fn name_example(name: &str) -> String {
     format!("Beispiel: {name}")
 }
@@ -229,6 +276,14 @@ pub fn mode(mode: CaptureMode) -> &'static str {
         CaptureMode::Window => WINDOW,
         CaptureMode::Screen => SCREEN,
     }
+}
+
+pub fn hotkey_failed(failed: CaptureMode, err: &HotkeyError) -> String {
+    format!(
+        "Das Tastenkürzel für „{}“ gilt nicht: {}. In den Einstellungen lässt es sich ändern.",
+        mode(failed),
+        hotkey_error(err)
+    )
 }
 
 pub fn hotkey_error(err: &HotkeyError) -> String {
@@ -300,19 +355,38 @@ fn store_error(err: &StoreError) -> String {
             format!("{} ({})", io_error(source), path.display())
         }
         StoreError::Trash(err) => trash_error(err),
-        err => err.to_string(),
+        StoreError::Image(err) => logged("Das Bild ließ sich nicht als PNG schreiben", err),
+        StoreError::Json(err) => logged("Die Metadaten ließen sich nicht schreiben", err),
+        StoreError::EmptyName => "Der Name darf nicht leer sein".to_string(),
     }
 }
 
-/// Häufige Ursachen auf Deutsch. Seltene behalten den Text des Systems.
-fn io_error(err: &io::Error) -> String {
-    let text = match err.kind() {
+const UNKNOWN_IO_ERROR: &str = "Unerwarteter Fehler beim Dateizugriff";
+
+/// Häufige Ursachen auf Deutsch, `None` bei seltenen.
+fn known_io_error(err: &io::Error) -> Option<&'static str> {
+    Some(match err.kind() {
         io::ErrorKind::NotFound => "Datei oder Ordner nicht gefunden",
         io::ErrorKind::PermissionDenied => "Zugriff verweigert",
         io::ErrorKind::StorageFull => "Kein Speicherplatz mehr frei",
         io::ErrorKind::ReadOnlyFilesystem => "Das Volume ist schreibgeschützt",
-        _ => return err.to_string(),
-    };
+        io::ErrorKind::IsADirectory => "Statt einer Datei liegt dort ein Ordner",
+        io::ErrorKind::NotADirectory => "Statt eines Ordners liegt dort etwas anderes",
+        _ => return None,
+    })
+}
+
+fn io_error(err: &io::Error) -> String {
+    match known_io_error(err) {
+        Some(text) => text.to_string(),
+        None => logged(UNKNOWN_IO_ERROR, err),
+    }
+}
+
+/// `text` für das Fenster. Die technische Ursache, oft englisch, steht nur im
+/// Protokoll. Deshalb nicht beim Zeichnen aufrufen.
+fn logged(text: &str, cause: impl Display) -> String {
+    eprintln!("{text}: {cause}");
     text.to_string()
 }
 
@@ -322,10 +396,7 @@ fn trash_error(err: &trash::Error) -> String {
         trash::Error::CanonicalizePath { original } => {
             format!("Ordner nicht gefunden ({})", original.display())
         }
-        trash::Error::Unknown { description } | trash::Error::Os { description, .. } => {
-            description.clone()
-        }
-        err => err.to_string(),
+        err => logged("Der Papierkorb hat die Aufnahme nicht angenommen", err),
     }
 }
 
@@ -386,6 +457,77 @@ mod tests {
         assert_eq!(
             capture_failed(&err),
             "Die Aufnahme konnte nicht gespeichert werden: Kein Speicherplatz mehr frei (/x)"
+        );
+    }
+
+    /// Meldungen von macOS und den Bibliotheken sind englisch.
+    #[test]
+    fn technical_causes_stay_out_of_the_window() {
+        let raw = || io::Error::other("Input/output error");
+        let image = || image::ImageError::IoError(raw());
+        let json = || serde_json::from_str::<u8>("x").unwrap_err();
+        let trash = || trash::Error::Unknown {
+            description: "The file couldn’t be moved".into(),
+        };
+        let store = |source| StoreError::Io {
+            path: "/x".into(),
+            source,
+        };
+        let no_dir = io::Error::new(io::ErrorKind::NotADirectory, "/x ist kein Ordner");
+        for (text, expected) in [
+            (
+                capture_failed(&CaptureError::System("The user declined".into())),
+                "Aufnahme fehlgeschlagen: macOS hat kein Bild geliefert",
+            ),
+            (
+                capture_failed(&CaptureError::Overlay("window not found".into())),
+                OVERLAY_NOT_OPENED,
+            ),
+            (
+                capture_failed(&CaptureError::Store(image().into())),
+                "Die Aufnahme konnte nicht gespeichert werden: Das Bild ließ sich nicht als PNG schreiben",
+            ),
+            (
+                rename_failed(&json().into()),
+                "Umbenennen fehlgeschlagen: Die Metadaten ließen sich nicht schreiben",
+            ),
+            (
+                load_failed(&store(raw())),
+                "Die Library konnte nicht gelesen werden: Unerwarteter Fehler beim Dateizugriff (/x)",
+            ),
+            (
+                delete_failed("a", &trash().into()),
+                "„a“ konnte nicht gelöscht werden: Der Papierkorb hat die Aufnahme nicht angenommen",
+            ),
+            (
+                copy_failed(&raw()),
+                "Kopieren fehlgeschlagen: Unerwarteter Fehler beim Dateizugriff",
+            ),
+            (
+                drag_failed("a", &no_dir),
+                "Herausziehen von „a“ fehlgeschlagen: Statt eines Ordners liegt dort etwas anderes",
+            ),
+            (
+                broken_reason(
+                    Path::new("/x/b"),
+                    &BrokenReason::Unreadable {
+                        file: "meta.json",
+                        source: raw(),
+                    },
+                ),
+                "b: meta.json ist nicht lesbar: Unerwarteter Fehler beim Dateizugriff",
+            ),
+        ] {
+            assert_eq!(text, expected);
+        }
+    }
+
+    #[test]
+    fn copying_several_says_that_only_the_first_is_taken() {
+        assert_eq!(selection_status(0, 7), "0 von 7 ausgewählt");
+        assert_eq!(
+            selection_status(3, 7),
+            "3 von 7 ausgewählt, ⌘C kopiert nur das erste Bild"
         );
     }
 }

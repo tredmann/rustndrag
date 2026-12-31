@@ -56,6 +56,24 @@ impl Default for Settings {
     }
 }
 
+/// Warum statt der gespeicherten Einstellungen die Vorgaben gelten.
+#[derive(Debug)]
+pub enum SettingsProblem {
+    /// Die defekte Datei liegt jetzt hier.
+    Reset(PathBuf),
+    /// Die Datei liegt noch da, ihr Inhalt ist unbekannt.
+    Unreadable { path: PathBuf, source: io::Error },
+    /// Die defekte Datei liegt noch da und hat keine Sicherung.
+    NotBackedUp { path: PathBuf, source: io::Error },
+}
+
+impl SettingsProblem {
+    /// Speichern würde den einzigen Stand überschreiben, den es noch gibt.
+    pub fn forbids_saving(&self) -> bool {
+        !matches!(self, SettingsProblem::Reset(_))
+    }
+}
+
 /// Ob Namen mit diesem Präfix beginnen dürfen; nur Leerraum zählt als leer.
 pub fn is_valid_prefix(prefix: &str) -> bool {
     !prefix.trim().is_empty()
@@ -120,10 +138,10 @@ impl Settings {
 
     /// Lädt die Einstellungen. Fehlt die Datei, gelten die Vorgaben. Werte
     /// außerhalb ihres Bereichs werden korrigiert. Eine defekte Datei wird nach
-    /// `<datei>.bak` verschoben (eine ältere Sicherung wird ersetzt); deren Pfad
-    /// ist der zweite Rückgabewert. Kann die Datei nicht gelesen oder nicht
-    /// gesichert werden, bleibt sie liegen und es gelten die Vorgaben.
-    pub fn load(path: &Path) -> (Settings, Option<PathBuf>) {
+    /// `<datei>.bak` verschoben (eine ältere Sicherung wird ersetzt). Kann die
+    /// Datei nicht gelesen oder nicht gesichert werden, bleibt sie liegen. In all
+    /// diesen Fällen gelten die Vorgaben, der zweite Rückgabewert sagt warum.
+    pub fn load(path: &Path) -> (Settings, Option<SettingsProblem>) {
         let bytes = match fs::read(path) {
             Ok(text) => text,
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -134,7 +152,11 @@ impl Settings {
                     "Einstellungen konnten nicht gelesen werden ({}): {err}",
                     path.display()
                 );
-                return (Settings::default(), None);
+                let problem = SettingsProblem::Unreadable {
+                    path: path.to_path_buf(),
+                    source: err,
+                };
+                return (Settings::default(), Some(problem));
             }
         };
         match serde_json::from_slice(&bytes) {
@@ -147,14 +169,18 @@ impl Settings {
                             "Einstellungen sind defekt ({parse_err}); gesichert als {}",
                             backup.display()
                         );
-                        (Settings::default(), Some(backup))
+                        (Settings::default(), Some(SettingsProblem::Reset(backup)))
                     }
                     Err(err) => {
                         eprintln!(
                             "Einstellungen sind defekt ({parse_err}) und konnten nicht nach {} gesichert werden: {err}",
                             backup.display()
                         );
-                        (Settings::default(), None)
+                        let problem = SettingsProblem::NotBackedUp {
+                            path: path.to_path_buf(),
+                            source: err,
+                        };
+                        (Settings::default(), Some(problem))
                     }
                 }
             }
@@ -216,8 +242,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         fs::write(&path, r#"{"dim": false}"#).unwrap();
-        let (settings, backup) = Settings::load(&path);
-        assert_eq!(backup, None);
+        let (settings, problem) = Settings::load(&path);
+        assert!(problem.is_none(), "{problem:?}");
         assert_eq!(
             settings,
             Settings {
@@ -233,8 +259,8 @@ mod tests {
         let path = dir.path().join("settings.json");
         let load = |json: &str| {
             fs::write(&path, json).unwrap();
-            let (settings, backup) = Settings::load(&path);
-            assert_eq!(backup, None, "{json}");
+            let (settings, problem) = Settings::load(&path);
+            assert!(problem.is_none(), "{json}: {problem:?}");
             assert!(!settings.dim, "der Rest von {json} gilt weiter");
             settings
         };
@@ -260,10 +286,10 @@ mod tests {
         fs::write(&bak, "älteres Backup").unwrap();
         fs::write(&path, "{ kaputt").unwrap();
 
-        let (settings, backup) = Settings::load(&path);
+        let (settings, problem) = Settings::load(&path);
 
         assert_eq!(settings, Settings::default());
-        assert_eq!(backup, Some(bak.clone()));
+        assert!(matches!(problem, Some(SettingsProblem::Reset(at)) if at == bak));
         assert!(!path.exists());
         assert_eq!(fs::read_to_string(&bak).unwrap(), "{ kaputt");
     }
@@ -275,22 +301,51 @@ mod tests {
         let bytes = [0xff, 0xfe];
         fs::write(&path, bytes).unwrap();
 
-        let (settings, backup) = Settings::load(&path);
+        let (settings, problem) = Settings::load(&path);
 
         let bak = dir.path().join("settings.json.bak");
         assert_eq!(settings, Settings::default());
-        assert_eq!(backup, Some(bak.clone()));
+        assert!(matches!(problem, Some(SettingsProblem::Reset(at)) if at == bak));
         assert!(!path.exists());
         assert_eq!(fs::read(&bak).unwrap(), bytes);
+    }
+
+    #[test]
+    fn unreadable_settings_stay_where_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // Einen Ordner kann auch ein Administrator nicht als Datei lesen.
+        fs::create_dir(&path).unwrap();
+        let (settings, problem) = Settings::load(&path);
+        assert_eq!(settings, Settings::default());
+        let problem = problem.expect("nicht gemeldet");
+        assert!(matches!(&problem, SettingsProblem::Unreadable { path: at, .. } if *at == path));
+        assert!(problem.forbids_saving());
+        assert!(path.is_dir());
+    }
+
+    #[test]
+    fn broken_settings_without_a_backup_stay_where_they_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(&path, "{ kaputt").unwrap();
+        // Ein Ordner an dieser Stelle verhindert die Sicherung.
+        fs::create_dir(dir.path().join("settings.json.bak")).unwrap();
+        let (settings, problem) = Settings::load(&path);
+        assert_eq!(settings, Settings::default());
+        let problem = problem.expect("nicht gemeldet");
+        assert!(matches!(&problem, SettingsProblem::NotBackedUp { path: at, .. } if *at == path));
+        assert!(problem.forbids_saving());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{ kaputt");
     }
 
     #[test]
     fn missing_file_gives_defaults_without_backup() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        let (settings, backup) = Settings::load(&path);
+        let (settings, problem) = Settings::load(&path);
         assert_eq!(settings, Settings::default());
-        assert_eq!(backup, None);
+        assert!(problem.is_none(), "{problem:?}");
         assert!(!dir.path().join("settings.json.bak").exists());
     }
 
@@ -319,8 +374,8 @@ mod tests {
         assert!(text.contains("\"stay_in_background\""), "{text}");
         assert!(!sibling(&path, ".tmp").exists());
 
-        let (loaded, backup) = Settings::load(&path);
+        let (loaded, problem) = Settings::load(&path);
         assert_eq!(loaded, settings);
-        assert_eq!(backup, None);
+        assert!(problem.is_none(), "{problem:?}");
     }
 }

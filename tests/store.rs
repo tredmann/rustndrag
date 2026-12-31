@@ -4,7 +4,8 @@ use std::path::Path;
 
 use chrono::Local;
 use image::{Rgba, RgbaImage};
-use rustndrag::library::{CaptureMode, Meta, NewEntry, Store};
+use rustndrag::library::{BrokenReason, CaptureMode, Meta, NewEntry, Store};
+use rustndrag::ui::strings;
 use serde_json::{Map, Value};
 
 fn sample_image() -> RgbaImage {
@@ -105,14 +106,14 @@ fn reasons_of_broken_entries_are_german() {
         .unwrap()
         .broken
         .into_iter()
-        .map(|b| b.1)
+        .map(|(dir, reason)| strings::broken_reason(&dir, &reason))
         .collect();
     reasons.sort();
     assert_eq!(
         reasons,
         [
-            "meta.json fehlt",
-            "meta.json ist ungültig (Zeile 1, Spalte 1)"
+            "kaputt: meta.json ist ungültig (Zeile 1, Spalte 1)",
+            "ohne: meta.json fehlt",
         ]
     );
 }
@@ -150,20 +151,44 @@ fn broken_entries_are_reported_and_kept() {
     let mut broken: Vec<_> = loaded.broken.iter().map(|(p, _)| p.clone()).collect();
     broken.sort();
     assert_eq!(broken, vec![bad_meta.clone(), no_png.clone()]);
-    assert!(loaded.broken.iter().all(|(_, reason)| !reason.is_empty()));
     assert!(bad_meta.join("meta.json").exists() && bad_meta.join("original.png").exists());
     assert!(no_png.join("meta.json").exists());
 }
 
 #[test]
-fn leftover_temp_dirs_are_ignored() {
+fn unfinished_entries_are_reported_and_kept() {
     let tmp = tempfile::tempdir().unwrap();
     let store = Store::open(tmp.path().to_path_buf()).unwrap();
-    fs::create_dir(tmp.path().join(".tmp-abc")).unwrap();
+    let left = tmp.path().join(".tmp-abc");
+    fs::create_dir(&left).unwrap();
     let loaded = store.load().unwrap();
     assert!(loaded.entries.is_empty());
-    assert!(loaded.broken.is_empty());
-    assert!(tmp.path().join(".tmp-abc").exists());
+    let [(dir, BrokenReason::Unfinished)] = &loaded.broken[..] else {
+        panic!("{:?}", loaded.broken);
+    };
+    assert_eq!(*dir, left);
+    assert!(left.exists());
+}
+
+/// Während des Ladens wird ständig gespeichert, mit einem Klon wie in der App.
+#[test]
+fn running_saves_do_not_count_as_unfinished() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path().to_path_buf()).unwrap();
+    let saving = std::thread::spawn({
+        let store = store.clone();
+        move || {
+            for _ in 0..40 {
+                store.add(new_entry("Neu")).unwrap();
+            }
+        }
+    });
+    while !saving.is_finished() {
+        let broken = store.load().unwrap().broken;
+        assert!(broken.is_empty(), "{broken:?}");
+    }
+    saving.join().unwrap();
+    assert_eq!(store.load().unwrap().entries.len(), 40);
 }
 
 #[test]
