@@ -119,7 +119,7 @@ Der Aufbau folgt SnapNDrag, die Optik ist aktuelles macOS mit hellem und dunklem
 
 ## Editor
 
-Eigenes Fenster pro Aufnahme.
+Eigenes Fenster pro Aufnahme. Genauer und teilweise neu entschieden in [Editor, Etappe 2a](2026-12-31-editor-design.md); Oval, Textmarker, Weichzeichnen, Emoji und Export folgen als 2b.
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
@@ -161,7 +161,7 @@ Ausgegeben wird immer der bearbeitete Stand.
 |---|---|---|
 | **0 Test** | Wegwerf-Prototyp: Standbild-Auswahl auf mehreren Monitoren und über Vollbild-Apps, Herausziehen in Mail und Finder | klar ist, ob A trägt oder die Auswahl auf C wechselt |
 | **1 Kern** | Bereich, Fenster, Bildschirm, Hotkeys, Library mit Raster und Suche, Herausziehen, Kopieren, App-Paket, am Ende Signatur mit Developer ID und Notarisierung | der Nutzer damit auf dem anderen Mac aufnehmen und Bilder weitergeben kann |
-| **2 Editor** | alle Werkzeuge, Zuschneiden, Export | Aufnehmen, Annotieren und Herausziehen am Stück klappt |
+| **2 Editor** (geteilt in 2a und 2b, siehe [Editor, Etappe 2a](2026-12-31-editor-design.md)) | alle Werkzeuge, Zuschneiden, Export | Aufnehmen, Annotieren und Herausziehen am Stück klappt |
 | **3 Rest** | Ordner, Papierkorb, Liste, Gruppierung, Stapel-Umbenennen, Timer, letzte Auswahl, Rahmen, Skalierung, Teilen, Drucken, Menüleiste, schwebendes Fenster, Login-Start | die Liste oben vollständig ist |
 
 Bis Etappe 3 gibt es Löschen nur als Verschieben in den macOS-Papierkorb [E]. Jede Etappe bekommt einen eigenen Plan.

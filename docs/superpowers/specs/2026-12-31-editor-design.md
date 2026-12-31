@@ -1,0 +1,132 @@
+# Editor, Etappe 2a: Design
+
+Stand: 2026-12-31. Status: vom Nutzer freigegeben.
+
+Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** unwidersprochener Vorschlag, **[E]** Entscheidung des Autors.
+
+## Absicht
+
+Der Nutzer schneidet Screenshots nach der Aufnahme am häufigsten zu, hebt Stellen mit Rechtecken hervor, schreibt Text dazu und setzt manchmal Pfeile [N]. Genau das soll Rustndrag jetzt können, vom Aufnehmen bis zum Weitergeben ohne andere App.
+
+## Umfang
+
+Etappe 2 ist geteilt [N]:
+
+- **2a (diese Spec):** Editor-Fenster, Zuschneiden, Rechteck, Text, Pfeil, Kopieren und Herausziehen des bearbeiteten Bildes.
+- **2b (eigene Spec):** Oval, Textmarker, Weichzeichnen, Emoji-Werkzeug, Export als PNG oder JPEG.
+
+**Nicht in 2a:**
+
+- Gefülltes Rechteck und Texthintergrund. Der Nutzer verwendet einen roten Rahmen ohne Füllung und Text direkt auf dem Bild [N].
+- Unkenntlichmachen. Das kommt mit dem Weichzeichnen in 2b.
+- Mehrere Objekte zugleich markieren, Objekte kopieren, Reihenfolge ändern, drehen.
+- Freie Farbwahl, Wahl der Schriftart.
+
+**Fehlschlag wäre:** Das Original geht verloren oder ändert sich. Etwas Weggeschnittenes gelangt doch in eine ausgegebene Datei. Library und ausgegebenes Bild zeigen verschiedene Stände.
+
+## Ansätze
+
+| | Idee | Vorteil | Nachteil |
+|---|---|---|---|
+| **A (gewählt [N])** | Ein Zeichenweg: derselbe Code zeichnet Objekte im Fenster und in der Datei. | Anzeige und Ausgabe stimmen überein, jedes Werkzeug wird einmal gebaut. | Flüssigkeit bei großen Bildern muss erst gemessen werden. |
+| B | GPUI zeichnet im Fenster, eigener Code die Datei. | Flüssiges Verschieben ist sicher. | Text und Linien können abweichen, jedes Werkzeug wird doppelt gebaut. |
+| C | Markieren-Werkzeug von macOS einbetten. | Wenig Arbeit. | Objekte bleiben nicht dauerhaft änderbar, scheidet aus. |
+
+**Zuerst ein Wegwerf-Test** [V]: ein Bild mit 5120 × 2880 Pixeln und 20 Objekten, eines wird verschoben. Ziel sind 60 Bilder pro Sekunde, unter 30 gilt Ansatz A als gescheitert. Dazwischen geht es mit A weiter, und der Nutzer erfährt den Messwert [E]. Das Bild selbst muss dafür nicht bei jedem Schritt neu gezeichnet werden, nur die Objekte darüber. Scheitert der Test, geht die Wahl zurück an den Nutzer.
+
+## Fenster und Ablauf
+
+```
+┌────────────────────────────────────────────────────┐
+│ [Auswahl] [Zuschneiden] [▭] [→] [T]                │
+│ Farbe ■   Linie ━ 3      [Original] [⠿] [Kopieren] │
+├────────────────────────────────────────────────────┤
+│                    (das Bild)                      │
+└────────────────────────────────────────────────────┘
+```
+
+- **Doppelklick** in der Library öffnet den Editor [V]. Jede Aufnahme hat höchstens ein Editor-Fenster, ein weiterer Doppelklick holt es nach vorn [E]. Mehrere Aufnahmen können zugleich offen sein.
+- In den Einstellungen gibt es nach der Aufnahme zusätzlich die Wahl **„Editor öffnen“**, wie im Hauptdesign vorgesehen. Standard bleibt die Library. Entstehen bei einer Aufnahme mehrere Bilder, öffnet sich stattdessen die Library [E].
+- Der Fenstertitel ist der Name der Aufnahme und folgt einem Umbenennen [E].
+- Das Bild wird in das Fenster eingepasst, aber nie über seine wirkliche Größe hinaus vergrößert. ⌘+ und ⌘− ändern die Ansicht zwischen 10 und 800 %, ⌘0 passt wieder ein. Ist das Bild größer als das Fenster, lässt es sich mit dem Trackpad oder Mausrad schieben [E].
+- ⌘W oder der rote Knopf schließt das Fenster. Esc schließt es nie [E].
+- Wird die Aufnahme in der Library gelöscht, schließt sich ihr Editor [E].
+- Ein Editor zählt wie die Library als eigenes Fenster: Solange einer offen ist, endet die App nicht von selbst [E].
+
+## Werkzeuge
+
+| Werkzeug | Taste [V] | Bedienung |
+|---|---|---|
+| Auswahl | A [E] | Klick markiert, Ziehen verschiebt, Griffe ändern die Größe |
+| Zuschneiden | Z | Rahmen aufziehen, Enter übernimmt, Esc bricht ab |
+| Rechteck | R | aufziehen; mit ⇧ wird es ein Quadrat |
+| Pfeil | P | vom Anfang zur Spitze ziehen; mit ⇧ in 45°-Schritten |
+| Text | T | hinklicken und tippen |
+
+- Nach dem Zeichnen ist das neue Objekt markiert und das Werkzeug wieder „Auswahl“ [V].
+- Ein Klick ohne Ziehen erzeugt weder Rechteck noch Pfeil [E].
+- Bei überlappenden Objekten trifft der Klick das oberste, neuere liegen oben. Ein Rechteck wird nur an seiner Linie getroffen, mit 6 Punkten Spielraum, damit Objekte darin erreichbar bleiben [E].
+- Das Rechteck hat acht Griffe, der Pfeil je einen an Anfang und Spitze. Text hat keine Griffe, seine Größe ändert die Schriftgröße [E].
+- Löschtaste entfernt das markierte Objekt, Pfeiltasten verschieben es um 1 Pixel, mit ⇧ um 10. Esc bricht ein laufendes Ziehen ab, wechselt sonst zurück zur „Auswahl“ und hebt danach die Markierung auf [E].
+- Objekte dürfen über den Bildrand ragen, ausgegeben wird nur, was im sichtbaren Ausschnitt liegt [E].
+- Die Buchstaben-Tasten gelten nicht, während Text getippt wird.
+
+**Text**
+
+- Enter macht eine neue Zeile. Ein Klick daneben, Esc oder ein anderes Werkzeug beendet die Eingabe und behält den Text. Umgebrochen wird nicht von selbst [E].
+- Doppelklick auf einen Text ändert ihn. Ein leerer Text verschwindet [E].
+- Schrift ist die Systemschrift, halbfett. Umlaute, Akzente über Tottasten und Emoji aus der macOS-Palette müssen funktionieren [E].
+
+**Eigenschaften**
+
+- **Farbe:** Rot, Orange, Gelb, Grün, Blau, Violett, Schwarz, Weiß. Start ist Rot, für alle Werkzeuge gemeinsam [V], die Palette ist [E].
+- **Linie:** 1, 2, 3, 5, 8 oder 12 Punkte, Start 3. Gilt für Rechteck und Pfeil, die Pfeilspitze wächst mit [E].
+- **Schriftgröße:** 12, 16, 20, 28, 40 oder 64 Punkte, Start 20 [E].
+- Punkte beziehen sich auf den Retina-Faktor der Aufnahme: 3 Punkte sind bei Faktor 2 im Bild 6 Pixel breit. So wirken Linien auf jedem Monitor gleich stark [E].
+- Ist ein Objekt markiert, ändert die Auswahl dieses Objekt. Die zuletzt benutzten Werte bleiben für das nächste Mal erhalten, auch nach einem Neustart [V].
+
+**Zuschneiden**
+
+- Beim Zuschneiden ist das ganze Original zu sehen, außerhalb des Rahmens abgedunkelt. Der Rahmen hat acht Griffe und lässt sich verschieben, bleibt aber innerhalb des Bildes. Er ist mindestens 10 × 10 Pixel groß, ein kleineres Original begrenzt das weiter [E].
+- Ein Zuschnitt lässt sich später wieder aufziehen. Objekte behalten ihre Position am Original, wie im Hauptdesign.
+- Außer beim Weitergeben gilt: Wer das Werkzeug mitten im Zuschneiden wechselt oder das Fenster schließt, verwirft den angefangenen Rahmen [E].
+
+**Rückgängig**
+
+- ⌘Z und ⇧⌘Z für jede Änderung an Objekten, ihren Eigenschaften und am Zuschnitt. Ein Ziehen oder eine Texteingabe ist ein Schritt. Der Verlauf gilt, bis das Fenster geschlossen wird [E].
+- **„Original“** entfernt alle Objekte und den Zuschnitt, ohne Rückfrage, weil auch das rücknehmbar ist [E].
+
+## Weitergeben
+
+- **⌘C** und „Kopieren“ legen im Editor immer das ganze bearbeitete Bild in die Zwischenablage, auch wenn ein Objekt markiert ist. Während der Texteingabe kopiert ⌘C den markierten Text [E].
+- **Herausziehen** aus dem Editor geht über den Griff [⠿] in der Leiste, weil Ziehen auf dem Bild schon zeichnet und verschiebt [E].
+- **Überall gilt der bearbeitete Stand:** Kopieren, Herausziehen, Vorschaubild, Dateigröße in der Library und Schnellvorschau. Ist eine offene Schnellvorschau gerade bei diesem Bild, zeigt sie den neuen Stand [E].
+- Die Ausgabe hat die volle Auflösung des sichtbaren Ausschnitts und wartet, bis der neueste Stand fertig gezeichnet ist. Ein veralteter Stand wird nie ausgegeben [E].
+- Ist beim Kopieren oder Herausziehen noch ein Zuschneiderahmen oder eine Texteingabe offen, wird sie vorher übernommen. Sonst ginge hinaus, was abgedunkelt schon wie entfernt aussieht [E].
+- Der Griff im Editor ist erst benutzbar, wenn das Bild fertig ist. In der Library bleibt es bei höchstens 2 Sekunden Warten, danach bricht das Ziehen mit einer Meldung ab [E].
+- Solange sich ein Stand nicht speichern lässt, wird diese Aufnahme nirgends ausgegeben, auch nicht aus der Library. Eine Meldung nennt den Grund [E].
+- Ausgegebene Dateien enthalten weder Weggeschnittenes noch Objektdaten.
+
+## Speichern
+
+- Im Ordner der Aufnahme kommen zwei Dateien hinzu [E]:
+  - `edits.json`: Version, Zuschnitt und Objekte in Pixeln des Originals, lesbar. Das ist die Wahrheit.
+  - `edited.png`: das fertige Bild. Es lässt sich jederzeit neu erzeugen; fehlt es oder passt es nicht zu `edits.json`, geschieht das von selbst.
+- `original.png` wird nie geschrieben. Ohne Objekte und Zuschnitt gibt es keine der beiden Dateien, dann gilt das Original [E].
+- Gespeichert wird nach jedem abgeschlossenen Schritt im Hintergrund, geschrieben wird erst neben die Datei und dann umbenannt. Eine Texteingabe wird spätestens beim Schließen oder Beenden übernommen [E].
+- Beenden wartet auf offenes Speichern wie bisher. Scheitert das Speichern, steht der Grund im Editor. Das erste Schließen lässt ihn dann offen, das zweite schließt ihn und verwirft den ungespeicherten Stand [E].
+- **Änderungen über die Vorschau-App:** Die Schnellvorschau zeigt bei bearbeiteten Aufnahmen `edited.png`, sonst wie bisher das Original.
+  - Wird `edited.png` dort verändert, verwirft Rustndrag diese Änderung und erzeugt das Bild neu aus `edits.json` [E].
+  - Hat sich das Original einer bearbeiteten Aufnahme geändert, wird das Bild neu erzeugt. Objekte behalten ihre Pixelposition, ein Zuschnitt wird auf die neue Bildgröße begrenzt. Bleibt davon nichts übrig, entfällt er, und eine Meldung sagt es [E].
+- `edits.json` ist getrennt von `meta.json`, damit Umbenennen und Bearbeiten nie dieselbe Datei schreiben [E]. Der zurückgestellte Mangel, dass Umbenennen die Metadaten nicht neu einliest, kann dadurch keine Bearbeitung überschreiben.
+- Eine unlesbare `edits.json` oder eine mit neuerer Version macht die Aufnahme zu einem defekten Eintrag: gemeldet, nie gelöscht, nicht ausgebbar. Das Original ersatzweise auszugeben könnte Weggeschnittenes verraten [E].
+
+## Technik
+
+- Der Zeichencode kennt kein Fenster: hinein gehen Objekte, Ausschnitt und Maßstab, heraus kommt ein Bild. Welche Bibliothek zeichnet und wie Text gesetzt wird, entscheidet der Umsetzer nach dem Wegwerf-Test.
+- Natives nur in `src/platform.rs` und `src/platform/`, deutsche Texte nur in `src/ui/strings.rs`.
+
+## Prüfung
+
+- **Automatisch:** Zeichnen gegen Referenzbilder bei Faktor 1 und 2, Zuschnitt ohne Reste außerhalb, Treffen und Verschieben von Objekten, Rückgängig, Speichern und Wiederöffnen, defekte und neuere `edits.json`, veraltetes oder fremd geändertes `edited.png`, geändertes Original, Weitergeben bei offenem Zuschneiderahmen und nach gescheitertem Speichern, unverändertes Original, jede Ausgabe mit bearbeitetem Stand, Löschen und Beenden bei offenem Editor.
+- **Von Hand:** flüssiges Ziehen bei einem 5K-Bild, Text mit Umlauten und Emoji, Herausziehen in Finder und Mail, Aufnehmen, Bearbeiten und Weitergeben am Stück.
