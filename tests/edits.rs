@@ -328,8 +328,48 @@ fn dropping_the_only_edit_leaves_the_original() {
     assert_eq!(result.path, entry.original_path());
     assert_eq!(result.stamp, stamp(&entry.original_path()));
     assert_eq!(names_in(&entry.dir), ["meta.json", "original.png"]);
-    // Auch beim Speichern eines Zuschnitts, der nicht mehr passt.
-    assert_eq!(save(&store, &saved, &edits).unwrap().edits, None);
+}
+
+/// Der Editor kennt noch den alten Zuschnitt, das Original ist schon kleiner.
+#[test]
+fn crop_dropped_while_saving_is_reported_by_the_next_output() {
+    let old_crop = crop(70, 60, 20, 20);
+    for (edits, left) in [
+        (old_crop.clone(), None),
+        (objects(old_crop.crop), Some(objects(None))),
+    ] {
+        let (_tmp, store, entry) = library();
+        let saved = save(&store, &entry, &edits).unwrap();
+        picture(50, 50, 200).save(entry.original_path()).unwrap();
+        assert_eq!(save(&store, &saved, &edits).unwrap().edits, left);
+
+        // Ein gescheitertes Speichern dazwischen verschluckt die Meldung nicht.
+        drop(store.announce(&entry.id));
+        let failed = output(&store, &saved);
+        assert!(matches!(failed, Err(OutputError::Unsaved(_))), "{failed:?}");
+        save(&store, &saved, &objects(None)).unwrap();
+        assert!(output(&store, &saved).unwrap().crop_dropped);
+        assert!(!output(&store, &saved).unwrap().crop_dropped);
+    }
+}
+
+/// `edits.json` ist schon weg, `edited.png` lässt sich nicht löschen.
+#[test]
+fn dropped_crop_is_reported_after_a_partial_removal() {
+    let (_tmp, store, entry) = library();
+    let saved = save(&store, &entry, &crop(70, 60, 20, 20)).unwrap();
+    picture(50, 50, 200).save(entry.original_path()).unwrap();
+    let edited = saved.shown_path();
+    fs::remove_file(&edited).unwrap();
+    fs::create_dir(&edited).unwrap();
+    assert!(output(&store, &saved).is_err());
+    assert!(!entry.dir.join(EDITS_FILE).exists());
+    fs::remove_dir(&edited).unwrap();
+
+    let result = output(&store, &saved).unwrap();
+    assert_eq!(result.path, entry.original_path());
+    assert!(result.crop_dropped);
+    assert!(!output(&store, &saved).unwrap().crop_dropped);
 }
 
 /// Alles auf einem Thread: Blockierte `output`, käme das Speichern nie an die Reihe.
@@ -445,12 +485,14 @@ fn unreadable_numbers_are_not_saved() {
 
 #[test]
 fn broken_and_newer_edits_are_reported_and_never_put_out() {
-    let (_tmp, store, entry) = library();
+    let (tmp, store, entry) = library();
     let saved = save(&store, &entry, &crop(5, 5, 20, 20)).unwrap();
     let path = entry.dir.join(EDITS_FILE);
     // Eine neuere Version darf auch sonst ganz anders aussehen.
     for (content, newer) in [("{", false), ("{}", false), (r#"{"version":2}"#, true)] {
         fs::write(&path, content).unwrap();
+        // Ohne das gescheiterte Speichern der vorigen Runde.
+        let store = Store::open(tmp.path().join("library")).unwrap();
         let loaded = store.load().unwrap();
         assert!(loaded.entries.is_empty());
         let [(dir, reason)] = &loaded.broken[..] else {
@@ -464,7 +506,13 @@ fn broken_and_newer_edits_are_reported_and_never_put_out() {
         }
         let result = output(&store, &saved);
         assert!(matches!(result, Err(OutputError::Io(_))), "{result:?}");
-        assert_eq!(fs::read(&path).unwrap(), content.as_bytes());
+        for edits in [objects(None), Edits::default()] {
+            assert!(save(&store, &saved, &edits).is_err());
+            let result = output(&store, &saved);
+            assert!(matches!(result, Err(OutputError::Unsaved(_))), "{result:?}");
+            assert_eq!(fs::read(&path).unwrap(), content.as_bytes());
+            assert_eq!(stamp(&saved.shown_path()), saved.stamp);
+        }
     }
 }
 

@@ -104,6 +104,8 @@ struct Slot {
     newest: Newest,
     /// Gehört zu `Newest::Pending`. Fällt er weg, endet das Warten.
     waking: Option<oneshot::Sender<()>>,
+    /// Ein Zuschnitt ist entfallen, und noch kein `Output` hat es gemeldet.
+    crop_dropped: bool,
     /// Wer ihn hält, darf die Dateien des Eintrags schreiben.
     writer: Arc<Mutex<()>>,
 }
@@ -130,6 +132,10 @@ impl Writes {
 
     pub(super) fn writer(&self, id: &str) -> Arc<Mutex<()>> {
         self.with(id, |slot| slot.writer.clone())
+    }
+
+    fn note_dropped_crop(&self, id: &str) {
+        self.with(id, |slot| slot.crop_dropped = true);
     }
 
     /// Nummer des neuesten Standes, sobald er gespeichert ist.
@@ -200,7 +206,8 @@ impl Store {
 
     /// Schreibt den Stand und löst das Ticket ein, im Hintergrund aufzurufen.
     /// Leere Edits entfernen beide Dateien. Ist schon ein neuerer Stand
-    /// gespeichert, bleibt der und kommt zurück.
+    /// gespeichert, bleibt der und kommt zurück. Eine defekte oder neuere
+    /// `edits.json` bleibt unangetastet, das Speichern scheitert dann.
     pub fn save_edits(
         &self,
         entry: &Entry,
@@ -216,7 +223,9 @@ impl Store {
         let result = if overtaken {
             read_saved(&entry.dir).map_err(|reason| broken(&entry.dir, reason))
         } else {
-            write(&entry.dir, edits, entry.meta.scale.into()).map(|(saved, _)| saved)
+            read_edits(&entry.dir)
+                .map_err(|reason| broken(&entry.dir, reason))
+                .and_then(|_| self.write(entry, edits))
         };
         ticket.result = result.as_ref().map(|_| ()).map_err(ToString::to_string);
         // Vor dem Ende der Sperre, sonst überschriebe ein älterer Stand diesen.
@@ -235,32 +244,37 @@ impl Store {
     /// der Stand auf der Platte, `entry` darf älter sein. Zeichnet und liest
     /// selbst, gehört also in den Hintergrund.
     pub async fn output(&self, entry: &Entry) -> Result<Output, OutputError> {
-        let mut crop_dropped = false;
         loop {
             let number = self.writes.settled(&entry.id).await?;
             let output = self.current_output(entry);
-            crop_dropped |= output.as_ref().is_ok_and(|output| output.crop_dropped);
-            // Inzwischen angekündigt: Das Ergebnis wäre schon veraltet.
-            if self.writes.with(&entry.id, |slot| slot.announced) == number {
+            let crop_dropped = self.writes.with(&entry.id, |slot| {
+                // Gemeldet ist es erst, wenn das Ergebnis wirklich hinausgeht.
+                (slot.announced == number)
+                    .then(|| output.is_ok() && std::mem::take(&mut slot.crop_dropped))
+            });
+            // Sonst wurde inzwischen ein neuer Stand angekündigt, dieser ist veraltet.
+            if let Some(crop_dropped) = crop_dropped {
+                let (path, stamp) = output?;
                 return Ok(Output {
+                    path,
+                    stamp,
                     crop_dropped,
-                    ..output?
                 });
             }
         }
     }
 
-    fn current_output(&self, entry: &Entry) -> Result<Output, StoreError> {
+    fn current_output(&self, entry: &Entry) -> Result<(PathBuf, Stamp), StoreError> {
         let dir = &entry.dir;
         let writer = self.writes.writer(&entry.id);
         let _writing = lock(&writer);
         let file = read_edits(dir).map_err(|reason| broken(dir, reason))?;
         let original = stamp(&dir.join(ORIGINAL_FILE))?;
-        let (saved, crop_dropped) = match file {
+        let saved = match file {
             None => {
                 let edits = None;
                 let stamp = original;
-                (Saved { edits, stamp }, false)
+                Saved { edits, stamp }
             }
             Some((edits, stamps)) => {
                 let edited = dir.join(EDITED_FILE);
@@ -272,9 +286,9 @@ impl Store {
                 if original == stamps.original && result == Some(stamps.result) {
                     let edits = Some(edits);
                     let stamp = stamps.result;
-                    (Saved { edits, stamp }, false)
+                    Saved { edits, stamp }
                 } else {
-                    write(dir, &edits, entry.meta.scale.into())?
+                    self.write(entry, &edits)?
                 }
             }
         };
@@ -282,11 +296,14 @@ impl Store {
             Some(_) => EDITED_FILE,
             None => ORIGINAL_FILE,
         };
-        Ok(Output {
-            path: dir.join(name),
-            stamp: saved.stamp,
-            crop_dropped,
-        })
+        Ok((dir.join(name), saved.stamp))
+    }
+
+    /// Schreibt den Stand. Entfällt dabei der Zuschnitt, meldet es das nächste
+    /// `Output`.
+    fn write(&self, entry: &Entry, edits: &Edits) -> Result<Saved, StoreError> {
+        let crop_dropped = || self.writes.note_dropped_crop(&entry.id);
+        write(&entry.dir, edits, entry.meta.scale.into(), crop_dropped)
     }
 }
 
@@ -345,23 +362,29 @@ fn broken(dir: &Path, reason: BrokenReason) -> StoreError {
     io_err(dir)(source)
 }
 
-/// Zeichnet `edits` auf das jetzige Original und schreibt beide Dateien. Der
-/// zweite Wert sagt, ob der Zuschnitt dabei entfiel.
+/// Zeichnet `edits` auf das jetzige Original und schreibt beide Dateien.
+/// Entfällt dabei der Zuschnitt, läuft `crop_dropped`, sobald es auf der Platte
+/// steht, auch wenn danach noch etwas scheitert.
 ///
 /// `edits.json` kommt zuletzt: Nach einem Absturz dazwischen passt der Stempel
 /// nicht, und das Ergebnis wird aus dem alten Stand neu erzeugt.
-fn write(dir: &Path, edits: &Edits, factor: f64) -> Result<(Saved, bool), StoreError> {
+fn write(
+    dir: &Path,
+    edits: &Edits,
+    factor: f64,
+    crop_dropped: impl FnOnce(),
+) -> Result<Saved, StoreError> {
     if edits.is_empty() {
-        return Ok((remove(dir)?, false));
+        return remove(dir, || ());
     }
     // JSON kennt weder NaN noch unendlich, der Eintrag wäre danach unlesbar.
     serde_json::from_slice::<Edits>(&serde_json::to_vec(edits)?)?;
 
     let (image, original) = read_original(dir)?;
     let mut edits = edits.clone();
-    let crop_dropped = !edits.clamp_crop(image.width(), image.height());
+    let fits = edits.clamp_crop(image.width(), image.height());
     if edits.is_empty() {
-        return Ok((remove(dir)?, crop_dropped));
+        return remove(dir, crop_dropped);
     }
     let image = draw::compose(&image, &edits, factor)
         .map_err(|err| StoreError::Render(format!("{err:#}")))?;
@@ -375,19 +398,25 @@ fn write(dir: &Path, edits: &Edits, factor: f64) -> Result<(Saved, bool), StoreE
         stamps: Stamps { original, result },
     };
     replace_file(&dir.join(EDITS_FILE), &serde_json::to_vec_pretty(&file)?)?;
-    let saved = Saved {
+    if !fits {
+        crop_dropped();
+    }
+    Ok(Saved {
         edits: Some(edits),
         stamp: result,
-    };
-    Ok((saved, crop_dropped))
+    })
 }
 
 /// `edits.json` geht zuerst: Ein übriges `edited.png` allein bedeutet nichts.
-fn remove(dir: &Path) -> Result<Saved, StoreError> {
-    for name in [EDITS_FILE, EDITED_FILE] {
+/// Danach läuft `edits_gone`.
+fn remove(dir: &Path, edits_gone: impl FnOnce()) -> Result<Saved, StoreError> {
+    let remove_file = |name| {
         let path = dir.join(name);
-        ignore_missing(fs::remove_file(&path)).map_err(io_err(&path))?;
-    }
+        ignore_missing(fs::remove_file(&path)).map_err(io_err(&path))
+    };
+    remove_file(EDITS_FILE)?;
+    edits_gone();
+    remove_file(EDITED_FILE)?;
     Ok(Saved {
         edits: None,
         stamp: stamp(&dir.join(ORIGINAL_FILE))?,
@@ -423,9 +452,7 @@ mod tests {
     use super::*;
     use crate::library::{CaptureMode, Meta, NewEntry};
 
-    /// Der neue Stand kommt, während `output` schon beim Lesen des alten ist.
-    #[test]
-    fn state_announced_during_the_output_still_counts() {
+    fn library() -> (tempfile::TempDir, Store, Entry) {
         let tmp = tempfile::tempdir().unwrap();
         let store = Store::open(tmp.path().to_path_buf()).unwrap();
         let meta = Meta {
@@ -442,6 +469,39 @@ mod tests {
         };
         let image = RgbaImage::new(30, 30);
         let entry = store.add(NewEntry { image, meta }).unwrap();
+        (tmp, store, entry)
+    }
+
+    /// Der Durchlauf in `output` hat den Zuschnitt entfernt, aber ein neuer Stand
+    /// kam dazwischen und scheiterte, oder niemand wartete mehr.
+    #[test]
+    fn crop_dropped_by_an_abandoned_output_is_still_reported() {
+        let (_tmp, store, entry) = library();
+        let (x, y, w, h) = (20, 20, 10, 10);
+        let edits = Edits {
+            crop: Some(PixelRect { x, y, w, h }),
+            objects: vec![],
+        };
+        let ticket = store.announce(&entry.id);
+        store.save_edits(&entry, &edits, ticket).unwrap();
+        let smaller = RgbaImage::new(15, 15);
+        smaller.save(entry.original_path()).unwrap();
+
+        store.current_output(&entry).unwrap();
+        drop(store.announce(&entry.id));
+        let failed = block_on(store.output(&entry));
+        assert!(matches!(failed, Err(OutputError::Unsaved(_))), "{failed:?}");
+
+        let ticket = store.announce(&entry.id);
+        store.save_edits(&entry, &Edits::default(), ticket).unwrap();
+        assert!(block_on(store.output(&entry)).unwrap().crop_dropped);
+        assert!(!block_on(store.output(&entry)).unwrap().crop_dropped);
+    }
+
+    /// Der neue Stand kommt, während `output` schon beim Lesen des alten ist.
+    #[test]
+    fn state_announced_during_the_output_still_counts() {
+        let (_tmp, store, entry) = library();
         let (x, y, w, h) = (0, 0, 12, 12);
         let edits = Edits {
             crop: Some(PixelRect { x, y, w, h }),
