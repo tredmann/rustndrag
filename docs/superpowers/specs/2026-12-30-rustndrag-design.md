@@ -1,6 +1,6 @@
 # Rustndrag: Design
 
-Stand: 2026-12-30. Status: vom Nutzer freigegeben, vor der Umsetzung des Plans.
+Stand: 2026-12-30. Status: vom Nutzer freigegeben. Etappe 1 ist bis auf die Weitergabe an den anderen Mac umgesetzt (2026-12-31).
 
 Kennzeichnung: **[N]** hat der Nutzer so gesagt oder gewählt. **[V]** ist ein Vorschlag aus dem Gespräch, dem nicht widersprochen wurde. **[E]** ist eine Entscheidung des Autors, die der Nutzer beim Lesen prüfen soll.
 
@@ -153,7 +153,7 @@ Ausgegeben wird immer der bearbeitete Stand.
 - **Menüleisten-Symbol** mit allen Aufnahmemodi. Optional läuft die App ganz ohne Dock-Symbol.
 - **Schwebendes Fenster:** eine Aufnahme als kleines Fenster über allen anderen, in Größe und Deckkraft verstellbar, optional in jedem Space.
 - **Start beim Login**, anfangs aus.
-- **Fenster schließen** beendet die App nicht, wenn Menüleisten-Symbol oder Hotkeys aktiv sind [E].
+- **Fenster schließen** beendet die App nicht, wenn Menüleisten-Symbol oder Hotkeys aktiv sind [E]. Genaueres unter „Entscheidungen aus Etappe 1“.
 
 ## Reihenfolge
 
@@ -165,6 +165,64 @@ Ausgegeben wird immer der bearbeitete Stand.
 | **3 Rest** | Ordner, Papierkorb, Liste, Gruppierung, Stapel-Umbenennen, Timer, letzte Auswahl, Rahmen, Skalierung, Teilen, Drucken, Menüleiste, schwebendes Fenster, Login-Start | die Liste oben vollständig ist |
 
 Bis Etappe 3 gibt es Löschen nur als Verschieben in den macOS-Papierkorb [E]. Jede Etappe bekommt einen eigenen Plan.
+
+## Entscheidungen aus Etappe 1
+
+Nachgetragen am 2026-12-31. Diese Entscheidungen fielen erst während der Umsetzung.
+
+**Aufnahme**
+
+- Bereichsaufnahmen enthalten nie den Mauszeiger [V]. Im Standbild läge er dort, wo er beim Auslösen stand, und störte fast immer.
+- Das Fenster unter dem Mauszeiger kommt nur in der Anzeige nach vorn [N]. Echte Fenster umzusortieren bräuchte die Berechtigung „Bedienungshilfen“, und auch im Original bleibt das Fenster nicht vorn. Sein Bild wird nach 50 ms Ruhe geladen, höchstens acht bleiben im Speicher [E].
+- Ein zweiter Auslöser während einer laufenden Aufnahme wird ignoriert [E], sonst lägen zwei Auswahlen übereinander.
+- Auch ein Rechtsklick, der Wechsel zu einer anderen App und ein getrennter oder in der Größe geänderter Monitor brechen die Auswahl ab [E]. Ohne Tastatur käme Esc nicht mehr an, und das Standbild läge ohne Ausweg über allem.
+- Ein Fenster, das beim Klick nicht mehr sichtbar ist, gilt als geschlossen und wird gemeldet [E]. Manche Apps behalten geschlossene Fenster im Hintergrund, deshalb trifft das auch gerade minimierte.
+- Wählbar sind nur normale Fenster ab 40 Punkten Kantenlänge, keine Menüs oder Paletten [E].
+- Kann die Auswahl nicht erscheinen, meldet die App das im Library-Fenster. Ein Abbruch durch den Nutzer bleibt still [E].
+- Der Retina-Faktor einer Fensteraufnahme ist der des Monitors, auf dem der größte Teil des Fensters liegt [E]. Aus der Bildgröße berechnet wäre er mit Schatten falsch.
+
+**Tastenkürzel**
+
+- Ein Kürzel braucht ⌘, ⌃ oder ⌥, denn ⇧ allein würde beim Tippen auslösen. Ausgenommen sind F1 bis F20 [E].
+- Es zählt die physische Taste, angezeigt wird das Zeichen der aktuellen Tastaturbelegung [E].
+- Dieselbe Kombination für zwei Modi wird abgelehnt, der erste behält sie [E].
+- Belegt eine andere App das Kürzel, kann Rustndrag das nur manchmal melden. macOS verrät es nicht immer.
+- Beim Festlegen sind die eigenen Kürzel ausgesetzt [E], damit eine schon vergebene Kombination keine Aufnahme startet.
+
+**Library und Ausgabe**
+
+- Löschen fragt auch bei mehreren Bildern nicht nach [V], weil alles im macOS-Papierkorb landet.
+- Verschoben wird ohne Umweg über den Finder [E]. Das spart eine weitere Berechtigung, dafür fehlt im Finder eventuell „Zurücklegen“. Die README beschreibt den Weg von Hand.
+- Die Größe der Vorschaubilder steht nur am Zoomregler, nicht in den Einstellungen [V].
+- ⌘C kopiert bei mehreren markierten Bildern nur das erste, die Statuszeile sagt das [E].
+- Ein nicht zu Ende gespeicherter Eintrag wird als defekt angezeigt und nie gelöscht [E].
+- Dateien zum Herausziehen bleiben im Cache liegen, weil die Ziel-App sie nach dem Loslassen noch lesen kann [E]. Aufgeräumt wird beim Start der App: alles, was älter als 24 Stunden ist oder zu einer gelöschten Aufnahme gehört.
+
+**Fenster schließen und Beenden**
+
+- Ohne aktives Tastenkürzel beendet das Schließen des letzten Fensters die App [E], weil sie sonst nur noch über das Dock erreichbar wäre. Ein Kürzel, das nicht angemeldet werden konnte, zählt nicht. Eine laufende Aufnahme wird vorher zu Ende gebracht.
+- Beenden wartet bis zu 10 Sekunden auf laufendes Speichern [E]. Geht etwas schief, bleibt die App offen und nennt den Grund, erneutes Beenden schließt sie.
+
+**Einstellungen**
+
+- Sie liegen unter `~/Library/Application Support/Rustndrag/settings.json` und wirken sofort [E].
+- Der Namensanfang darf nicht leer sein, die Nummer hat 1 bis 6 Mindeststellen [E].
+- Eine defekte Einstellungsdatei wird gesichert und gemeldet. Lässt sie sich nicht lesen oder sichern, wird sie nicht überschrieben [E].
+- `RUSTNDRAG_LIBRARY` legt Library, Einstellungen und Cache in einen anderen Ordner, damit Versuche die echte Library nicht berühren [E].
+
+**Bauen und Signieren**
+
+- Das lokale Zertifikat heißt „Rustndrag Dev“ und liegt im Anmelde-Schlüsselbund [N]. Die Erlaubnis zur Bildschirmaufnahme bleibt damit nach jedem Bauen bestehen.
+- Kein Skript wählt selbst eine Identität. Zertifikate der Firma des Nutzers werden am Namen und am eingetragenen Inhaber erkannt und abgelehnt [E].
+- Die Grafikprogramme (Shader) werden beim Start übersetzt [E], weil das Metal-Werkzeug auf dem Entwicklungs-Mac fehlt. Der Start dauert dadurch etwas länger.
+- Die Weitergabe mit Developer ID und Notarisierung ruht bis auf Weiteres [N].
+
+**Bewusst offen**
+
+- Mehrere Monitore, die Zeit bis zum Standbild und das Verhalten bei entzogener Berechtigung sind in der echten App noch nicht geprüft.
+- Eine geänderte Anordnung der Monitore während der Auswahl wird nicht erkannt.
+- Es gibt keine Logdatei. Technische Ursachen gehen nur auf die Standardfehlerausgabe.
+- Zwei gleichzeitig laufende Instanzen auf derselben Library sind nicht abgesichert, und das Herausziehen sehr vieler Bilder kann haken.
 
 ## Prüfung
 
