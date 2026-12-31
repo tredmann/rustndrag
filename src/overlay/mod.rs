@@ -24,7 +24,7 @@ use gpui::{
 };
 use image::{Frame, RgbaImage};
 
-use crate::capture::{Frozen, FrozenDisplay, Selection};
+use crate::capture::{CaptureError, Frozen, FrozenDisplay, Selection};
 use crate::platform;
 use crate::settings::Settings;
 
@@ -39,10 +39,10 @@ use view::{OverlayView, to_point};
 const ACTIVATION_GRACE: Duration = Duration::from_millis(100);
 
 /// Zeigt das Standbild und wartet auf die Auswahl. Der Task endet immer: mit
-/// einer Auswahl oder mit `Cancelled` bei Esc, Rechtsklick, getrenntem oder in der
-/// Größe geändertem Monitor, Wechsel zu einer anderen App, von außen
-/// geschlossenem Fenster und jedem Fehler beim Öffnen. Wird er
-/// verworfen, schließen die Fenster ebenfalls.
+/// einer Auswahl, mit `Cancelled` bei Esc, Rechtsklick, getrenntem oder in der
+/// Größe geändertem Monitor, Wechsel zu einer anderen App und von außen
+/// geschlossenem Fenster, oder mit einem Fehler, wenn sich die Auswahl nicht
+/// öffnen ließ. Wird er verworfen, schließen die Fenster ebenfalls.
 ///
 /// `previews` liefert im Fenstermodus das Bild des Fensters unter dem Mauszeiger,
 /// das dann vollständig vorn erscheint. Es ist nur Anzeige: Langsame oder
@@ -53,14 +53,14 @@ pub fn run_overlay(
     settings: &Settings,
     previews: PreviewLoader,
     cx: &mut App,
-) -> Task<(Frozen, Selection)> {
+) -> Task<(Frozen, Result<Selection, CaptureError>)> {
     if frozen.displays.is_empty() {
-        return Task::ready((frozen, Selection::Cancelled));
+        let err = CaptureError::Overlay("das Standbild hat keinen Monitor".into());
+        return Task::ready((frozen, Err(err)));
     }
     for shown in &frozen.displays {
         if let Err(err) = find_display(shown.info.id, cx) {
-            eprintln!("Auswahl abgebrochen: {err}");
-            return Task::ready((frozen, Selection::Cancelled));
+            return Task::ready((frozen, Err(err)));
         }
     }
 
@@ -87,8 +87,9 @@ pub fn run_overlay(
         .detach();
     cx.spawn(async move |_| {
         let selection = result_rx.await.unwrap_or_else(|_| {
-            eprintln!("Auswahl abgebrochen: die Overlay-Aufgabe endete ohne Ergebnis");
-            Selection::Cancelled
+            Err(CaptureError::Overlay(
+                "die Overlay-Aufgabe endete ohne Ergebnis".into(),
+            ))
         });
         (frozen, selection)
     })
@@ -248,7 +249,7 @@ fn activation_changed(session: &Rc<Session>, active: bool, cx: &App) {
 async fn drive(
     overlay: Overlay,
     outcome: oneshot::Receiver<Selection>,
-    mut result: oneshot::Sender<Selection>,
+    mut result: oneshot::Sender<Result<Selection, CaptureError>>,
     cx: &mut AsyncApp,
 ) {
     let selection = {
@@ -260,12 +261,9 @@ async fn drive(
             }
         };
         match select(pin!(ended), pin!(open_windows(&overlay, cx))).await {
-            Either::Left((selection, _)) => selection,
-            Either::Right((Ok(()), ended)) => ended.await,
-            Either::Right((Err(err), _)) => {
-                eprintln!("Auswahl abgebrochen: {err}");
-                Selection::Cancelled
-            }
+            Either::Left((selection, _)) => Ok(selection),
+            Either::Right((Ok(()), ended)) => Ok(ended.await),
+            Either::Right((Err(err), _)) => Err(err),
         }
     };
     close_windows(&overlay.session, &overlay.previews, cx);
@@ -273,7 +271,7 @@ async fn drive(
     result.send(selection).ok();
 }
 
-async fn open_windows(overlay: &Overlay, cx: &AsyncApp) -> Result<(), String> {
+async fn open_windows(overlay: &Overlay, cx: &AsyncApp) -> Result<(), CaptureError> {
     // Alle Umwandlungen zugleich, abseits des Haupt-Threads.
     let images: Vec<Task<Arc<RenderImage>>> = overlay
         .displays
@@ -299,11 +297,13 @@ async fn open_windows(overlay: &Overlay, cx: &AsyncApp) -> Result<(), String> {
         let opening = cx.update(|cx| {
             // Ohne diese Prüfung fiele GPUI still auf den Hauptmonitor zurück.
             let options = window_options(find_display(id, cx)?.as_ref());
-            Ok::<_, String>(cx.open_window(options, move |window, cx| build(view, window, cx)))
+            Ok::<_, CaptureError>(
+                cx.open_window(options, move |window, cx| build(view, window, cx)),
+            )
         })?;
-        let window = opening
-            .await
-            .map_err(|err| format!("Fenster auf Monitor {id} nicht geöffnet: {err:#}"))?;
+        let window = opening.await.map_err(|err| {
+            CaptureError::Overlay(format!("Fenster auf Monitor {id} nicht geöffnet: {err:#}"))
+        })?;
         show(window.into(), id, cx);
     }
     Ok(())
@@ -414,9 +414,9 @@ fn release_images(root: AnyView, previews: &[Arc<RenderImage>], window: &mut Win
     }
 }
 
-fn find_display(id: u32, cx: &App) -> Result<Rc<dyn PlatformDisplay>, String> {
+fn find_display(id: u32, cx: &App) -> Result<Rc<dyn PlatformDisplay>, CaptureError> {
     cx.find_display(DisplayId::new(u64::from(id)))
-        .ok_or_else(|| format!("Monitor {id} ist nicht mehr angeschlossen"))
+        .ok_or(CaptureError::DisplayGone)
 }
 
 /// GPUI erwartet BGRA, Aufnahmen sind RGBA.
@@ -438,7 +438,7 @@ mod tests {
     use image::Rgba;
 
     use super::*;
-    use crate::capture::{CaptureError, DisplayInfo, WindowInfo};
+    use crate::capture::{DisplayInfo, WindowInfo};
     use crate::geometry::RectF;
 
     /// Der Monitor, den die GPUI-Testplattform von sich aus hat.
@@ -483,7 +483,9 @@ mod tests {
         Frozen { displays, windows }
     }
 
-    fn start(ids: &[u32], mode: OverlayMode, cx: &mut TestAppContext) -> Task<(Frozen, Selection)> {
+    type Outcome = (Frozen, Result<Selection, CaptureError>);
+
+    fn start(ids: &[u32], mode: OverlayMode, cx: &mut TestAppContext) -> Task<Outcome> {
         let frozen = frozen(ids);
         let task =
             cx.update(|cx| run_overlay(frozen, mode, &Settings::default(), no_previews(), cx));
@@ -492,7 +494,7 @@ mod tests {
     }
 
     /// Zwei Monitore, zwei offene Overlays.
-    fn start_two(mode: OverlayMode, cx: &mut TestAppContext) -> Task<(Frozen, Selection)> {
+    fn start_two(mode: OverlayMode, cx: &mut TestAppContext) -> Task<Outcome> {
         cx.simulate_display_added(DisplayId::new(u64::from(SECOND)), None);
         let task = start(&[FIRST, SECOND], mode, cx);
         assert_eq!(cx.windows().len(), 2);
@@ -500,11 +502,14 @@ mod tests {
     }
 
     /// Das Ergebnis, das jetzt vorliegen muss. Prüft auch, dass nichts offen blieb.
-    fn finished(task: Task<(Frozen, Selection)>, cx: &mut TestAppContext) -> Selection {
+    fn finished(task: Task<Outcome>, cx: &mut TestAppContext) -> Selection {
+        ended(task, cx).unwrap()
+    }
+
+    fn ended(task: Task<Outcome>, cx: &mut TestAppContext) -> Result<Selection, CaptureError> {
         cx.run_until_parked();
         assert_eq!(cx.windows().len(), 0, "ein Overlay ist noch offen");
-        let (_, selection) = task.now_or_never().expect("der Task hängt");
-        selection
+        task.now_or_never().expect("der Task hängt").1
     }
 
     fn at(x: f32, y: f32) -> Point<Pixels> {
@@ -723,7 +728,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn no_displays_resolves_at_once(cx: &mut TestAppContext) {
+    fn no_displays_fails_at_once(cx: &mut TestAppContext) {
         let task = cx.update(|cx| {
             run_overlay(
                 frozen(&[]),
@@ -733,19 +738,26 @@ mod tests {
                 cx,
             )
         });
-        let (_, selection) = task.now_or_never().expect("nicht sofort fertig");
-        assert_eq!(selection, Selection::Cancelled);
+        let (_, result) = task.now_or_never().expect("nicht sofort fertig");
+        assert!(
+            matches!(result, Err(CaptureError::Overlay(_))),
+            "{result:?}"
+        );
     }
 
     #[gpui::test]
-    fn unknown_display_cancels(cx: &mut TestAppContext) {
+    fn unknown_display_is_a_failure(cx: &mut TestAppContext) {
         let task = start(&[FIRST, GONE], OverlayMode::Region, cx);
-        assert_eq!(finished(task, cx), Selection::Cancelled);
+        let result = ended(task, cx);
+        assert!(
+            matches!(result, Err(CaptureError::DisplayGone)),
+            "{result:?}"
+        );
     }
 
     /// Das zweite Fenster lässt sich nicht öffnen, das erste ist schon da.
     #[gpui::test]
-    fn failed_window_closes_those_already_open(cx: &mut TestAppContext) {
+    fn failed_window_closes_those_already_open_and_is_a_failure(cx: &mut TestAppContext) {
         let (session, outcome) = Session::new();
         let (result_tx, result_rx) = oneshot::channel();
         let closed = Rc::new(Cell::new(0));
@@ -771,7 +783,11 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(closed.get(), 1, "das erste Fenster war nie offen");
         assert_eq!(cx.windows().len(), 0);
-        assert_eq!(result_rx.now_or_never(), Some(Ok(Selection::Cancelled)));
+        let result = result_rx.now_or_never().unwrap().unwrap();
+        assert!(
+            matches!(result, Err(CaptureError::DisplayGone)),
+            "{result:?}"
+        );
     }
 
     #[gpui::test]
@@ -847,7 +863,7 @@ mod tests {
 
     /// Ein Overlay im Fenstermodus auf dem ersten Monitor.
     struct Hovering {
-        task: Task<(Frozen, Selection)>,
+        task: Task<Outcome>,
         loader: FakeLoader,
         window: VisualTestContext,
     }

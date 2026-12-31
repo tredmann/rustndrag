@@ -66,6 +66,8 @@ pub enum CaptureError {
     WindowGone,
     #[error("Aufnahme fehlgeschlagen: {0}")]
     System(String),
+    #[error("Die Auswahl ließ sich nicht öffnen: {0}")]
+    Overlay(String),
     #[error(transparent)]
     Store(#[from] StoreError),
 }

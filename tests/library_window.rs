@@ -4,8 +4,8 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Local, TimeZone};
@@ -26,7 +26,7 @@ struct FakeBackend {
     permission: AtomicBool,
     requested: AtomicUsize,
     /// Monitore; nur der erste lässt sich aufnehmen.
-    displays: Vec<DisplayInfo>,
+    displays: Mutex<Vec<DisplayInfo>>,
 }
 
 impl CaptureBackend for FakeBackend {
@@ -37,13 +37,13 @@ impl CaptureBackend for FakeBackend {
         self.requested.fetch_add(1, Ordering::SeqCst);
     }
     fn displays(&self) -> Result<Vec<DisplayInfo>, CaptureError> {
-        Ok(self.displays.clone())
+        Ok(self.displays.lock().unwrap().clone())
     }
     fn display_under_cursor(&self) -> Result<u32, CaptureError> {
-        Ok(self.displays[0].id)
+        Ok(self.displays.lock().unwrap()[0].id)
     }
     fn capture_display(&self, id: u32, _: bool) -> Result<RgbaImage, CaptureError> {
-        if id != self.displays[0].id {
+        if id != self.displays.lock().unwrap()[0].id {
             return Err(CaptureError::DisplayGone);
         }
         Ok(RgbaImage::new(1920, 1080))
@@ -103,11 +103,11 @@ fn start_in(dir: TempDir, names: &[&str], settings: Settings, cx: &mut TestAppCo
     let backend = Arc::new(FakeBackend {
         permission: AtomicBool::new(true),
         requested: AtomicUsize::new(0),
-        displays: if settings.all_displays {
+        displays: Mutex::new(if settings.all_displays {
             vec![display(1), display(2)]
         } else {
             vec![display(1)]
-        },
+        }),
     });
     cx.update(|cx| {
         gpui_component::init(cx);
@@ -275,6 +275,33 @@ fn failed_capture_is_reported_and_allows_the_next(cx: &mut TestAppContext) {
 
     capture(CaptureMode::Screen, cx);
     assert_eq!(names_on_disk(&app), ["screenshot_1"]);
+}
+
+/// GPUI kennt den Monitor nicht, den das Standbild zeigt.
+#[gpui::test]
+fn overlay_that_cannot_open_is_reported_and_allows_the_next(cx: &mut TestAppContext) {
+    let app = start(&[], cx);
+    let set_display = |id| app.backend.displays.lock().unwrap()[0].id = id;
+    for mode in [CaptureMode::Region, CaptureMode::Window] {
+        set_display(9);
+        capture(mode, cx);
+        assert_eq!(
+            errors(cx),
+            ["Aufnahme fehlgeschlagen: Der Monitor ist nicht mehr vorhanden"]
+        );
+        let library = only_window(cx);
+        cx.update(|cx| AppState::model(cx).update(cx, |model, cx| model.clear_errors(cx)));
+
+        set_display(1);
+        capture(mode, cx);
+        assert_eq!(cx.windows().len(), 2, "die Aufnahme läuft noch immer");
+        let overlay = *cx.windows().last().unwrap();
+        cx.simulate_keystrokes(overlay, "escape");
+        cx.run_until_parked();
+        assert_eq!(cx.windows(), [library]);
+        assert_eq!(errors(cx), [""; 0], "Esc ist kein Fehler");
+    }
+    assert_eq!(names_on_disk(&app), [""; 0]);
 }
 
 #[gpui::test]
@@ -878,7 +905,7 @@ fn failed_load_removes_no_cached_copies(cx: &mut TestAppContext) {
     let backend = Arc::new(FakeBackend {
         permission: AtomicBool::new(true),
         requested: AtomicUsize::new(0),
-        displays: Vec::new(),
+        displays: Mutex::default(),
     });
     cx.update(|cx| {
         gpui_component::init(cx);

@@ -99,12 +99,7 @@ async fn run(
     let trigger = Instant::now();
     let frozen = match generated {
         Some(frozen) => frozen,
-        None => {
-            let settings = settings.clone();
-            cx.background_executor()
-                .spawn(async move { capture(&settings) })
-                .await?
-        }
+        None => cx.background_executor().spawn(async { capture() }).await?,
     };
     println!("Standbild fertig: {} ms", trigger.elapsed().as_millis());
 
@@ -116,7 +111,8 @@ async fn run(
         .background_executor()
         .timer(seconds.unwrap_or(2 * TIME_LIMIT));
     match select(task, end).await {
-        Either::Left(((_, selection), _)) => println!("Auswahl: {selection:?}"),
+        Either::Left(((_, Ok(selection)), _)) => println!("Auswahl: {selection:?}"),
+        Either::Left(((_, Err(err)), _)) => eprintln!("{err}"),
         Either::Right(((), task)) => {
             cx.update(report_placement);
             // Verworfen schließt das Overlay seine Fenster selbst, kurz darauf.
@@ -172,11 +168,11 @@ async fn report_first_frame(trigger: Instant, cx: &AsyncApp) {
 }
 
 /// Echtes Standbild. Die Ablage liegt in einem temporären Ordner und bleibt leer.
-fn capture(settings: &Settings) -> Result<Frozen, String> {
+fn capture() -> Result<Frozen, String> {
     let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
     let store = Store::open(folder.path().to_path_buf()).map_err(|e| e.to_string())?;
     CaptureFlow::new(Arc::new(MacBackend::new()), store)
-        .begin(settings)
+        .begin()
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Es läuft schon eine Aufnahme".into())
 }

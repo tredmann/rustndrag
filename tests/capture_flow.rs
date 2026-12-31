@@ -1,3 +1,5 @@
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -161,10 +163,7 @@ impl Fixture {
         entries
     }
     fn begin(&self) -> Frozen {
-        self.flow
-            .begin(&self.settings)
-            .unwrap()
-            .expect("begin lief schon")
+        self.flow.begin().unwrap().expect("begin lief schon")
     }
 }
 
@@ -175,7 +174,7 @@ fn missing_permission_stores_nothing() {
     let f = fixture(backend);
 
     assert!(matches!(
-        f.flow.begin(&f.settings),
+        f.flow.begin(),
         Err(CaptureError::PermissionMissing)
     ));
     assert!(matches!(
@@ -277,14 +276,14 @@ fn second_begin_is_ignored() {
     let f = fixture(backend);
 
     let first = f.begin();
-    assert!(f.flow.begin(&f.settings).unwrap().is_none());
+    assert!(f.flow.begin().unwrap().is_none());
 
     // Nach Abbruch geht es wieder.
     f.flow
         .finish(first, Selection::Cancelled, &f.settings)
         .unwrap();
     let second = f.begin();
-    assert!(f.flow.begin(&f.settings).unwrap().is_none());
+    assert!(f.flow.begin().unwrap().is_none());
 
     // Auch nach einem Fehler in finish.
     assert!(
@@ -293,7 +292,7 @@ fn second_begin_is_ignored() {
             .is_err()
     );
     let third = f.begin();
-    assert!(f.flow.begin(&f.settings).unwrap().is_none());
+    assert!(f.flow.begin().unwrap().is_none());
 
     // Und nach einer normalen Aufnahme.
     let sel = Selection::Region {
@@ -301,7 +300,7 @@ fn second_begin_is_ignored() {
         rect: rect(0., 0., 20., 20.),
     };
     f.flow.finish(third, sel, &f.settings).unwrap().unwrap();
-    assert!(f.flow.begin(&f.settings).unwrap().is_some());
+    assert!(f.flow.begin().unwrap().is_some());
 }
 
 #[test]
@@ -365,13 +364,10 @@ fn region_on_second_display_uses_its_image_and_global_position() {
 fn begin_releases_flag_when_backend_fails() {
     let f = fixture(FakeBackend::retina());
     f.backend.fail_displays.store(true, Ordering::SeqCst);
-    assert!(matches!(
-        f.flow.begin(&f.settings),
-        Err(CaptureError::System(_))
-    ));
+    assert!(matches!(f.flow.begin(), Err(CaptureError::System(_))));
 
     f.backend.fail_displays.store(false, Ordering::SeqCst);
-    assert!(f.flow.begin(&f.settings).unwrap().is_some());
+    assert!(f.flow.begin().unwrap().is_some());
 }
 
 #[test]
@@ -385,7 +381,7 @@ fn capture_screens_is_ignored_while_a_capture_runs() {
     assert!(f.entries().is_empty());
 
     // Das Flag gehört weiter dem laufenden begin.
-    assert!(f.flow.begin(&f.settings).unwrap().is_none());
+    assert!(f.flow.begin().unwrap().is_none());
     f.flow
         .finish(frozen, Selection::Cancelled, &f.settings)
         .unwrap();
@@ -408,7 +404,7 @@ fn window_capture_checks_permission_again_in_finish() {
     assert_eq!(f.backend.calls(), calls);
     assert!(f.entries().is_empty());
     f.backend.permission.store(true, Ordering::SeqCst);
-    assert!(f.flow.begin(&f.settings).unwrap().is_some());
+    assert!(f.flow.begin().unwrap().is_some());
 }
 
 #[test]
@@ -487,8 +483,38 @@ fn cursor_and_shadow_settings_reach_the_backend() {
     f.flow
         .finish(frozen, Selection::Window(win), &f.settings)
         .unwrap();
-    assert_eq!(*f.backend.shown_cursor.lock().unwrap(), vec![true]);
+    f.flow.capture_screens(&f.settings).unwrap();
+    // Das Standbild ist immer ohne Mauszeiger, sonst stünde er im Bereich dort,
+    // wo er beim Auslösen war.
+    assert_eq!(*f.backend.shown_cursor.lock().unwrap(), vec![false, true]);
     assert_eq!(*f.backend.window_flags.lock().unwrap(), vec![(true, false)]);
+}
+
+/// Die Library lässt sich nicht auflisten, neue Ordner entstehen aber noch.
+#[test]
+fn capture_is_saved_even_if_the_names_are_unknown() {
+    let f = fixture(FakeBackend::retina());
+    f.flow.capture_screens(&f.settings).unwrap();
+    let root = f._dir.path().join("library");
+    let mode = |mode| fs::set_permissions(&root, fs::Permissions::from_mode(mode)).unwrap();
+
+    let frozen = f.begin();
+    mode(0o300);
+    assert!(
+        f.store.load().is_err(),
+        "der Test braucht eine Library ohne Leserecht"
+    );
+    let sel = Selection::Region {
+        display: 1,
+        rect: rect(0., 0., 20., 20.),
+    };
+    let region = f.flow.finish(frozen, sel, &f.settings);
+    let screens = f.flow.capture_screens(&f.settings);
+    mode(0o755);
+
+    assert_eq!(region.unwrap().unwrap().meta.name, "screenshot_1");
+    assert_eq!(screens.unwrap()[0].meta.name, "screenshot_1");
+    assert_eq!(f.entries().len(), 3);
 }
 
 #[test]

@@ -41,12 +41,16 @@ pub const CANCEL: &str = "Abbrechen";
 pub const QUITTING: &str = "Wird beendet…";
 pub const QUIT_AFTER_FAILURE: &str = "Rustndrag ist noch offen, weil etwas nicht geklappt hat. Noch einmal beenden schließt die App.";
 
+pub const OVERLAY_NOT_OPENED: &str =
+    "Aufnahme fehlgeschlagen: Die Auswahl konnte nicht geöffnet werden";
+
 pub const DRAG_TIMEOUT: &str =
     "Herausziehen fehlgeschlagen: Die Dateien waren nicht rechtzeitig bereit.";
 
 pub const SETTINGS: &str = "Einstellungen";
 pub const SETTINGS_CAPTURE: &str = "Aufnahme";
 pub const SHOW_CURSOR: &str = "Mauszeiger mit aufnehmen";
+pub const SHOW_CURSOR_HINT: &str = "Gilt für „Bildschirm“ und „Fenster“, nicht für „Bereich“.";
 pub const WINDOW_SHADOW: &str = "Fensterschatten mit aufnehmen";
 pub const WINDOW_SHADOW_HINT: &str = "Gilt für die Aufnahme einzelner Fenster.";
 pub const DIM: &str = "Bildschirm bei der Auswahl abdunkeln";
@@ -123,6 +127,7 @@ pub fn capture_failed(err: &CaptureError) -> String {
             store_error(err)
         ),
         CaptureError::System(cause) => format!("Aufnahme fehlgeschlagen: {cause}"),
+        CaptureError::Overlay(_) => OVERLAY_NOT_OPENED.to_string(),
         err => format!("Aufnahme fehlgeschlagen: {err}"),
     }
 }

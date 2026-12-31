@@ -72,7 +72,7 @@ Am wichtigsten sind dem Nutzer [N]:
 
 **Letzte Auswahl** nimmt denselben Bereich sofort neu auf. Gibt es den Monitor oder das Fenster nicht mehr, startet die normale Auswahl.
 
-**Optionen:** Mauszeiger im Bild (an), Fensterschatten (aus), Auslöseton (aus), Abdunkeln (an), Fadenkreuz (an). Die Vorgaben entsprechen SnapNDrag.
+**Optionen:** Mauszeiger im Bild (an), Fensterschatten (aus), Auslöseton (aus), Abdunkeln (an), Fadenkreuz (an). Die Vorgaben entsprechen SnapNDrag. Der Mauszeiger erscheint nur in Bildschirm- und Fensteraufnahmen, das Standbild für die Auswahl und damit jede Bereichsaufnahme ist immer ohne ihn.
 
 **Hotkeys** wirken systemweit, sind für jeden Modus frei belegbar und anfangs aus, wie im Original.
 

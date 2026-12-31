@@ -480,8 +480,8 @@ impl AppState {
 }
 
 /// Nach einem erfolgreichen `begin` führt hier jeder Weg zu `finish`:
-/// `run_overlay` endet immer, bei Fehlern mit `Cancelled`, und wird die App
-/// beendet, zählt die Auswahl als abgebrochen.
+/// `run_overlay` endet immer. Lässt sich die Auswahl nicht öffnen oder wird die
+/// App beendet, zählt sie dort als abgebrochen, der Fehler kommt danach zurück.
 async fn capture(
     flow: Arc<CaptureFlow>,
     mode: CaptureMode,
@@ -501,15 +501,15 @@ async fn capture(
     };
     let begun = cx
         .background_spawn({
-            let (flow, settings) = (flow.clone(), settings.clone());
-            async move { flow.begin(&settings) }
+            let flow = flow.clone();
+            async move { flow.begin() }
         })
         .await?;
     let Some(frozen) = begun else {
         return Ok(Vec::new());
     };
     let (frozen, selection) = if job.is_cancelled() {
-        (frozen, Selection::Cancelled)
+        (frozen, Ok(Selection::Cancelled))
     } else {
         let overlay = cx.update(|cx| run_overlay(frozen, overlay_mode, &settings, previews, cx));
         match select(overlay, pin!(job.cancelled())).await {
@@ -522,13 +522,20 @@ async fn capture(
                     displays: Vec::new(),
                     windows: Vec::new(),
                 };
-                (frozen, Selection::Cancelled)
+                (frozen, Ok(Selection::Cancelled))
             }
         }
+    };
+    let (selection, failure) = match selection {
+        Ok(selection) => (selection, None),
+        Err(err) => (Selection::Cancelled, Some(err)),
     };
     let entry = cx
         .background_spawn(async move { flow.finish(frozen, selection, &settings) })
         .await?;
+    if let Some(err) = failure {
+        return Err(err);
+    }
     Ok(entry.into_iter().collect())
 }
 

@@ -83,8 +83,10 @@ impl CaptureFlow {
     }
 
     /// Holt das Standbild aller Monitore. `Ok(None)`, wenn schon eine Aufnahme läuft.
+    /// Es ist immer ohne Mauszeiger: Der stünde sonst im Bereich dort, wo er beim
+    /// Auslösen war.
     /// Bei `Ok(Some(_))` bleibt die Aufnahme "laufend", bis `finish` aufgerufen wird.
-    pub fn begin(&self, settings: &Settings) -> Result<Option<Frozen>, CaptureError> {
+    pub fn begin(&self) -> Result<Option<Frozen>, CaptureError> {
         let Some(guard) = RunGuard::acquire(&self.running) else {
             return Ok(None);
         };
@@ -92,9 +94,7 @@ impl CaptureFlow {
         let taken_at = Local::now();
         let mut displays = Vec::new();
         for info in self.backend.displays()? {
-            let image = self
-                .backend
-                .capture_display(info.id, settings.show_cursor)?;
+            let image = self.backend.capture_display(info.id, false)?;
             displays.push(FrozenDisplay {
                 info,
                 image: Arc::new(image),
@@ -142,7 +142,7 @@ impl CaptureFlow {
                 }
             }
         };
-        let mut entries = self.store.load()?.entries;
+        let mut entries = self.known_entries();
         Ok(Some(self.store_shot(shot, settings, &mut entries)?))
     }
 
@@ -164,7 +164,7 @@ impl CaptureFlow {
                     .ok_or(CaptureError::DisplayGone)?,
             ]
         };
-        let mut entries = self.store.load()?.entries;
+        let mut entries = self.known_entries();
         let mut created = Vec::new();
         for info in targets {
             let image = self
@@ -188,6 +188,19 @@ impl CaptureFlow {
             Ok(())
         } else {
             Err(CaptureError::PermissionMissing)
+        }
+    }
+
+    /// Die vorhandenen Einträge, nur für den nächsten Namen. Lassen sie sich nicht
+    /// lesen, beginnt die Zählung von vorn: Ein doppelter Name ist besser als eine
+    /// verlorene Aufnahme.
+    fn known_entries(&self) -> Vec<Entry> {
+        match self.store.load() {
+            Ok(loaded) => loaded.entries,
+            Err(err) => {
+                eprintln!("Vorhandene Namen unbekannt, die Zählung beginnt neu: {err}");
+                Vec::new()
+            }
         }
     }
 

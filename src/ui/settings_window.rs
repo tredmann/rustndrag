@@ -214,7 +214,7 @@ impl SettingsWindow {
             .child(toggle(
                 "show-cursor",
                 strings::SHOW_CURSOR,
-                None,
+                Some(strings::SHOW_CURSOR_HINT),
                 settings.show_cursor,
                 |s, on| s.show_cursor = on,
             ))
