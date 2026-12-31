@@ -78,6 +78,7 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - Enter macht eine neue Zeile. Ein Klick daneben, Esc oder ein anderes Werkzeug beendet die Eingabe und behält den Text. Umgebrochen wird nicht von selbst [E].
 - Doppelklick auf einen Text ändert ihn. Ein leerer Text verschwindet [E].
 - Schrift ist die Systemschrift, halbfett. Umlaute, Akzente über Tottasten und Emoji aus der macOS-Palette müssen funktionieren [E].
+- Ein Tabulator, etwa aus eingefügtem Text, erscheint so breit wie ein Leerzeichen. CoreText kennt Tabstopps nur bis 336 Pixel, dahinter hätte er keine Breite [E].
 
 **Eigenschaften**
 
