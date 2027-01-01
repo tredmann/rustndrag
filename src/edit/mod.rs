@@ -7,7 +7,7 @@ pub mod text;
 
 pub use geometry::*;
 pub use history::History;
-pub use text::{Measure, TextEdit};
+pub use text::{Measure, Target, TextEdit};
 
 use serde::{Deserialize, Serialize};
 

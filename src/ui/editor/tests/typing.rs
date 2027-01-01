@@ -1,7 +1,9 @@
 //! Texteingabe. Bei 100 % und Faktor 2 ist die Schrift mit 20 Punkten 40 Bildpixel
 //! groß, eine Zeile 20 bis 30 Fensterpunkte hoch.
 
-use gpui::{ClipboardItem, EntityInputHandler as _, KeyDownEvent, Keystroke};
+use std::slice;
+
+use gpui::{ClipboardItem, EntityInputHandler as _};
 
 use super::tools::{Bench, LEFT, bench, text};
 use super::*;
@@ -170,18 +172,209 @@ fn editing_keys_go_to_the_text(cx: &mut TestAppContext) {
     assert_eq!(bench.state(), (Tool::Text, None));
 }
 
+#[gpui::test]
+fn far_keys_move_select_and_delete_in_the_text(cx: &mut TestAppContext) {
+    let start = vec![text(10., 200., "bleibt")];
+    let mut bench = bench(start.clone(), cx);
+    bench.start_text((60., 60.), "eins zwei\ndrei vier");
+    let view = bench.place((0., 0.));
+    let cases = [
+        ("cmd-left", "eins zwei\n|drei vier"),
+        ("cmd-right", "eins zwei\ndrei vier|"),
+        ("home", "eins zwei\n|drei vier"),
+        ("shift-end", "eins zwei\n[drei vier]"),
+        ("cmd-up", "|eins zwei\ndrei vier"),
+        ("alt-right", "eins| zwei\ndrei vier"),
+        ("alt-shift-right", "eins[ zwei]\ndrei vier"),
+        ("alt-shift-left", "eins[ ]zwei\ndrei vier"),
+        ("cmd-shift-right", "eins[ zwei]\ndrei vier"),
+        ("cmd-shift-left", "[eins] zwei\ndrei vier"),
+        ("cmd-shift-down", "eins[ zwei\ndrei vier]"),
+        ("cmd-shift-up", "[eins] zwei\ndrei vier"),
+        ("end", "eins zwei|\ndrei vier"),
+        ("shift-home", "[eins zwei]\ndrei vier"),
+        ("cmd-down", "eins zwei\ndrei vier|"),
+        ("alt-left", "eins zwei\ndrei |vier"),
+        ("alt-backspace", "eins zwei\n|vier"),
+        ("alt-delete", "eins zwei\n|"),
+        ("cmd-backspace", "eins zwei\n|"),
+        ("up end cmd-backspace", "|\n"),
+        ("cmd-backspace alt-backspace", "|\n"),
+    ];
+    for (keys, expected) in cases {
+        bench.keys(keys);
+        assert_eq!(bench.typed().as_deref(), Some(expected), "{keys}");
+    }
+    for keys in ["alt-backspace", "alt-delete", "cmd-backspace"] {
+        bench.keys("cmd-a");
+        bench.insert("ab cd");
+        bench.keys("left shift-left");
+        bench.keys(keys);
+        assert_eq!(bench.typed().unwrap(), "ab |d", "nur die Auswahl, {keys}");
+    }
+    assert_eq!(bench.place((0., 0.)), view);
+    assert_eq!(bench.saved(), start);
+    assert_eq!(bench.state(), (Tool::Text, None));
+    let captures = cx.read(|cx| AppState::model(cx).read(cx).entries().len());
+    assert_eq!(captures, 2);
+}
+
+#[gpui::test]
+fn double_click_selects_the_word(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.start_text((60., 60.), "Grüße, Welt\nzwei");
+    for (index, expected) in [
+        (2, "[Grüße], Welt\nzwei"),
+        (9, "Grüße, [Welt]\nzwei"),
+        (14, "Grüße, Welt\n[zwei]"),
+    ] {
+        let place = bench.before(index);
+        let place = bench
+            .editor
+            .read_with(&bench.window, |editor, _| editor.view.to_image(place));
+        bench.double_click((place.x, place.y));
+        assert_eq!(bench.typed().as_deref(), Some(expected));
+    }
+    // Ein Zittern vor dem Loslassen ändert die Auswahl nicht.
+    let position = bench.before(2);
+    for click_count in [1, 2] {
+        bench.window.simulate_event(MouseDownEvent {
+            position,
+            modifiers: Modifiers::none(),
+            button: LEFT,
+            click_count,
+            first_mouse: false,
+        });
+    }
+    let none = Modifiers::none();
+    let nearby = position + point(px(1.), px(0.));
+    bench.window.simulate_mouse_move(nearby, LEFT, none);
+    bench.window.simulate_mouse_up(nearby, LEFT, none);
+    assert_eq!(bench.typed().unwrap(), "[Grüße], Welt\nzwei");
+}
+
+/// Die Schrift ist danach breiter, die alte Stelle läge weiter links.
+#[gpui::test]
+fn up_after_a_new_font_size_goes_straight_up(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.start_text((60., 60.), "abcd\nabcd");
+    bench.keys("cmd-up right right down");
+    assert_eq!(bench.typed().unwrap(), "abcd\nab|cd");
+    bench.press("size-64");
+    bench.keys("up");
+    assert_eq!(bench.typed().unwrap(), "ab|cd\nabcd");
+}
+
+// ---- Die Ansicht folgt der Einfügemarke
+
+impl Bench {
+    /// Ob die Einfügemarke ganz zu sehen ist.
+    fn sees_caret(&mut self) -> bool {
+        let canvas = self.canvas();
+        let caret = self.input(|editor, window, cx| {
+            let at = editor.selected_text_range(false, window, cx).unwrap();
+            let at = if at.reversed {
+                at.range.start
+            } else {
+                at.range.end
+            };
+            editor.bounds_for_range(at..at, Bounds::default(), window, cx)
+        });
+        let caret = caret.unwrap();
+        canvas.contains(&caret.origin) && canvas.contains(&caret.bottom_right())
+    }
+
+    fn scroll(&mut self, x: f32, y: f32) {
+        let position = self.canvas().center();
+        self.window.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(x), px(y))),
+            ..Default::default()
+        });
+    }
+}
+
+#[gpui::test]
+fn view_follows_the_caret(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.keys("cmd-+ cmd-+ cmd-+ cmd-+");
+    bench.start_text((80., 100.), "");
+    let start = bench.place((0., 0.));
+    bench.insert("ab");
+    assert_eq!(bench.place((0., 0.)), start, "noch ist alles zu sehen");
+    for _ in 0..3 {
+        bench.insert("cdef");
+        assert!(bench.sees_caret());
+    }
+    let moved = bench.place((0., 0.));
+    assert!(moved.x < start.x);
+    let edge = bench.canvas().right() - bench.before(14).x;
+    assert!(
+        edge > px(8.) && edge < px(24.),
+        "nur so weit wie nötig: {edge:?}"
+    );
+
+    cx.write_to_clipboard(ClipboardItem::new_string("\na\nb\nc".into()));
+    bench.keys("cmd-v");
+    assert!(bench.sees_caret());
+    bench.keys("cmd-up");
+    assert!(bench.sees_caret());
+    bench.keys("cmd-down");
+    assert!(bench.sees_caret());
+    bench.mark("´");
+    assert!(bench.sees_caret());
+
+    // Wer selbst schiebt, bleibt dort bis zur nächsten Taste.
+    bench.scroll(0., 3000.);
+    let scrolled = bench.place((0., 0.));
+    assert!(!bench.sees_caret());
+    bench.press("color-blue");
+    bench.keys("cmd-c");
+    assert_eq!(bench.place((0., 0.)), scrolled);
+    bench.insert("x");
+    assert!(bench.sees_caret());
+}
+
+/// Höher als die Fläche: Die Oberkante bleibt zu sehen, und nichts springt.
+#[gpui::test]
+fn view_stays_calm_when_the_caret_is_taller_than_it(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.window.simulate_resize(size(px(640.), px(420.)));
+    bench.keys("cmd-+ cmd-+ cmd-+ cmd-+ cmd-+ cmd-+ cmd-+ cmd-+ t");
+    bench.press("size-64");
+    bench.click((180., 150.));
+    bench.insert("i");
+    let canvas = bench.canvas();
+    assert!(bench.bounds_of(1..1).size.height > canvas.size.height);
+    let place = bench.place((0., 0.));
+    assert!((bench.bounds_of(1..1).top() - canvas.top()).abs() < px(1.));
+    for key in ["left", "right", "left"] {
+        bench.keys(key);
+        let off = bench.place((0., 0.)).y - place.y;
+        assert!(off.abs() < px(1.), "{off:?}");
+    }
+}
+
+#[gpui::test]
+fn fitted_view_does_not_follow(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.window.simulate_resize(size(px(640.), px(420.)));
+    bench.start_text((380., 290.), "");
+    let start = bench.place((0., 0.));
+    for _ in 0..10 {
+        bench.insert("lang\n");
+    }
+    bench.insert(&"lang ".repeat(30));
+    assert!(!bench.sees_caret());
+    assert_eq!(bench.place((0., 0.)), start);
+}
+
 /// Eine gehaltene Pfeiltaste wiederholt sich und verschiebt dabei kein Objekt.
 #[gpui::test]
 fn held_arrow_key_moves_the_caret(cx: &mut TestAppContext) {
     let mut bench = bench(vec![], cx);
     bench.start_text((100., 60.), "abcd");
     bench.hold("left", 2);
-    assert_eq!(bench.typed().unwrap(), "a|bcd");
-    bench.window.simulate_event(KeyDownEvent {
-        keystroke: Keystroke::parse("cmd-left").unwrap(),
-        is_held: false,
-        prefer_character_input: false,
-    });
     assert_eq!(bench.typed().unwrap(), "a|bcd");
 }
 
@@ -328,17 +521,19 @@ fn double_click_changes_an_existing_text(cx: &mut TestAppContext) {
     bench.keys("cmd-z");
     assert_eq!(bench.saved(), start);
 
-    // Auch mit dem Textwerkzeug, dessen erster Klick etwas Neues beginnt.
-    bench.keys("t");
-    bench.double_click((102., 120.));
-    assert_eq!(bench.typed().unwrap(), "|Text");
-    bench.keys("escape");
-    assert_eq!(bench.saved(), start);
+    // Mit jedem Werkzeug, auch wenn beim Text der erste Klick etwas Neues beginnt.
+    for tool in ["t", "r", "p"] {
+        bench.keys(tool);
+        bench.double_click((102., 120.));
+        assert_eq!(bench.typed().unwrap(), "|Text", "{tool}");
+        bench.keys("escape");
+        assert_eq!(bench.saved(), start);
+    }
 
     // Getipptes geht dabei nicht verloren.
     bench.start_text((102., 120.), "neu");
     bench.double_click((102., 120.));
-    assert_eq!(bench.typed().unwrap(), "|neu");
+    assert_eq!(bench.typed().unwrap(), "[neu]");
     bench.keys("cmd-z");
     assert_eq!(bench.saved(), start);
 
@@ -590,6 +785,34 @@ fn saving_and_renaming_elsewhere_do_not_disturb_typing(cx: &mut TestAppContext) 
     bench.insert("!");
     bench.keys("escape");
     assert_eq!(bench.saved(), [other, text(100., 100., "!KonxText")]);
+}
+
+/// Nur geöffnet und nichts getippt: Dann bringt das Ende es nicht zurück.
+#[gpui::test]
+fn untouched_text_removed_elsewhere_stays_away(cx: &mut TestAppContext) {
+    let (first, other) = (text(100., 100., "Text"), frame(10., 10., 50., 50.));
+    let mut bench = bench(vec![first.clone(), other.clone()], cx);
+    let ways: [fn(&mut Bench); 4] = [
+        |b| b.keys("escape"),
+        |b| b.keys("cmd-z"),
+        |b| b.click((350., 280.)),
+        // Getippt und wieder gelöscht ist auch nichts Neues.
+        |b| b.keys("x backspace escape"),
+    ];
+    for end in ways {
+        save("a", objects(vec![first.clone(), other.clone()]), cx);
+        cx.run_until_parked();
+        bench.double_click((102., 120.));
+        save("a", objects(vec![other.clone()]), cx);
+        cx.run_until_parked();
+        let asked = bench.asked();
+        end(&mut bench);
+        assert_eq!(bench.typed(), None);
+        assert_eq!(bench.saved(), slice::from_ref(&other));
+        assert_eq!(bench.asked(), asked);
+        assert_eq!(bench.state(), (Tool::Select, None));
+    }
+    assert!(!bench.has_steps());
 }
 
 #[gpui::test]

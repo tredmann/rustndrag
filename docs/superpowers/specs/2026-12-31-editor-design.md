@@ -89,13 +89,19 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 **Text**
 
 - Enter macht eine neue Zeile. Ein Klick daneben, Esc oder ein anderes Werkzeug beendet die Eingabe und behält den Text. Umgebrochen wird nicht von selbst [E].
-- Doppelklick auf einen Text ändert ihn. Ein leerer Text verschwindet [E].
+- Doppelklick auf einen Text ändert ihn, mit jedem Werkzeug. Ein leerer Text verschwindet [E].
   - Leer heißt: nur Leerraum. Wird ein vorhandener Text so geleert, ist das Löschen ein Schritt. Ohne Änderung entsteht kein Schritt [E].
   - Ist noch nichts getippt, bleibt das Textwerkzeug, und der nächste Klick beginnt dort. Sonst beendet der Klick daneben nur die Eingabe, der Text ist danach markiert [E].
 - Die erste Zeile liegt mittig auf dem Klick. Neben dem Bild beginnt kein Text, dort wäre er nicht zu sehen [E].
-- Was getippt wird, steht bis zum Ende der Eingabe für sich: Speichern, Umbenennen oder eine Änderung von außen stören es nicht, und gespeichert wird erst danach. Ist das geänderte Objekt inzwischen weg, kommt der Text als neues dazu [E].
+- Was getippt wird, steht bis zum Ende der Eingabe für sich: Speichern, Umbenennen oder eine Änderung von außen stören es nicht, und gespeichert wird erst danach. Ist das geänderte Objekt inzwischen von außen gelöscht, kommt Getipptes als neues dazu. Wurde nichts geändert, bleibt es weg, und es entsteht kein Schritt [E].
 - Verliert das Fenster den Fokus, bleibt die Eingabe offen [E].
 - Beim Tippen gelten Löschtaste, Pfeiltasten, Tabulator, ⌘A, ⌘C, ⌘X und ⌘V dem Text, ⌃⌘Leertaste öffnet die Emoji-Palette. Gelöscht und übersprungen wird immer ein ganzes sichtbares Zeichen [E].
+  - Dazu die am Mac üblichen Tasten: ⌘← und ⌘→ oder Pos1 und Ende gehen an Anfang und Ende der Zeile, ⌘↑ und ⌘↓ des Textes, ⌥← und ⌥→ wortweise, mit ⇧ markieren sie. ⌥⌫ löscht das Wort davor, ⌥⌦ das dahinter, ⌘⌫ bis zum Zeilenanfang; ist etwas markiert, löschen sie nur das [E].
+  - Als Wort zählen Buchstaben, Ziffern und jedes Emoji, nicht Leerraum und Satzzeichen. Ein Doppelklick im offenen Text markiert das Wort [E].
+  - ⇧Tabulator tut nichts, damit der Fokus beim Text bleibt [E].
+- T oder der Textknopf beendet beim Tippen den Text und behält das Werkzeug, für den nächsten Text [E].
+- Die Einfügemarke blinkt nicht, und um den offenen Text liegt kein Rahmen [E].
+- Die Ansicht folgt der Einfügemarke: Nach Tippen, Einfügen und Bewegen rückt sie gerade so weit, dass die Marke zu sehen ist, soweit sich das Bild schieben lässt. Wer selbst scrollt, bleibt dort bis zur nächsten Taste. Eine eingepasste Ansicht bewegt sich nicht [E].
 - ⌘Z beim Tippen beendet die Eingabe und nimmt sie als Ganzes zurück. Steht in ihr nichts Neues, endet sie nur, und der Schritt davor bleibt. ⇧⌘Z beendet sie ebenfalls [E].
 - Farbe und Schriftgröße ändern beim Tippen diesen Text, ohne die Eingabe zu beenden. Alles zusammen ist ein Schritt [E].
 - In eingefügtem Text wird jede Art von Zeilenwechsel zu einer neuen Zeile. Steuerzeichen außer dem Tabulator entfallen [E].

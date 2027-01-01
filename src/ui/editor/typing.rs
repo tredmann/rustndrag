@@ -12,7 +12,7 @@ use gpui_component::ActiveTheme as _;
 use super::canvas::View;
 use super::tools::{SLACK, Tool, put};
 use super::{EditorWindow, TYPING};
-use crate::edit::{self, Color, Measure, Object, Shape, TextEdit};
+use crate::edit::{self, Color, Measure, Object, Shape, Target, TextEdit};
 use crate::platform::draw;
 use crate::ui::app::AppState;
 
@@ -26,8 +26,10 @@ pub(super) enum Key {
     Right(bool),
     Up(bool),
     Down(bool),
+    Go(Target, bool),
     Backspace,
     Delete,
+    RemoveTo(Target),
     Insert(&'static str),
     SelectAll,
     Copy,
@@ -52,6 +54,25 @@ pub(super) fn bind_keys(cx: &mut App) {
         ("shift-up", Key::Up(true)),
         ("down", Key::Down(false)),
         ("shift-down", Key::Down(true)),
+        ("cmd-left", Key::Go(Target::LineStart, false)),
+        ("cmd-shift-left", Key::Go(Target::LineStart, true)),
+        ("cmd-right", Key::Go(Target::LineEnd, false)),
+        ("cmd-shift-right", Key::Go(Target::LineEnd, true)),
+        ("home", Key::Go(Target::LineStart, false)),
+        ("shift-home", Key::Go(Target::LineStart, true)),
+        ("end", Key::Go(Target::LineEnd, false)),
+        ("shift-end", Key::Go(Target::LineEnd, true)),
+        ("cmd-up", Key::Go(Target::TextStart, false)),
+        ("cmd-shift-up", Key::Go(Target::TextStart, true)),
+        ("cmd-down", Key::Go(Target::TextEnd, false)),
+        ("cmd-shift-down", Key::Go(Target::TextEnd, true)),
+        ("alt-left", Key::Go(Target::WordStart, false)),
+        ("alt-shift-left", Key::Go(Target::WordStart, true)),
+        ("alt-right", Key::Go(Target::WordEnd, false)),
+        ("alt-shift-right", Key::Go(Target::WordEnd, true)),
+        ("alt-backspace", Key::RemoveTo(Target::WordStart)),
+        ("alt-delete", Key::RemoveTo(Target::WordEnd)),
+        ("cmd-backspace", Key::RemoveTo(Target::LineStart)),
         ("backspace", Key::Backspace),
         ("shift-backspace", Key::Backspace),
         ("delete", Key::Delete),
@@ -118,6 +139,11 @@ impl Typing {
             return Some(*index);
         }
         objects.iter().position(|object| object == before)
+    }
+
+    fn is_unchanged(&self) -> bool {
+        let before = self.before.as_ref();
+        before.is_some_and(|(_, before)| *before == self.object())
     }
 
     /// Setzt den Text an seine Stelle. Zurück kommt, wo er jetzt liegt.
@@ -228,8 +254,13 @@ impl EditorWindow {
         if let Some(typing) = &mut self.typing {
             if typing.is_hit(at, slack) {
                 let index = typing.index_at(at);
-                typing.edit.place(index, extend);
-                typing.marking = true;
+                // Nach einem Doppelklick soll ein Zittern der Maus das Wort nicht kürzen.
+                typing.marking = clicks != 2 || extend;
+                if typing.marking {
+                    typing.edit.place(index, extend);
+                } else {
+                    typing.edit.select_word(index);
+                }
                 cx.notify();
                 return true;
             }
@@ -332,8 +363,11 @@ impl EditorWindow {
             return false;
         }
         let mut edits = self.edits.clone();
-        let selected = if is_blank {
-            if let Some(index) = typing.index_in(&edits.objects) {
+        let index = typing.index_in(&edits.objects);
+        // Inzwischen von außen gelöscht, und nichts getippt: Dann bleibt es weg.
+        let is_gone = index.is_none() && typing.is_unchanged();
+        let selected = if is_blank || is_gone {
+            if let Some(index) = index {
                 edits.objects.remove(index);
             }
             None
@@ -357,7 +391,10 @@ impl EditorWindow {
             return false;
         };
         typing.color = color.unwrap_or(typing.color);
-        typing.font.size = size.unwrap_or(typing.font.size);
+        if let Some(size) = size {
+            typing.font.size = size;
+            typing.edit.forget_column();
+        }
         cx.notify();
         true
     }
@@ -378,6 +415,8 @@ impl EditorWindow {
             Key::Right(extend) => edit.move_right(extend),
             Key::Up(extend) => edit.move_up(extend, font),
             Key::Down(extend) => edit.move_down(extend, font),
+            Key::Go(target, extend) => edit.go(target, extend),
+            Key::RemoveTo(target) => edit.remove_to(target),
             Key::Backspace => edit.backspace(),
             Key::Delete => edit.delete(),
             Key::Insert(text) => edit.insert(text),
@@ -399,7 +438,22 @@ impl EditorWindow {
             Key::Palette => window.show_character_palette(),
             Key::Nothing => {}
         }
+        if !matches!(
+            key,
+            Key::SelectAll | Key::Copy | Key::Palette | Key::Nothing
+        ) {
+            self.reveal_caret();
+        }
         cx.notify();
+    }
+
+    /// Schiebt die Ansicht, bis die Einfügemarke zu sehen ist. Nur nach einer Eingabe,
+    /// damit absichtliches Scrollen gilt.
+    fn reveal_caret(&mut self) {
+        if let Some(typing) = &self.typing {
+            let caret = typing.caret_at(typing.edit.caret(), &self.view);
+            self.view.reveal(caret);
+        }
     }
 
     /// Nach Scrollen, Zoomen oder Tippen steht die Einfügemarke woanders, und eine
@@ -460,6 +514,7 @@ impl EntityInputHandler for EditorWindow {
     ) {
         if let Some(Typing { edit, .. }) = &mut self.typing {
             edit.select(edit.from_utf16(&range));
+            self.reveal_caret();
             cx.notify();
         }
     }
@@ -485,6 +540,7 @@ impl EntityInputHandler for EditorWindow {
     ) {
         if let Some(Typing { edit, .. }) = &mut self.typing {
             edit.replace(range.map(|range| edit.from_utf16(&range)), text);
+            self.reveal_caret();
             cx.notify();
         }
     }
@@ -499,6 +555,7 @@ impl EntityInputHandler for EditorWindow {
     ) {
         if let Some(Typing { edit, .. }) = &mut self.typing {
             edit.mark(range.map(|range| edit.from_utf16(&range)), text, selected);
+            self.reveal_caret();
             cx.notify();
         }
     }

@@ -185,6 +185,22 @@ impl View {
         self.settle();
     }
 
+    /// Schiebt das Bild gerade so weit, dass `target` mit etwas Abstand zu sehen ist.
+    /// Eingepasst bleibt es, wo es ist, denn dann lässt es sich nicht schieben.
+    pub(super) fn reveal(&mut self, target: Bounds<Pixels>) {
+        let shift = |start: Pixels, end: Pixels, low: Pixels, high: Pixels| {
+            let margin = ((high - low - (end - start)) / 2.).clamp(px(0.), px(PADDING as f32));
+            let (to_start, to_end) = (low + margin - start, high - margin - end);
+            // Passt es nicht ganz hinein, zählt der Anfang.
+            to_end.min(px(0.)).max(to_start)
+        };
+        let (t, b) = (target, self.bounds);
+        self.scroll(point(
+            shift(t.left(), t.right(), b.left(), b.right()),
+            shift(t.top(), t.bottom(), b.top(), b.bottom()),
+        ));
+    }
+
     /// Lässt neben dem Bild nur dann mehr Platz als den Rand, wenn es ganz
     /// hineinpasst; dann liegt es in der Mitte.
     fn settle(&mut self) {

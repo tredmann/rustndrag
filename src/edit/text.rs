@@ -14,6 +14,19 @@ pub trait Measure {
     fn index_at(&self, text: &str, at: Point) -> usize;
 }
 
+/// Ein Ziel, das mehrere Zeichen entfernt sein kann.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// Der Anfang dieses oder des vorigen Wortes.
+    WordStart,
+    /// Das Ende dieses oder des nächsten Wortes.
+    WordEnd,
+    LineStart,
+    LineEnd,
+    TextStart,
+    TextEnd,
+}
+
 #[derive(Debug, Clone)]
 pub struct TextEdit {
     text: String,
@@ -157,6 +170,64 @@ impl TextEdit {
         self.place(to, extend);
     }
 
+    /// Bewegt die Einfügemarke zum Ziel. Eine Auswahl verlässt sie ohne `extend` an
+    /// der Seite, die ihm näher ist.
+    pub fn go(&mut self, target: Target, extend: bool) {
+        let from = match target {
+            _ if extend => self.caret(),
+            Target::WordStart | Target::LineStart | Target::TextStart => self.selection.start,
+            Target::WordEnd | Target::LineEnd | Target::TextEnd => self.selection.end,
+        };
+        self.place(self.find(target, from), extend);
+    }
+
+    /// Löscht die Auswahl, ohne eine solche alles bis zum Ziel.
+    pub fn remove_to(&mut self, target: Target) {
+        if self.selection.is_empty() {
+            self.go(target, true);
+        }
+        self.remove_selection();
+    }
+
+    fn find(&self, target: Target, from: usize) -> usize {
+        let text = &self.text;
+        let words = words(text).filter(|(_, word)| is_word(word));
+        match target {
+            Target::WordStart => {
+                let before = words.take_while(|(start, _)| *start < from).last();
+                before.map_or(0, |(start, _)| start)
+            }
+            Target::WordEnd => words
+                .map(|(start, word)| start + word.len())
+                .find(|end| *end > from)
+                .unwrap_or(text.len()),
+            Target::LineStart => text[..from].rfind('\n').map_or(0, |at| at + 1),
+            Target::LineEnd => text[from..].find('\n').map_or(text.len(), |at| from + at),
+            Target::TextStart => 0,
+            Target::TextEnd => text.len(),
+        }
+    }
+
+    /// Markiert das Wort an dieser Stelle, sonst Leerraum oder Satzzeichen, aber nie
+    /// über die Zeile hinaus.
+    pub fn select_word(&mut self, index: usize) {
+        self.place(index, false);
+        let at = self.caret();
+        let line = self.find(Target::LineStart, at)..self.find(Target::LineEnd, at);
+        let touching = words(&self.text[line.clone()])
+            .map(|(start, word)| (line.start + start, word))
+            .filter(|(start, word)| (*start..=start + word.len()).contains(&at));
+        // Die rechte Hälfte des letzten Buchstabens zählt schon als Stelle dahinter.
+        if let Some((start, word)) = touching.max_by_key(|(_, word)| is_word(word)) {
+            self.select(start..start + word.len());
+        }
+    }
+
+    /// ↑ und ↓ setzen neu an, etwa weil die Schrift eine andere Größe hat.
+    pub fn forget_column(&mut self) {
+        self.column = None;
+    }
+
     /// In der ersten Zeile geht es an den Anfang.
     pub fn move_up(&mut self, extend: bool, measure: &dyn Measure) {
         let from = if extend {
@@ -266,6 +337,19 @@ fn bytes(text: &str, utf16: &Range<usize>) -> Range<usize> {
         end.unwrap_or(text.len())
     };
     start..end
+}
+
+/// Der Text, an allen Wortgrenzen zerlegt, samt dem, was zwischen Wörtern steht.
+fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.split_word_bound_indices()
+}
+
+/// Buchstaben, Ziffern und Emoji, nicht aber Leerraum und Satzzeichen.
+fn is_word(part: &str) -> bool {
+    // Symbole beginnen hinter der allgemeinen Zeichensetzung, danach kommt noch die
+    // ostasiatische.
+    let is_symbol = |c| c >= '\u{2100}' && !('\u{3000}'..='\u{303f}').contains(&c);
+    part.chars().any(|c| c.is_alphanumeric() || is_symbol(c))
 }
 
 /// Jeder Zeilenwechsel wird `\n`, andere Steuerzeichen außer dem Tabulator entfallen.
@@ -423,6 +507,125 @@ mod tests {
         assert_eq!(edit.selection(), 10..text.len());
         edit.move_up(true, &Fixed);
         assert_eq!((edit.caret(), edit.is_reversed()), (7, true));
+    }
+
+    /// Wohin wiederholte Schritte führen, bis sich nichts mehr bewegt.
+    fn stops(text: &str, from: usize, target: Target) -> Vec<usize> {
+        let mut edit = with(text, from..from);
+        let mut stops = Vec::new();
+        loop {
+            let before = edit.caret();
+            edit.go(target, false);
+            if edit.caret() == before {
+                return stops;
+            }
+            stops.push(edit.caret());
+        }
+    }
+
+    #[test]
+    fn words_end_at_spaces_punctuation_and_lines() {
+        use Target::{WordEnd, WordStart};
+        let cases: [(&str, &[usize], &[usize]); 6] = [
+            ("Über größe Maß", &[5, 13, 18], &[14, 6, 0]),
+            ("ja, (nein)!  ", &[2, 9, 13], &[5, 0]),
+            ("eins\n\nzwei drei", &[4, 10, 15], &[11, 6, 0]),
+            ("a 👍🏽👩‍👩‍👧 b", &[1, 10, 28, 30], &[29, 10, 2, 0]),
+            ("e\u{301}a 🇩🇪", &[4, 13], &[5, 0]),
+            ("… --", &[6], &[0]),
+        ];
+        for (text, ends, starts) in cases {
+            assert_eq!(stops(text, 0, WordEnd), ends, "{text:?}");
+            assert_eq!(stops(text, text.len(), WordStart), starts, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn lines_and_text_have_a_start_and_an_end() {
+        let text = "äb\ncde\n";
+        let cases = [
+            (Target::LineStart, 5, 4),
+            (Target::LineEnd, 5, 7),
+            (Target::LineStart, 4, 4),
+            (Target::LineEnd, 3, 3),
+            (Target::LineStart, 8, 8),
+            (Target::TextStart, 5, 0),
+            (Target::TextEnd, 5, 8),
+        ];
+        for (target, from, to) in cases {
+            let mut edit = with(text, from..from);
+            edit.go(target, false);
+            assert_eq!(edit.selection(), to..to, "{target:?} ab {from}");
+            let mut edit = with(text, from..from);
+            edit.go(target, true);
+            assert_eq!(edit.selection(), from.min(to)..from.max(to));
+            assert_eq!(edit.caret(), to);
+        }
+    }
+
+    #[test]
+    fn far_moves_start_at_the_side_of_the_selection_they_go_to() {
+        let text = "eins zwei drei vier";
+        let mut edit = with(text, 7..12);
+        edit.go(Target::WordStart, false);
+        assert_eq!(edit.caret(), 5);
+        let mut edit = with(text, 7..12);
+        edit.go(Target::WordEnd, false);
+        assert_eq!(edit.caret(), 14);
+        // Mit ⇧ bewegt sich nur das eine Ende.
+        edit.select(7..12);
+        edit.go(Target::WordStart, true);
+        assert_eq!(edit.selection(), 7..10);
+    }
+
+    #[test]
+    fn deleting_to_a_target_takes_only_the_selection_if_there_is_one() {
+        let cases = [
+            (Target::WordStart, "schöne 👍", "schöne ", "schne 👍"),
+            (Target::WordStart, "rot, ", "", "rt, "),
+            (Target::LineStart, "a\nb c", "a\n", "ab c"),
+            (Target::LineStart, "a\n", "a\n", "a"),
+        ];
+        for (target, text, expected, without_selection) in cases {
+            let mut edit = TextEdit::new(text);
+            edit.remove_to(target);
+            assert_eq!(edit.text(), expected, "{text:?}");
+            assert_eq!(edit.caret(), expected.len());
+            // Das zweite Zeichen, bei „schöne“ das vierte.
+            let at = text.find('ö').unwrap_or(1);
+            let len = text[at..].chars().next().unwrap().len_utf8();
+            let mut edit = with(text, at..at + len);
+            edit.remove_to(target);
+            assert_eq!(edit.text(), without_selection);
+        }
+        let mut edit = with("rot, blau", 1..1);
+        edit.remove_to(Target::WordEnd);
+        edit.remove_to(Target::WordEnd);
+        assert_eq!((edit.text(), edit.caret()), ("r", 1));
+    }
+
+    #[test]
+    fn a_word_is_selected_from_anywhere_in_it() {
+        let text = "Grüße, 👩‍👩‍👧!\n\nEnde  x";
+        let word = |index| {
+            let mut edit = TextEdit::new(text);
+            edit.select_word(index);
+            edit.selected_text().to_string()
+        };
+        for index in 0..=7 {
+            assert_eq!(word(index), "Grüße", "{index}");
+        }
+        assert_eq!(word(9), FAMILY);
+        let end = text.find('!').unwrap();
+        assert_eq!(word(end), FAMILY);
+        assert_eq!(word(end + 1), "!", "nie der Zeilenwechsel");
+        assert_eq!(word(end + 2), "", "leere Zeile");
+        assert_eq!(word(end + 3), "Ende");
+        assert_eq!(word(end + 8), "  ");
+        assert_eq!(word(text.len()), "x");
+        let mut empty = TextEdit::new("");
+        empty.select_word(0);
+        assert_eq!(empty.selection(), 0..0);
     }
 
     #[test]
