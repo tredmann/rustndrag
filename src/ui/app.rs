@@ -13,7 +13,7 @@ use futures::StreamExt as _;
 use futures::future::{Either, select};
 use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, AsyncApp, Entity, Global, SharedString,
-    TitlebarOptions, WeakEntity, Window, WindowId, WindowOptions, px, size,
+    WeakEntity, Window, WindowId, WindowOptions, px, size,
 };
 use gpui_component::Root;
 
@@ -22,6 +22,7 @@ use super::library_window::LibraryWindow;
 use super::model::LibraryModel;
 use super::preview::{Preview, Viewer};
 use super::strings;
+use super::title_row;
 use crate::capture::{CaptureBackend, CaptureError, CaptureFlow, Captured, Frozen, Selection};
 use crate::hotkeys::{HotkeyError, Hotkeys, SystemRegistrar};
 use crate::library::{CaptureMode, Store, StoreError};
@@ -605,10 +606,6 @@ fn window_options(cx: &App) -> WindowOptions {
             cx,
         )),
         window_min_size: Some(size(px(620.), px(360.))),
-        titlebar: Some(TitlebarOptions {
-            title: Some(strings::APP_NAME.into()),
-            ..Default::default()
-        }),
-        ..Default::default()
+        ..title_row::window_options(strings::APP_NAME.into(), title_row::HEIGHT)
     }
 }

@@ -486,7 +486,7 @@ fn hide_button(id: &'static str) -> Button {
 }
 
 impl Render for EditorWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let notices: Vec<_> = [self.notice(cx), self.messages(cx)]
             .into_iter()
             .flatten()
@@ -533,7 +533,7 @@ impl Render for EditorWindow {
             .flex_col()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(self.toolbar(cx))
+            .child(self.toolbar(window, cx))
             .child(
                 div()
                     .relative()

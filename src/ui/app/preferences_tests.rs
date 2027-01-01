@@ -194,6 +194,34 @@ fn escape_keeps_the_combination(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn title_is_in_the_middle_of_the_window(cx: &mut TestAppContext) {
+    let _app = Harness::new(Settings::default(), &[], cx);
+    let mut window = open(AppState::show_settings, cx);
+    let row = window.debug_bounds("title-row").unwrap();
+    assert_eq!((row.top(), row.size.height), (px(0.), px(44.)));
+    let title = window.debug_bounds("settings-title").unwrap();
+    let width = window.update(|window, _| window.viewport_size().width);
+    assert_eq!(title.center().x, width / 2.);
+    // Zeilenhöhen sind auf ganze Pixel gerundet.
+    assert!((title.center().y - px(22.)).abs() < px(0.5));
+}
+
+/// Auf der Testplattform ist `start_window_move` `unimplemented!()`.
+#[gpui::test]
+#[should_panic(expected = "not implemented")]
+fn title_moves_the_window(cx: &mut TestAppContext) {
+    let _app = Harness::new(Settings::default(), &[], cx);
+    let mut window = open(AppState::show_settings, cx);
+    let title = window
+        .debug_bounds("settings-title")
+        .expect("title")
+        .center();
+    let (left, none) = (gpui::MouseButton::Left, Modifiers::none());
+    window.simulate_mouse_down(title, left, none);
+    window.simulate_mouse_move(title + point(px(20.), px(0.)), left, none);
+}
+
+#[gpui::test]
 fn losing_the_focus_ends_the_recording(cx: &mut TestAppContext) {
     let app = Harness::new(with_region("cmd+KeyA"), &[], cx);
     let mut window = open(AppState::show_settings, cx);

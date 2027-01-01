@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::future::select;
-use gpui::{App, AppContext as _, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext as _, WindowBounds, WindowOptions, px, size};
 
 use super::{AppState, WindowKind};
 use crate::hotkeys::{self, HotkeyError};
@@ -15,6 +15,7 @@ use crate::settings::{Settings, SettingsProblem};
 use crate::ui::jobs::{Job, JobGuard};
 use crate::ui::settings_window::SettingsWindow;
 use crate::ui::strings;
+use crate::ui::title_row;
 
 const SETTINGS_WINDOW: WindowKind = WindowKind {
     slot: |state| &mut state.settings_window,
@@ -171,12 +172,8 @@ impl AppState {
 
 fn window_options(cx: &App) -> WindowOptions {
     WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, size(px(560.), px(810.)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(560.), px(780.)), cx)),
         window_min_size: Some(size(px(480.), px(320.))),
-        titlebar: Some(TitlebarOptions {
-            title: Some(strings::settings()),
-            ..Default::default()
-        }),
-        ..Default::default()
+        ..title_row::window_options(strings::settings(), title_row::SETTINGS_HEIGHT)
     }
 }

@@ -16,6 +16,7 @@ use super::app::AppState;
 use super::library_window::{error_strip, text_menu};
 use super::model::LibraryModel;
 use super::strings;
+use super::title_row::{self, title_row};
 use crate::hotkeys::{self, HotkeyError};
 use crate::library::{CaptureMode, next_name};
 use crate::platform;
@@ -417,6 +418,26 @@ impl SettingsWindow {
     }
 }
 
+/// Die obere Zeile mit dem Namen des Fensters in der Mitte.
+fn title(window: &Window) -> impl IntoElement + use<> {
+    div()
+        .relative()
+        .flex_none()
+        .child(title_row(title_row::SETTINGS_HEIGHT, window))
+        // Über der Zeile, denn deren Inhalt beginnt erst neben den Ampelknöpfen. Ohne
+        // eigene Reaktion auf die Maus verschiebt auch der Name das Fenster.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(marked("settings-title", strings::settings())),
+        )
+}
+
 fn section(title: SharedString, cx: &App) -> gpui::Div {
     div()
         .flex()
@@ -478,7 +499,7 @@ fn error_line(text: impl Into<SharedString>, cx: &App) -> gpui::Div {
 }
 
 impl Render for SettingsWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = AppState::settings(cx).clone();
         let quitting = self.model.read(cx).jobs().is_closed();
         div()
@@ -488,6 +509,7 @@ impl Render for SettingsWindow {
             .text_sm()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .child(title(window))
             .children(error_strip(&self.model, cx))
             .child(
                 div()

@@ -1,4 +1,5 @@
-//! Das Library-Fenster: Aufnahmeknöpfe, Suche, Hinweise, Raster und Fußzeile.
+//! Das Library-Fenster: obere Zeile mit Aufnahmeknöpfen und Suche, Hinweise,
+//! Raster und Fußzeile.
 
 use gpui::{
     AnyElement, App, Context, Entity, Focusable as _, KeyBinding, PromptButton, PromptLevel,
@@ -14,8 +15,12 @@ use super::app::AppState;
 use super::grid::{self, Grid};
 use super::model::{LibraryEvent, LibraryModel};
 use super::strings;
+use super::title_row::{self, control, title_row};
 use crate::library::CaptureMode;
 use crate::settings::THUMB_SIZES;
+
+#[cfg(test)]
+mod tests;
 
 const CONTEXT: &str = "Library";
 /// So viele Gründe defekter Einträge stehen höchstens im Hinweis.
@@ -318,32 +323,32 @@ impl LibraryWindow {
         .detach();
     }
 
-    fn toolbar(&self) -> impl IntoElement {
+    fn toolbar(&self, window: &Window) -> impl IntoElement + use<> {
         let capture = |id: &'static str, label: SharedString, mode: CaptureMode| {
             Button::new(id)
+                .debug_selector(move || id.to_string())
                 .label(label)
                 .on_click(move |_, _, cx| AppState::start_capture(mode, cx))
         };
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .p_3()
+        title_row(title_row::HEIGHT, window)
             .child(
-                ButtonGroup::new("capture")
-                    .outline()
-                    .child(capture("region", strings::region(), CaptureMode::Region))
-                    .child(capture("window", strings::window(), CaptureMode::Window))
-                    .child(capture("screen", strings::screen(), CaptureMode::Screen)),
+                control("capture-control").child(
+                    ButtonGroup::new("capture")
+                        .outline()
+                        .child(capture("region", strings::region(), CaptureMode::Region))
+                        .child(capture("window", strings::window(), CaptureMode::Window))
+                        .child(capture("screen", strings::screen(), CaptureMode::Screen)),
+                ),
             )
             .child(
-                div().w(px(240.)).child(
-                    Input::new(&self.search)
-                        .aria_label(strings::search())
-                        .context_menu(text_menu),
-                ),
+                control("search-control")
+                    .debug_selector(|| "search".to_string())
+                    .w(px(240.))
+                    .child(
+                        Input::new(&self.search)
+                            .aria_label(strings::search())
+                            .context_menu(text_menu),
+                    ),
             )
     }
 
@@ -486,7 +491,7 @@ pub(super) fn error_strip(model: &Entity<LibraryModel>, cx: &App) -> Option<AnyE
     Some(strip.into_any_element())
 }
 
-/// Hinweiszeile unter der Werkzeugleiste.
+/// Hinweiszeile unter der oberen Zeile.
 pub(super) fn strip() -> gpui::Div {
     div()
         .flex()
@@ -508,7 +513,7 @@ pub(super) fn text_menu(menu: NativeMenu, _: &mut Window, _: &mut App) -> Native
 }
 
 impl Render for LibraryWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::focus_search))
@@ -518,7 +523,7 @@ impl Render for LibraryWindow {
             .flex_col()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(self.toolbar())
+            .child(self.toolbar(window))
             .children(error_strip(&self.model, cx))
             .children(self.broken_entries(cx))
             .child(div().flex_1().min_h_0().child(self.content(cx)))

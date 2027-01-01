@@ -12,6 +12,7 @@ mod preview;
 mod settings_window;
 pub mod strings;
 mod thumb_cache;
+mod title_row;
 
 pub use app::{AppState, Paths, launch};
 pub use editor::EditorWindow;

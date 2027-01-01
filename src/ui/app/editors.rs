@@ -1,14 +1,15 @@
 //! Editor-Fenster: höchstens eines je Aufnahme.
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, DisplayId, Pixels, TitlebarOptions, WeakEntity,
-    WindowBounds, WindowId, WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, DisplayId, Pixels, WeakEntity, WindowBounds,
+    WindowId, WindowOptions, point, px, size,
 };
 use gpui_component::Root;
 
 use super::{AppState, WindowSlot};
 use crate::ui::editor::EditorWindow;
 use crate::ui::strings;
+use crate::ui::title_row;
 
 /// So viele Punkte liegt ein weiterer Editor rechts unter dem vorigen.
 const CASCADE: Pixels = px(24.);
@@ -200,10 +201,6 @@ fn window_options(
         display_id,
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(640.), px(420.))),
-        titlebar: Some(TitlebarOptions {
-            title: Some(name.into()),
-            ..Default::default()
-        }),
-        ..Default::default()
+        ..title_row::window_options(name.into(), title_row::HEIGHT)
     }
 }

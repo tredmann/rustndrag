@@ -1,6 +1,6 @@
-//! Die Leiste des Editors: Werkzeuge und darunter die Eigenschaften.
+//! Die Leiste des Editors: Werkzeuge in der oberen Zeile und darunter die Eigenschaften.
 
-use gpui::{Context, SharedString, div, prelude::*, rgb};
+use gpui::{Context, SharedString, Window, div, prelude::*, rgb};
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _};
 
@@ -10,9 +10,14 @@ use crate::edit::{Color, LINES, Shape, TEXT_SIZES};
 use crate::platform::draw;
 use crate::ui::app::AppState;
 use crate::ui::strings;
+use crate::ui::title_row::{self, control, title_row};
 
 impl EditorWindow {
-    pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn toolbar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let tools = Tool::ALL.map(|tool| {
             // Ohne Zeichen steht der Name auf dem Knopf.
             let (id, symbol, name) = match tool {
@@ -34,38 +39,43 @@ impl EditorWindow {
             .flex()
             .flex_col()
             .flex_none()
-            .gap_2()
-            .p_3()
             .text_sm()
             .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .child(ButtonGroup::new("tools").outline().children(tools))
+                title_row(title_row::HEIGHT, window)
+                    .child(
+                        control("tools-control")
+                            .child(ButtonGroup::new("tools").outline().children(tools)),
+                    )
                     .child(
                         div()
                             .flex()
                             .gap_2()
                             .child(
-                                Button::new("original")
-                                    .debug_selector(|| "original".to_string())
-                                    .outline()
-                                    .label(strings::original())
-                                    .tooltip(strings::original_hint())
-                                    // Offenes allein ließe sich nicht zurückholen.
-                                    .disabled(self.edits.is_empty())
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.restore_original(cx)),
-                                    ),
+                                control("original-control").child(
+                                    Button::new("original")
+                                        .debug_selector(|| "original".to_string())
+                                        .outline()
+                                        .label(strings::original())
+                                        .tooltip(strings::original_hint())
+                                        // Offenes allein ließe sich nicht zurückholen.
+                                        .disabled(self.edits.is_empty())
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.restore_original(cx)),
+                                        ),
+                                ),
                             )
-                            .child(self.grip(cx))
+                            .child(control("grip-control").child(self.grip(cx)))
                             .child(
-                                Button::new("copy")
-                                    .debug_selector(|| "copy".to_string())
-                                    .outline()
-                                    .label(strings::copy())
-                                    .tooltip(strings::tool(&strings::copy(), "⌘C"))
-                                    .on_click(cx.listener(|this, _, _, cx| this.copy_image(cx))),
+                                control("copy-control").child(
+                                    Button::new("copy")
+                                        .debug_selector(|| "copy".to_string())
+                                        .outline()
+                                        .label(strings::copy())
+                                        .tooltip(strings::tool(&strings::copy(), "⌘C"))
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.copy_image(cx)),
+                                        ),
+                                ),
                             ),
                     ),
             )
@@ -76,6 +86,8 @@ impl EditorWindow {
                     .h_6()
                     .items_center()
                     .gap_3()
+                    .mx_3()
+                    .mb_3()
                     .child(strings::color_label())
                     .child(self.colors(cx))
                     .children(self.measures(cx)),

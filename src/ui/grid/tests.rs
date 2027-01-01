@@ -41,11 +41,9 @@ impl CaptureBackend for NoCapture {
     }
 }
 
-/// Ein Raster mit den Einträgen `names`; der letzte ist der neueste und steht vorn.
-fn grid<'a>(
-    names: &[&str],
-    cx: &'a mut TestAppContext,
-) -> (TempDir, Entity<Grid>, &'a mut VisualTestContext) {
+/// Der Zustand ohne Fenster, mit den Einträgen `names`; der letzte ist der neueste
+/// und steht vorn.
+pub(in crate::ui) fn start(names: &[&str], cx: &mut TestAppContext) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::resolve(Some(dir.path().into())).unwrap();
     let store = Store::open(paths.library.clone()).unwrap();
@@ -82,6 +80,15 @@ fn grid<'a>(
         AppState::load_library(cx);
     });
     cx.run_until_parked();
+    dir
+}
+
+/// Ein Raster mit den Einträgen `names`.
+fn grid<'a>(
+    names: &[&str],
+    cx: &'a mut TestAppContext,
+) -> (TempDir, Entity<Grid>, &'a mut VisualTestContext) {
+    let dir = start(names, cx);
     let (grid, cx) = cx.add_window_view(|window, cx| {
         let model = AppState::model(cx);
         Grid::new(model, 180., window, cx)
