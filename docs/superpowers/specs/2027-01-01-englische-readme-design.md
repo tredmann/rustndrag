@@ -12,7 +12,7 @@ Das Repository ist öffentlich. Wer es findet, soll auf Englisch lesen und sehen
 
 - **README auf Englisch** [N], als einzige Fassung [N]. Zwei Sprachen müssten bei jeder Änderung doppelt gepflegt werden.
 - **Teile für Entwickler in einer eigenen Datei** [N]: `DEVELOPMENT.md`, ebenfalls englisch [V]. Darin stehen Bauen, Testen, Signieren, eine Sprache ergänzen und das Icon. Die README verweist unter „Installation“ darauf, weil es noch keinen fertigen Download gibt [V].
-- **Screenshot des Library-Fensters auf Englisch** [N] in `docs/images/library.png`. Er zeigt Aufnahmen des Nutzers [N], kopiert in eine Test-Library.
+- **Screenshot des Library-Fensters auf Englisch** [N] in `docs/images/library.png`. Er zeigt Aufnahmen des Nutzers [N], kopiert in eine Test-Library. Seit der [integrierten Titelleiste](2027-01-01-integrierte-titelleiste-design.md) zeigt er erfundene Testbilder [N].
 - **Nichts Privates im Bild:** Von der Aufnahme des Browsers ist nur der Seiteninhalt zu sehen, ohne Tabs und Profilbild [V]. Zwei Aufnahmen hätten das Fenster kaum gefüllt, deshalb gibt es von einer mehrere Ausschnitte und Beispielnamen [E].
 
 ## Nicht enthalten

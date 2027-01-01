@@ -24,7 +24,7 @@ Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom 
 
 ## Genauigkeit
 
-Maße und Farben stammen aus dem Code und aus `gpui-component` 1.2.0. Mit der laufenden App verglichen ist nur die dunkle Library. Editor, Einstellungen, Overlay und alle hellen Ansichten sind nicht mit der App verglichen. Titelleiste und Berechtigungshinweis zeichnet macOS, sie sind angenähert.
+Maße und Farben stammen aus dem Code und aus `gpui-component` 1.2.0. Mit der laufenden App verglichen ist nur die dunkle Library. Editor, Einstellungen, Overlay und alle hellen Ansichten sind nicht mit der App verglichen. Ampelknöpfe und Berechtigungshinweis zeichnet macOS, sie sind angenähert. Seit der [integrierten Titelleiste](2027-01-01-integrierte-titelleiste-design.md) gibt es keine eigene Titelleiste mehr, die Ansichten sind nachgezogen.
 
 ## Nicht enthalten
 

@@ -2,7 +2,7 @@
 
 A native screenshot app for macOS, written in Rust with [GPUI](https://crates.io/crates/gpui).
 
-![The Rustndrag library window with six captures, some of them cropped and annotated](docs/images/library.png)
+![The Rustndrag library window with one picture selected, some of the pictures cropped or annotated](docs/images/library.png)
 
 Capture a region, a single window or the whole screen. Every capture goes straight into a library, where you can search, rename, copy and delete it, or drag it into another app as a PNG file.
 

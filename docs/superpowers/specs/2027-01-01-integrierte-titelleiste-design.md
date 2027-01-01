@@ -4,7 +4,7 @@ Stand: 2027-01-01. Status: am 2027-01-01 freigegeben [N] und gebaut.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer gesagt oder gewählt, **[V]** Vorschlag, dem der Nutzer nicht widersprochen hat, **[E]** Entscheidung des Autors.
 
-Vorlage ist die Seite „Neu: integrierte Titelleiste“ in `design/rustndrag.figcraft`. Widersprechen sich Bild und Text, gilt dieser Text.
+Vorlage war die Seite „Neu: integrierte Titelleiste“ in `design/rustndrag.figcraft`. Seit dem Bau zeigen die normalen Ansichten dort diesen Stand, die Seite ist entfernt. Widersprechen sich Bild und Text, gilt dieser Text.
 
 ## Absicht
 
@@ -147,7 +147,7 @@ Zuerst wird in der echten App ausprobiert, ob Verschieben, Doppelklick, Vollbild
 
 ## Zum Abschluss
 
-- In FigCraft: „Ansichten dunkel“ und „Ansichten hell“ auf den gebauten Stand bringen, die Leisten als Bausteine anlegen, die Seite „Neu: integrierte Titelleiste“ entfernen.
-- `docs/images/library.png` für die README ist dann veraltet. Das neue Bild macht der Nutzer oder gibt es frei.
+- In FigCraft: „Ansichten dunkel“ und „Ansichten hell“ auf den gebauten Stand bringen, die Leisten als Bausteine anlegen, den alten Baustein „Titelleiste“ und die Seite „Neu: integrierte Titelleiste“ entfernen. Neu als Ansicht sind: gescrollt, Suche ohne Auswahl und kleinstes Fenster [E].
+- `docs/images/library.png` für die README neu aufnehmen, mit erfundenen Testbildern in einer eigenen Library [N]. Die Ampelknöpfe stammen aus einer zweiten Aufnahme desselben Fensters, weil es beim Foto nicht vorn war.
 - Im Hauptdesign verweist die Stelle zum Namensfeld „unten im Fenster“ auf diese Spec.
 - Statustabelle in `CLAUDE.md` ergänzen.
