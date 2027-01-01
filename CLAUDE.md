@@ -39,6 +39,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 | Quick preview with the space bar (Quick Look) | done | `2026-12-31-schnellvorschau-design.md` |
 | Stage 2a: editor with crop, rectangle, arrow, text, undo, copy and drag | done | `2026-12-31-editor-design.md` |
 | German and English UI, chosen from the language of the Mac | done | `2027-01-01-mehrsprachigkeit-design.md` |
+| Integrated title bar and floating bars in the library | done | `2027-01-01-integrierte-titelleiste-design.md` |
 | Distribution with the user's own Developer ID and notarisation | on hold until the user says otherwise | main design |
 | Stage 2b: oval, highlighter, blur, emoji tool, PNG/JPEG export | on hold, the user is happy with the current features | none yet |
 | Stage 3: folders, own trash, list view, batch rename, timer, last selection, scaling, sharing, printing, menu bar icon, floating window, login item | not started | main design |
@@ -82,6 +83,8 @@ Library, settings and cache then all live in that folder. Start the app with `op
 | `src/ui/app.rs`, `src/ui/app/` | `AppState`: paths, windows, preferences, the only way to start a capture, quitting |
 | `src/ui/model.rs`, `src/ui/model/` | `LibraryModel`: entries, selection, saving edits; independent of windows |
 | `src/ui/grid.rs`, `library_window.rs`, `thumb_cache.rs`, `preview.rs` | library window |
+| `src/ui/title_row.rs`, `src/ui/icons.rs` | top row that replaces the title bar in all windows (wrap its controls in `control`), line icons |
+| `src/ui/library_window/bars.rs` | title row, fade, selection bar, hits and zoom of the library |
 | `src/ui/editor/` | editor window: `canvas` (view and layers), `tools`, `typing`, `cropping`, `passing` (copy and drag), `toolbar` |
 | `src/ui/handout.rs` | copy and drag, shared by library and editor |
 | `src/ui/jobs.rs` | accepted work that must finish before the app quits |

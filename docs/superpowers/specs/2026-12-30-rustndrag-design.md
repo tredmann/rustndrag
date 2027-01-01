@@ -104,7 +104,7 @@ Der Aufbau folgt SnapNDrag, die Optik ist aktuelles macOS mit hellem und dunklem
 - **Ansichten:** Raster mit stufenloser Größe und Liste. Sortierung nach Datum, Name oder Größe, optional nach Datum gruppiert.
 - **Suche:** filtert beim Tippen in Name, App-Name und Fenstertitel.
 - **Papierkorb:** Löschen verschiebt dorthin, Zurücklegen ist möglich. Geleert wird nur von Hand und mit Rückfrage.
-- **Umbenennen:** einzeln im Namensfeld unten im Fenster, mehrere mit Name plus fortlaufender Nummer (Startwert, Mindeststellen, älteste zuerst).
+- **Umbenennen:** einzeln im Namensfeld unten im Fenster (seit der [integrierten Titelleiste](2027-01-01-integrierte-titelleiste-design.md) in einer schwebenden Leiste), mehrere mit Name plus fortlaufender Nummer (Startwert, Mindeststellen, älteste zuerst).
 - **Neue Aufnahmen** heißen `screenshot_1`, `screenshot_2` und so weiter. Präfix und Stellenzahl sind einstellbar.
 - **Leertaste** öffnet eine große Vorschau, **Doppelklick** den Editor [E], siehe [Editor, Etappe 2a](2026-12-31-editor-design.md). Die Vorschau ist vor Etappe 2 vorgezogen, siehe [Schnellvorschau](2026-12-31-schnellvorschau-design.md).
 

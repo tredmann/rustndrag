@@ -1,6 +1,6 @@
 # Integrierte Titelleiste und schwebende Leisten: Design
 
-Stand: 2027-01-01. Status: am 2027-01-01 freigegeben [N], noch nicht gebaut.
+Stand: 2027-01-01. Status: am 2027-01-01 freigegeben [N] und gebaut.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer gesagt oder gewählt, **[V]** Vorschlag, dem der Nutzer nicht widersprochen hat, **[E]** Entscheidung des Autors.
 
@@ -36,7 +36,7 @@ Für gescrollte Bilder oben: feste Fläche, durchscheinend, alles schwebend oder
 - Die Titelleiste ist durchsichtig, und der Inhalt reicht bis an den oberen Rand (`appears_transparent`).
 - Die Ampelknöpfe bleiben die echten von macOS, nur an neuer Stelle: links 20 Punkt, senkrecht mittig in der oberen Zeile [E].
 - Die obere Zeile ist 52 Punkt hoch, in den Einstellungen 44 [E].
-- **Verschieben:** Freie Flächen der oberen Zeile verschieben das Fenster. Knöpfe und Felder tun das nicht [E].
+- **Verschieben:** Freie Flächen der oberen Zeile verschieben das Fenster. Knöpfe und Felder tun das nicht, auch nicht der Griff zum Herausziehen. Dazu steckt jedes Bedienelement der Zeile in `title_row::control` [E].
 - **Doppelklick** auf freie Flächen tut, was in den Systemeinstellungen für Titelleisten gewählt ist [E].
 - **Vollbild:** Die Ampelknöpfe sind dort nicht zu sehen, der Inhalt rückt auf 12 Punkt an den linken Rand [E].
 - Der Fenstertitel bleibt gesetzt, für Mission Control, Menü „Fenster“ und Bedienungshilfen [E].
@@ -57,6 +57,7 @@ Ampelknöpfe, daneben Bereich, Fenster, Bildschirm, rechts die Suche mit Lupe. B
 - Unten endet das Raster mit 68 Punkt freiem Platz. So lassen sich auch die letzten Namen über die Leisten scrollen [V].
 - Springt die Auswahl zu einem Bild, per Pfeiltaste oder nach einer Aufnahme, liegt es danach zwischen oberer Zeile und Leisten, nicht darunter [E]. Ist die Zeile höher als dieser Platz, steht ihr Anfang unter der oberen Zeile, und das Ende liegt unter den Leisten [E].
 - Der Rollbalken beginnt unter der oberen Zeile [E].
+- Bis zum unteren Fensterrand sind Bilder zu sehen. GPUI lässt Zeilen weg, die erst im unteren Innenabstand beginnen, deshalb zeichnet das Raster dort eine Zeile mehr [E].
 
 ### Auswahlleiste unten links
 
@@ -75,6 +76,8 @@ Sie schwebt 16 Punkt vom linken und unteren Rand, ist 44 Punkt hoch und hat rund
 - Nach einem Klick auf ein Symbol hat wieder das Raster die Tastatur, damit Pfeiltasten und Leertaste weitergehen [E].
 - **Namensfeld:** Enter im Raster springt hinein, Enter und Verlassen übernehmen, Esc verwirft. Alles wie heute.
 - Die Leiste erscheint und verschwindet ohne Animation [E].
+- Zwischen Anzahl und Symbolen steht ein dünner Trenner. Die Symbole bekommen unter der Maus eine eigene Farbe, weil sie keine Beschriftung haben [E].
+- Verschwindet ein Feld oder Knopf mit dem Fokus, bekommt das Raster die Tastatur. Sonst wirkten ⌘F und die Pfeiltasten nicht mehr [E].
 - **Doppelklick auf ein Bild, über dem dabei die Leiste erscheint:** Der zweite Klick gehört weiter dem Bild und öffnet den Editor, in der Leiste löst er nichts aus. Beginnt ein Doppelklick auf der Leiste, gilt er der Leiste. Herausziehen mit dem zweiten Druck geht an dieser Stelle nicht, es passiert dann nichts [E].
 - **Treffer:** Die Kapsel ist 36 Punkt hoch wie der Zoom und steht auf derselben Höhe [E]. Sie erscheint, solange im Suchfeld etwas steht, und weicht der Auswahlleiste, sobald ein Bild ausgewählt ist. Ohne Treffer gibt es keine Kapsel, das sagt schon der Text in der Mitte [E].
 - **Folge der Wahl:** Ohne Auswahl und ohne Suche steht nirgends mehr, wie viele Bilder da sind. Heute steht dort „0 von 16 ausgewählt“.
@@ -94,14 +97,14 @@ Die kleinste Breite bleibt 620 Punkt. Unter 760 Punkt [E]
 
 ### Hinweise und leere Library
 
-- Fehler und defekte Einträge stehen wie heute direkt unter der oberen Zeile [V]. Solange einer zu sehen ist, beginnt das Raster darunter, mit dem heutigen Abstand und ohne Verlauf. Sonst lägen die Bilder unter dem Hinweis [E].
-- Die Texte für leere Library, keine Treffer und Laden stehen weiter in der Mitte.
+- Fehler und defekte Einträge stehen wie heute direkt unter der oberen Zeile [V]. Solange einer zu sehen ist, beginnt das Raster darunter, mit dem heutigen Abstand und ohne Verlauf. Sonst lägen die Bilder unter dem Hinweis [E]. Die Stelle beim Scrollen bleibt dabei gleich, ein oben angeschnittenes Bild bleibt angeschnitten [E].
+- Die Texte für leere Library, keine Treffer und Laden stehen weiter in der Mitte, bei einem Hinweis in der Mitte des Platzes darunter [E].
 
 ## Editor
 
 - Obere Zeile: Ampelknöpfe, Werkzeuge, in der Mitte der Name des Bildes, rechts Original, Herausziehen, Kopieren [V].
 - Die zweite Zeile mit Farbe und Linie oder Schriftgröße bleibt oben. Schwebend würde sie das Bild verdecken, das gerade bearbeitet wird [V].
-- Der Name ist gedämpft, wird bei Bedarf gekürzt und folgt einer Umbenennung sofort. Unter 900 Punkt Fensterbreite entfällt er [E]. Er lässt sich hier nicht ändern.
+- Der Name ist gedämpft, wird bei Bedarf gekürzt und folgt einer Umbenennung sofort. Unter 900 Punkt Fensterbreite entfällt er, darüber ist er höchstens so breit wie das Fenster minus 780 Punkt, sonst berührte er die Werkzeuge [E]. Er lässt sich hier nicht ändern.
 - Meldungen liegen weiter über dem Bild, unter den beiden Zeilen.
 
 ## Einstellungen

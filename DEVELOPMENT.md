@@ -65,6 +65,10 @@ To make sure Rustndrag is never signed with certain certificates, list them in `
 
 The certificate is only valid on your own Mac. Distribution to other Macs, with a Developer ID and notarization, is still to be done.
 
+## Controls in the title row
+
+The windows have no separate title bar; free space in the top row moves the window. Wrap every control you put there in `title_row::control` (`src/ui/title_row.rs`). Without it, pressing the control moves the window and a double click zooms it.
+
 ## Adding a language
 
 Using French as an example:
