@@ -22,9 +22,9 @@ use super::library_window::LibraryWindow;
 use super::model::LibraryModel;
 use super::preview::{Preview, Viewer};
 use super::strings;
-use crate::capture::{CaptureBackend, CaptureError, CaptureFlow, Frozen, Selection};
+use crate::capture::{CaptureBackend, CaptureError, CaptureFlow, Captured, Frozen, Selection};
 use crate::hotkeys::{HotkeyError, Hotkeys, SystemRegistrar};
-use crate::library::{CaptureMode, Entry, Store, StoreError};
+use crate::library::{CaptureMode, Store, StoreError};
 use crate::overlay::{OverlayMode, PreviewLoader, preview_loader, run_overlay};
 use crate::platform::KeyPress;
 use crate::platform::quick_look::QuickLook;
@@ -323,42 +323,43 @@ impl AppState {
         };
         cx.spawn(async move |cx| {
             let result = capture(flow, mode, settings, previews, &job, cx).await;
-            cx.update(|cx| AppState::capture_ended(mode, result, job, cx));
+            cx.update(|cx| AppState::capture_ended(result, job, cx));
         })
         .detach();
     }
 
-    fn capture_ended(
-        mode: CaptureMode,
-        result: Result<Vec<Entry>, CaptureError>,
-        job: JobGuard,
-        cx: &mut App,
-    ) {
+    fn capture_ended(result: Result<Captured, CaptureError>, job: JobGuard, cx: &mut App) {
         let model = AppState::model(cx);
-        if result.is_err() {
+        let Captured { entries, failure } = result.unwrap_or_else(|err| Captured {
+            entries: Vec::new(),
+            failure: Some(err),
+        });
+        if failure.is_some() {
             job.fail();
         }
         drop(job);
         let leaving = cx.global::<AppState>().quit_after_capture
             && AppState::is_unattended(cx)
-            && result.is_ok();
+            && failure.is_none();
         // Ein zweiter Auslöser endet sofort, während die erste Auswahl noch offen
         // ist. Beenden bräche sie ab, also entscheidet erst die letzte Aufnahme.
         let last = !AppState::jobs(cx).pending().contains(&Job::Capture);
         cx.global_mut::<AppState>().quit_after_capture = leaving && !last;
-        match result {
+        let only = match &entries[..] {
+            [entry] => Some(entry.id.clone()),
+            _ => None,
+        };
+        let is_empty = entries.is_empty();
+        // Auch neben einem Fehler: Von mehreren Monitoren können einzelne gelingen.
+        model.update(cx, |model, cx| {
+            for entry in entries {
+                model.added(entry, cx);
+            }
+        });
+        match failure {
             // Abgebrochen, zu klein oder es lief schon eine Aufnahme.
-            Ok(entries) if entries.is_empty() => {}
-            Ok(entries) => {
-                let only = match &entries[..] {
-                    [entry] => Some(entry.id.clone()),
-                    _ => None,
-                };
-                model.update(cx, |model, cx| {
-                    for entry in entries {
-                        model.added(entry, cx);
-                    }
-                });
+            None if is_empty => {}
+            None => {
                 if leaving || AppState::jobs(cx).is_closed() {
                     // Die App endet gleich.
                 } else {
@@ -372,16 +373,12 @@ impl AppState {
                 }
             }
             // Fehler zeigen das Fenster immer, sonst blieben sie unbemerkt.
-            Err(CaptureError::PermissionMissing) => {
+            Some(CaptureError::PermissionMissing) => {
                 model.update(cx, |model, cx| model.report_missing_permission(cx));
                 AppState::show_library(cx);
             }
-            Err(err) => {
+            Some(err) => {
                 AppState::report(strings::capture_failed(&err), cx);
-                // Von mehreren Monitoren können die ersten schon gespeichert sein.
-                if mode == CaptureMode::Screen {
-                    AppState::load_library(cx);
-                }
                 AppState::show_library(cx);
             }
         }
@@ -547,7 +544,7 @@ async fn capture(
     previews: PreviewLoader,
     job: &JobGuard,
     cx: &mut AsyncApp,
-) -> Result<Vec<Entry>, CaptureError> {
+) -> Result<Captured, CaptureError> {
     let overlay_mode = match mode {
         CaptureMode::Region => OverlayMode::Region,
         CaptureMode::Window => OverlayMode::Window,
@@ -564,7 +561,7 @@ async fn capture(
         })
         .await?;
     let Some(frozen) = begun else {
-        return Ok(Vec::new());
+        return Ok(Captured::default());
     };
     let (frozen, selection) = if job.is_cancelled() {
         (frozen, Ok(Selection::Cancelled))
@@ -594,7 +591,10 @@ async fn capture(
     if let Some(err) = failure {
         return Err(err);
     }
-    Ok(entry.into_iter().collect())
+    Ok(Captured {
+        entries: entry.into_iter().collect(),
+        failure: None,
+    })
 }
 
 fn window_options(cx: &App) -> WindowOptions {

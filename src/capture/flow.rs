@@ -13,7 +13,7 @@ use super::{
     CaptureBackend, CaptureError, DisplayInfo, Frozen, FrozenDisplay, Selection, WindowInfo,
 };
 use crate::geometry::{PointF, RectF, selection_to_pixels};
-use crate::library::{CaptureMode, Entry, Meta, NewEntry, Store, next_name};
+use crate::library::{CaptureMode, Entry, META_VERSION, Meta, NewEntry, Store, next_name};
 use crate::settings::Settings;
 
 /// Hält das Laufend-Flag und gibt es beim Drop wieder frei, auch bei Fehler und Panic.
@@ -61,6 +61,15 @@ pub struct CaptureFlow {
     running: AtomicBool,
     /// Aufnahmezeit des Standbilds aus `begin`, für Bereichsaufnahmen in `finish`.
     frozen_at: Mutex<Option<DateTime<Local>>>,
+}
+
+/// Was eine Aufnahme ergeben hat.
+#[derive(Debug, Default)]
+pub struct Captured {
+    /// Alle sind gespeichert.
+    pub entries: Vec<Entry>,
+    /// Der erste Fehler, wenn einzelne Monitore gescheitert sind.
+    pub failure: Option<CaptureError>,
 }
 
 struct Shot {
@@ -147,10 +156,11 @@ impl CaptureFlow {
     }
 
     /// Nimmt ganze Monitore auf (den unter dem Mauszeiger oder alle), ein Eintrag pro Monitor.
-    /// Leere Liste, wenn schon eine Aufnahme läuft.
-    pub fn capture_screens(&self, settings: &Settings) -> Result<Vec<Entry>, CaptureError> {
+    /// Scheitert einer, kommen die anderen trotzdem an die Reihe. Keine Einträge,
+    /// wenn schon eine Aufnahme läuft.
+    pub fn capture_screens(&self, settings: &Settings) -> Result<Captured, CaptureError> {
         let Some(_guard) = RunGuard::acquire(&self.running) else {
-            return Ok(Vec::new());
+            return Ok(Captured::default());
         };
         self.require_permission()?;
         let all = self.backend.displays()?;
@@ -164,23 +174,36 @@ impl CaptureFlow {
                     .ok_or(CaptureError::DisplayGone)?,
             ]
         };
-        let mut entries = self.known_entries();
-        let mut created = Vec::new();
+        let mut known = self.known_entries();
+        let mut captured = Captured::default();
         for info in targets {
-            let image = self
-                .backend
-                .capture_display(info.id, settings.show_cursor)?;
-            let shot = Shot {
-                scale: image.width() as f32 / info.frame.w as f32,
-                image,
-                mode: CaptureMode::Screen,
-                app_name: None,
-                window_title: None,
-                captured_at: Local::now(),
-            };
-            created.push(self.store_shot(shot, settings, &mut entries)?);
+            match self.capture_screen(info, settings, &mut known) {
+                Ok(entry) => captured.entries.push(entry),
+                Err(err) if captured.failure.is_none() => captured.failure = Some(err),
+                Err(err) => eprintln!("Monitor {} nicht aufgenommen: {err}", info.id),
+            }
         }
-        Ok(created)
+        Ok(captured)
+    }
+
+    fn capture_screen(
+        &self,
+        info: DisplayInfo,
+        settings: &Settings,
+        known: &mut Vec<Entry>,
+    ) -> Result<Entry, CaptureError> {
+        let image = self
+            .backend
+            .capture_display(info.id, settings.show_cursor)?;
+        let shot = Shot {
+            scale: image.width() as f32 / info.frame.w as f32,
+            image,
+            mode: CaptureMode::Screen,
+            app_name: None,
+            window_title: None,
+            captured_at: Local::now(),
+        };
+        self.store_shot(shot, settings, known)
     }
 
     fn require_permission(&self) -> Result<(), CaptureError> {
@@ -214,7 +237,7 @@ impl CaptureFlow {
         let name = next_name(entries, &settings.name_prefix, settings.name_digits);
         let entry = self.store.add(NewEntry {
             meta: Meta {
-                version: 1,
+                version: META_VERSION,
                 name,
                 captured_at: shot.captured_at,
                 mode: shot.mode,

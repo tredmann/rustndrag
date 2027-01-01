@@ -61,7 +61,7 @@ fn capture_overtaken_by_a_quit_opens_no_overlay(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 0);
-    assert!(captured.now_or_never().unwrap().unwrap().is_empty());
+    assert!(captured.now_or_never().unwrap().unwrap().entries.is_empty());
     let next = flow.begin().unwrap();
     assert!(next.is_some(), "die Aufnahme läuft noch immer");
 }

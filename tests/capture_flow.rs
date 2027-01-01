@@ -314,7 +314,7 @@ fn all_displays_creates_one_entry_each() {
 
     // Aus: nur der Monitor unter dem Mauszeiger.
     f.settings.all_displays = false;
-    let one = f.flow.capture_screens(&f.settings).unwrap();
+    let one = f.flow.capture_screens(&f.settings).unwrap().entries;
     assert_eq!(one.len(), 1);
     assert_eq!(one[0].meta.name, "screenshot_1");
     assert_eq!((one[0].meta.width, one[0].meta.height), (60, 40));
@@ -323,7 +323,7 @@ fn all_displays_creates_one_entry_each() {
 
     // An: ein Eintrag pro Monitor, die Namen laufen weiter.
     f.settings.all_displays = true;
-    let both = f.flow.capture_screens(&f.settings).unwrap();
+    let both = f.flow.capture_screens(&f.settings).unwrap().entries;
     assert_eq!(both.len(), 2);
     assert_eq!(both[0].meta.name, "screenshot_2");
     assert_eq!(both[1].meta.name, "screenshot_3");
@@ -376,7 +376,8 @@ fn capture_screens_is_ignored_while_a_capture_runs() {
     let frozen = f.begin();
     let calls = f.backend.calls();
 
-    assert!(f.flow.capture_screens(&f.settings).unwrap().is_empty());
+    let ignored = f.flow.capture_screens(&f.settings).unwrap();
+    assert!(ignored.entries.is_empty() && ignored.failure.is_none());
     assert_eq!(f.backend.calls(), calls);
     assert!(f.entries().is_empty());
 
@@ -385,7 +386,8 @@ fn capture_screens_is_ignored_while_a_capture_runs() {
     f.flow
         .finish(frozen, Selection::Cancelled, &f.settings)
         .unwrap();
-    assert_eq!(f.flow.capture_screens(&f.settings).unwrap().len(), 1);
+    let captured = f.flow.capture_screens(&f.settings).unwrap();
+    assert_eq!(captured.entries.len(), 1);
 }
 
 #[test]
@@ -513,7 +515,7 @@ fn capture_is_saved_even_if_the_names_are_unknown() {
     mode(0o755);
 
     assert_eq!(region.unwrap().unwrap().meta.name, "screenshot_1");
-    assert_eq!(screens.unwrap()[0].meta.name, "screenshot_1");
+    assert_eq!(screens.unwrap().entries[0].meta.name, "screenshot_1");
     assert_eq!(f.entries().len(), 3);
 }
 

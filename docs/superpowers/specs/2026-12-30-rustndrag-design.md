@@ -68,7 +68,7 @@ Am wichtigsten sind dem Nutzer [N]:
 4. Fenster: Das Fenster unter dem Mauszeiger wird hervorgehoben, ein Klick nimmt es auf. Es wird einzeln aufgenommen, verdeckte Teile sind also vollständig enthalten. Die Aufnahme entsteht beim Klick und darf vom Standbild leicht abweichen [E]. Ruht der Mauszeiger kurz auf einem Fenster, erscheint es in der Auswahl vollständig vorn, auch wenn andere es verdecken [N]. Das ist nur Anzeige: Die echten Fenster bleiben, wo sie sind, und ein Klick trifft immer das Fenster, das dort wirklich vorn liegt [E].
 5. Esc bricht jederzeit ab, ohne Eintrag in der Library.
 
-**Bildschirm** nimmt den Monitor unter dem Mauszeiger auf. Optional alle Monitore, dann ein Eintrag pro Monitor [E].
+**Bildschirm** nimmt den Monitor unter dem Mauszeiger auf. Optional alle Monitore, dann ein Eintrag pro Monitor [E]. Fällt dabei einer aus, gilt [Ausfall eines Monitors](2027-01-01-monitorausfall-und-neuere-metadaten-design.md).
 
 **Letzte Auswahl** nimmt denselben Bereich sofort neu auf. Gibt es den Monitor oder das Fenster nicht mehr, startet die normale Auswahl.
 

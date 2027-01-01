@@ -1,6 +1,6 @@
 # Ausfall eines Monitors und neuere Metadaten: Design
 
-Stand: 2027-01-01. Status: vom Nutzer freigegeben.
+Stand: 2027-01-01. Status: vom Nutzer freigegeben, umgesetzt.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** unwidersprochener Vorschlag, **[E]** Entscheidung des Autors.
 

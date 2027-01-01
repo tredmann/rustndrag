@@ -11,7 +11,7 @@ use image::RgbaImage;
 use crate::geometry::RectF;
 use crate::library::StoreError;
 
-pub use flow::CaptureFlow;
+pub use flow::{CaptureFlow, Captured};
 
 /// Ein Monitor. `frame` ist global (Punkte, Ursprung oben links am Hauptmonitor),
 /// `id` ist die `CGDirectDisplayID`, also `u64::from(gpui::DisplayId)`.

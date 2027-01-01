@@ -29,10 +29,9 @@ use tempfile::TempDir;
 struct FakeBackend {
     permission: AtomicBool,
     requested: AtomicUsize,
-    /// Monitore; nur der erste lässt sich aufnehmen.
     displays: Mutex<Vec<DisplayInfo>>,
-    /// Auch der zweite lässt sich aufnehmen.
-    second_display: Mutex<bool>,
+    /// Monitore, die sich nicht aufnehmen lassen, anfangs der zweite.
+    failing: Mutex<Vec<u32>>,
 }
 
 impl CaptureBackend for FakeBackend {
@@ -49,8 +48,7 @@ impl CaptureBackend for FakeBackend {
         Ok(self.displays.lock().unwrap()[0].id)
     }
     fn capture_display(&self, id: u32, _: bool) -> Result<RgbaImage, CaptureError> {
-        let works = *self.second_display.lock().unwrap();
-        if id != self.displays.lock().unwrap()[0].id && !works {
+        if self.failing.lock().unwrap().contains(&id) {
             return Err(CaptureError::DisplayGone);
         }
         Ok(RgbaImage::new(1920, 1080))
@@ -115,7 +113,7 @@ fn start_in(dir: TempDir, names: &[&str], settings: Settings, cx: &mut TestAppCo
         } else {
             vec![display(1)]
         }),
-        second_display: Mutex::new(false),
+        failing: Mutex::new(vec![2]),
     });
     cx.update(|cx| {
         gpui_component::init(cx);
@@ -359,19 +357,48 @@ fn a_single_capture_opens_its_editor(cx: &mut TestAppContext) {
 #[gpui::test]
 fn several_captures_at_once_open_the_library_instead(cx: &mut TestAppContext) {
     let app = start_with(&[], open_editor_after_capture(true), cx);
-    *app.backend.second_display.lock().unwrap() = true;
+    app.backend.failing.lock().unwrap().clear();
     capture(CaptureMode::Screen, cx);
     assert_eq!(names_on_disk(&app), ["screenshot_1", "screenshot_2"]);
     assert_eq!(editors_and_windows(cx), (0, 1));
 }
 
-/// Auch wenn von mehreren Bildern schon eines gespeichert ist.
+/// Auch wenn genau ein Bild gelungen ist: Der Editor läge über der Meldung.
 #[gpui::test]
-fn failed_capture_opens_no_editor(cx: &mut TestAppContext) {
-    let _app = start_with(&[], open_editor_after_capture(true), cx);
+fn a_failing_display_does_not_stop_the_other(cx: &mut TestAppContext) {
+    let gone = "Aufnahme fehlgeschlagen: Der Monitor ist nicht mehr vorhanden";
+    for after_capture in [
+        AfterCapture::ShowLibrary,
+        AfterCapture::OpenEditor,
+        AfterCapture::StayInBackground,
+    ] {
+        for failing in [1, 2] {
+            let mut cx = cx.new_app();
+            let cx = &mut cx;
+            let settings = Settings {
+                after_capture,
+                ..open_editor_after_capture(true)
+            };
+            let app = start_with(&["alt"], settings, cx);
+            *app.backend.failing.lock().unwrap() = vec![failing];
+            capture(CaptureMode::Screen, cx);
+            let case = format!("{after_capture:?}, Monitor {failing}");
+            assert_eq!(names_on_disk(&app), ["alt", "screenshot_1"], "{case}");
+            assert_eq!(selected(cx), ["screenshot_1"], "{case}");
+            assert_eq!(errors(cx), [gone], "{case}");
+            assert_eq!(editors_and_windows(cx), (0, 1), "{case}");
+        }
+    }
+}
+
+#[gpui::test]
+fn all_displays_failing_gives_one_message(cx: &mut TestAppContext) {
+    let app = start_with(&[], open_editor_after_capture(true), cx);
+    *app.backend.failing.lock().unwrap() = vec![1, 2];
     capture(CaptureMode::Screen, cx);
-    assert_eq!(editors_and_windows(cx), (0, 1));
+    assert_eq!(names_on_disk(&app), [""; 0]);
     assert_eq!(errors(cx).len(), 1);
+    assert_eq!(editors_and_windows(cx), (0, 1));
 }
 
 #[gpui::test]
@@ -974,7 +1001,7 @@ fn failed_load_removes_no_cached_copies(cx: &mut TestAppContext) {
         permission: AtomicBool::new(true),
         requested: AtomicUsize::new(0),
         displays: Mutex::default(),
-        second_display: Mutex::new(false),
+        failing: Mutex::new(vec![2]),
     });
     cx.update(|cx| {
         gpui_component::init(cx);
