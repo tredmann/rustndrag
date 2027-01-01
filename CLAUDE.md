@@ -1,18 +1,129 @@
 # Rustndrag
 
-## Jede Änderung beginnt mit einem Brainstorming
+Native macOS screenshot app in Rust with GPUI, a personal replacement for SnapNDrag Pro 4.5.6: capture a region, window or screen, keep everything in a library, edit, and pass the image on by copy or drag.
 
-Vor jeder Änderung zuerst den Skill `superpowers:brainstorming` ausführen und daraus eine Spec schreiben. Erst wenn der Nutzer die Spec freigegeben hat, wird umgesetzt.
+The user speaks German. Talk to them in German; code identifiers, commit messages and this file are English, code comments and UI texts are German.
 
-Das gilt für neue Funktionen, geändertes Verhalten, Fehlerbehebungen und Umbauten, auch wenn sie klein wirken. Ausgenommen sind nur triviale Änderungen ohne Einfluss auf das Verhalten, zum Beispiel Tippfehler oder Formatierung. Im Zweifel ist eine Änderung nicht trivial.
+## Every change starts with a brainstorming
 
-Bei einem Fehler darf die Ursache vorher untersucht werden. Die Behebung selbst braucht eine Spec, bei kleinen Fehlern genügen wenige Sätze.
+Before any change, run the skill `superpowers:brainstorming` and write a spec from it. Build only after the user has approved the spec.
 
-## Specs werden mit committet
+This covers new features, changed behaviour, bug fixes and refactorings, even if they look small. The only exceptions are trivial changes that do not affect behaviour, such as typos or formatting. When in doubt, a change is not trivial.
 
-Die Specs in `docs/superpowers/specs/` sind zusammen die vollständige Liste aller Funktionen und Entscheidungen.
+For a bug, the cause may be investigated first. The fix itself needs a spec; for small bugs a few sentences are enough.
 
-- Jede Spec liegt dort als `JJJJ-MM-TT-<thema>-design.md` und wird spätestens mit der Umsetzung committet, nie weggelassen.
-- Sie nennt die Funktion, jede Entscheidung mit Begründung und was bewusst nicht gemacht wird. Kennzeichnung wie in der ersten Spec: [N] vom Nutzer, [V] unwidersprochener Vorschlag, [E] Entscheidung des Autors.
-- Entscheidungen, die erst während der Umsetzung fallen, werden vor dem Abschluss in der Spec nachgetragen.
-- Ersetzt eine Spec eine frühere Entscheidung, bekommt die alte Stelle einen Verweis auf die neue Spec. Alte Specs werden nicht gelöscht.
+## Specs are committed
+
+The specs in `docs/superpowers/specs/` together are the complete list of all features and decisions.
+
+- Each spec is stored there as `YYYY-MM-DD-<topic>-design.md` (in German) and committed with the implementation at the latest, never left out.
+- It names the feature, every decision with its reason, and what is deliberately not done. Markers: [N] said or chosen by the user, [V] proposal the user did not object to, [E] decision by the author.
+- Decisions made during implementation are added to the spec before the work is finished.
+- If a spec replaces an earlier decision, the old passage gets a pointer to the new spec. Old specs are never deleted.
+
+## Status (2027-01-01)
+
+| Part | State | Spec |
+|---|---|---|
+| Stage 0: overlay and drag spike | done, findings in `docs/superpowers/notes/etappe-0.md` | main design |
+| Stage 1: capture, hotkeys, library, search, drag, copy, app bundle | done, except distribution | `2026-12-30-rustndrag-design.md` (main design) |
+| Quick preview with the space bar (Quick Look) | done | `2026-12-31-schnellvorschau-design.md` |
+| Stage 2a: editor with crop, rectangle, arrow, text, undo, copy and drag | done | `2026-12-31-editor-design.md` |
+| Distribution with the user's own Developer ID and notarisation | on hold until the user says otherwise | main design |
+| Stage 2b: oval, highlighter, blur, emoji tool, PNG/JPEG export | on hold, the user is happy with the current features | none yet |
+| Stage 3: folders, own trash, list view, batch rename, timer, last selection, scaling, sharing, printing, menu bar icon, floating window, login item | not started | main design |
+
+Do not start or push parts that are on hold. The main design describes the full vision, so a feature mentioned there is not necessarily built; this table and the code decide. The plans in `docs/superpowers/plans/` are historical.
+
+The repository is local only, without a remote. The user's everyday copy is `/Applications/Rustndrag.app`; it does not update itself.
+
+## Commands
+
+A Homebrew Rust may come first in the `PATH`, so put rustup in front. The toolchain is pinned in `rust-toolchain.toml`.
+
+```sh
+export PATH=$HOME/.cargo/bin:$PATH
+cargo test                    # everything; no real windows, captures, Trash or clipboard
+cargo test --lib editor       # one area
+cargo +stable fmt
+cargo clippy --all-targets    # three known hints: capture/macos.rs (2), geometry.rs (1); add none
+scripts/bundle.sh             # builds, signs and verifies dist/Rustndrag.app
+```
+
+Try the app with a separate library, never with the user's real one:
+
+```sh
+open --env RUSTNDRAG_LIBRARY=/path/to/test-folder dist/Rustndrag.app
+```
+
+Library, settings and cache then all live in that folder. Start the app with `open`, not by running the binary: otherwise the terminal's screen recording permission applies. `examples/fill_library.rs` creates test entries. The `*_smoke.rs` examples open real windows or capture the real screen, so announce them first.
+
+## Architecture
+
+| Path | Responsibility |
+|---|---|
+| `src/capture/` | `CaptureBackend` trait, ScreenCaptureKit backend (`macos.rs`), capture flow without GPUI or macOS (`flow.rs`) |
+| `src/overlay/` | selection on a frozen image, one window per display; `selection.rs` is the pure state |
+| `src/library/` | on-disk store, entries, search; `edits.rs` saves edits and renders the output |
+| `src/edit/` | editor document, geometry, text model, undo history; free of GPUI and macOS |
+| `src/platform.rs`, `src/platform/` | narrow native calls; `draw.rs` draws annotations, `quick_look.rs` wraps the preview panel |
+| `src/output.rs`, `src/thumbs.rs`, `src/cache_dir.rs` | drag files, clipboard, thumbnails, cache cleanup |
+| `src/hotkeys.rs`, `src/settings.rs` | global hotkeys, settings file |
+| `src/ui/app.rs`, `src/ui/app/` | `AppState`: paths, windows, preferences, the only way to start a capture, quitting |
+| `src/ui/model.rs`, `src/ui/model/` | `LibraryModel`: entries, selection, saving edits; independent of windows |
+| `src/ui/grid.rs`, `library_window.rs`, `thumb_cache.rs`, `preview.rs` | library window |
+| `src/ui/editor/` | editor window: `canvas` (view and layers), `tools`, `typing`, `cropping`, `passing` (copy and drag), `toolbar` |
+| `src/ui/handout.rs` | copy and drag, shared by library and editor |
+| `src/ui/jobs.rs` | accepted work that must finish before the app quits |
+| `src/ui/strings.rs` | all visible texts |
+
+On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.json` and, once edited, `edits.json` and `edited.png`. Settings are in `~/Library/Application Support/Rustndrag/`, the cache in `~/Library/Caches/app.rustndrag.Rustndrag/`.
+
+## Rules that must hold
+
+**Data**
+
+- `original.png` is never written after the capture. (The user accepted that the Preview app can change it when opened through Quick Look.)
+- Files are written to a temporary file first and then renamed.
+- Broken entries are shown, never deleted. An unreadable `edits.json`, or one from a newer version, is never overwritten; a broken settings file is backed up first.
+- `edits.json` is the truth; `edited.png` can always be regenerated. Stamps tie it to the original and the result.
+- Errors are never swallowed: they reach the user in German, and a message must not get lost because a window closes or the app quits.
+
+**Passing images on**
+
+- Every output goes through `Store::output`: copy, drag, thumbnails and preview use the edited image.
+- If the latest state cannot be saved, copy and drag hand out nothing and say why. They never fall back to an older state or the uncropped original.
+- Copy and drag first take over an open crop frame or open text, from the editor and from the library.
+
+**Code**
+
+- One drawing path: `platform::draw` draws for the window and for the file, so both look the same.
+- Native code only in `src/capture/`, `src/platform.rs` and `src/platform/`, each `unsafe` with a SAFETY comment.
+- User-facing text only in `src/ui/strings.rs`.
+- No network access, no telemetry. No graphics, sounds or files from SnapNDrag.
+- Minimum macOS 14, Apple Silicon only. `gpui` and `gpui-component` are pinned to exact versions and are updated together.
+- Never block the UI thread. The one exception is the wait of at most 2 seconds for drag files.
+
+**GPUI pitfalls**
+
+- A window must not close itself inside its own event handler; use `cx.defer` or a task.
+- `RenderImage` expects BGRA with straight alpha. Release replaced or closed images with `drop_image`.
+- The test executor is single-threaded. Real Quick Look, drags, input methods and hotkeys are replaced in tests and need a check by hand.
+
+## Signing and the user's Mac
+
+- Sign only with the self-signed certificate "Rustndrag Dev". Never use the company certificates in the keychain, and never let a script choose an identity on its own.
+- Do not delete or recreate "Rustndrag Dev": macOS ties the screen recording permission to it.
+- Ask before changing the keychain, before uploading anything to Apple and before pushing anywhere.
+- Work on a branch; merge into `main` only when the user says so.
+- Tests and experiments never touch `~/Pictures`, `~/Library`, the real Trash or the real clipboard. Announce windows, captures and permission dialogs before triggering them.
+
+## Known gaps
+
+- Not checked in the real app: several displays, time until the overlay appears, revoked permission, restoring an entry from the Trash.
+- No log file; technical causes only go to stderr.
+- Two running instances on the same library are not protected against each other.
+- Changing the display arrangement during a selection is not noticed.
+- An open editor does not reload the original if another app changes it. A hand-edited `edits.json` is only noticed at the next save.
+- The message about a dropped crop can be lost when quitting at the wrong moment.
+- Word jumps in Thai text can get stuck in the editor.
