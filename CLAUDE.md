@@ -2,7 +2,7 @@
 
 Native macOS screenshot app in Rust with GPUI, inspired by SnapNDrag Pro 4.5.6 but not affiliated with its maker: capture a region, window or screen, keep everything in a library, edit, and pass the image on by copy or drag.
 
-The user speaks German. Talk to them in German; code identifiers, commit messages and this file are English, code comments are German. UI texts exist in German and English.
+The user speaks German. Talk to them in German; code identifiers, commit messages and this file are English, code comments are German. UI texts exist in German and English. `README.md` (for users) and `DEVELOPMENT.md` (for developers) are English only (`2027-01-01-englische-readme-design.md`).
 
 ## Every change starts with a brainstorming
 
@@ -103,7 +103,7 @@ On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.jso
 
 - One drawing path: `platform::draw` draws for the window and for the file, so both look the same.
 - Native code only in `src/capture/`, `src/platform.rs` and `src/platform/`, each `unsafe` with a SAFETY comment.
-- User-facing text only in `locales/*.yml`, used only through `src/ui/strings.rs`. Every language is complete; tests compare the files. Adding one is described in the README.
+- User-facing text only in `locales/*.yml`, used only through `src/ui/strings.rs`. Every language is complete; tests compare the files. Adding one is described in `DEVELOPMENT.md`.
 - `rust-i18n` stays at the version `gpui-component` uses, otherwise each has its own language setting.
 - Unit tests run in German, `with_language` switches one test. Tests in `tests/` call `set_language` themselves.
 - No network access, no telemetry. No graphics, sounds or files from SnapNDrag.

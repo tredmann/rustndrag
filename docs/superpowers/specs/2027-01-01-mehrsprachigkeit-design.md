@@ -60,7 +60,7 @@ Alle übrigen Kürzel bleiben, wie sie sind.
 2. `resources/fr.lproj/InfoPlist.strings` anlegen.
 3. Die Sprache in `Info.plist` und in die Sprachliste samt Mehrzahlregel in Rust eintragen.
 
-Eine unvollständige Sprache lässt die Tests scheitern. Halb übersetzte Sprachen gibt es deshalb nicht [E]. Die Schritte kommen auch in die README.
+Eine unvollständige Sprache lässt die Tests scheitern. Halb übersetzte Sprachen gibt es deshalb nicht [E]. Die Schritte kommen auch in die README, inzwischen in `DEVELOPMENT.md` ([englische README](2027-01-01-englische-readme-design.md)).
 
 ## Nicht enthalten
 

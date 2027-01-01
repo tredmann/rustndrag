@@ -1,122 +1,71 @@
 # Rustndrag
 
-Screenshot-App für macOS, geschrieben in Rust mit [GPUI](https://crates.io/crates/gpui).
+A native screenshot app for macOS, written in Rust with [GPUI](https://crates.io/crates/gpui).
 
-Rustndrag nimmt einen Bereich, ein einzelnes Fenster oder den ganzen Bildschirm auf. Jede Aufnahme landet ohne Nachfrage in einer Library. Dort lässt sie sich suchen, umbenennen, kopieren, löschen und als PNG-Datei in andere Apps ziehen. Die Leertaste zeigt das markierte Bild groß, die Pfeiltasten blättern dabei weiter. Für jede Aufnahmeart gibt es in den Einstellungen ein systemweites Tastenkürzel, anfangs ist keines belegt. macOS meldet nicht immer, dass eine andere App ein Kürzel schon benutzt. Auf den Hinweis „Schon von einer anderen App belegt“ ist deshalb kein Verlass: Bleibt er aus, kann das Kürzel trotzdem vergeben sein.
+![The Rustndrag library window with six captures, some of them cropped and annotated](docs/images/library.png)
 
-Ein Doppelklick öffnet eine Aufnahme im Editor. In den Einstellungen lässt sich wählen, dass er nach jeder einzelnen Aufnahme von selbst aufgeht.
+Capture a region, a single window or the whole screen. Every capture goes straight into a library, where you can search, rename, copy and delete it, or drag it into another app as a PNG file.
 
-Die Oberfläche gibt es auf Deutsch und Englisch. Sie richtet sich beim Start nach der Sprache des Macs oder der, die dort für Rustndrag eingestellt ist. Passt keine, erscheint sie auf Englisch.
+- **Quick preview:** The space bar shows the selected image large, and the arrow keys move on to the next one.
+- **Editor:** Double-click a capture to crop it or to add rectangles, arrows and text. In the settings you can have the editor open after every single capture.
+- **Keyboard shortcuts:** Each kind of capture can have a system-wide shortcut. None is set at first.
+- **Private:** The app never accesses the network.
+- **Languages:** English and German. At launch, Rustndrag follows the language of your Mac, or the one you chose for it in System Settings. If neither is available, it uses English.
 
-Die App greift nicht auf das Netzwerk zu.
+macOS doesn’t always report that another app already uses a shortcut. If the message “Already taken by another app” doesn’t appear, the shortcut may still be in use elsewhere.
 
-Rustndrag ist inspiriert von SnapNDrag, aber ein eigenständiges Projekt ohne Verbindung zu dessen Hersteller. Es enthält weder Code noch Grafiken oder Klänge daraus.
+Rustndrag is inspired by SnapNDrag but is an independent project, not affiliated with its maker. It contains none of its code, graphics or sounds.
+
+## Installation
+
+You need a Mac with Apple Silicon and macOS 14 or later.
+
+There is no ready-made download yet, so you have to build the app yourself. [DEVELOPMENT.md](DEVELOPMENT.md) explains how.
+
+## Allowing screen recording
+
+If Rustndrag isn’t allowed to record the screen yet, it says so when you start a capture and opens the right place in System Settings with one click. You may need to restart the app afterwards.
 
 ## Editor
 
-Der Editor schneidet Aufnahmen zu und setzt Rechtecke, Pfeile und Text darauf. Alles bleibt auch nach dem Schließen änderbar, das Original wird nie überschrieben. Gespeichert wird nach jedem Schritt von selbst. „Original“ entfernt die ganze Bearbeitung, ⌘Z holt sie zurück, solange das Fenster offen ist.
+Everything you add can still be changed after you close the editor, and the original is never overwritten. Each step is saved automatically. “Original” removes all edits, and ⌘Z brings them back as long as the window is open.
 
-| Taste | Wirkung |
+| Key | Effect |
 |---|---|
-| V, C, R, A, T | Auswahl, Zuschneiden, Rechteck, Pfeil, Text |
-| ⇧ beim Ziehen | Quadrat, beim Pfeil 45°-Schritte |
-| Enter | Zuschnitt übernehmen, im Text eine neue Zeile |
-| Esc | abbrechen, Text beenden, Markierung aufheben; schließt nie das Fenster |
-| Pfeiltasten, mit ⇧ | markiertes Objekt um 1 oder 10 Pixel verschieben |
-| Löschtaste | markiertes Objekt entfernen |
-| ⌘Z, ⇧⌘Z | Rückgängig, Wiederholen |
-| ⌘C | bearbeitetes Bild kopieren, beim Tippen den markierten Text |
-| ⌘+, ⌘−, ⌘0 | vergrößern, verkleinern, einpassen |
-| ⌘W | Fenster schließen |
+| V, C, R, A, T | Select, Crop, Rectangle, Arrow, Text |
+| ⇧ while dragging | square, or 45° steps for arrows |
+| Return | apply the crop, or start a new line in text |
+| Esc | cancel, finish text or deselect; never closes the window |
+| Arrow keys, with ⇧ | move the selected object by 1 or 10 pixels |
+| Delete | remove the selected object |
+| ⌘Z, ⇧⌘Z | undo, redo |
+| ⌘C | copy the edited image, or the selected text while typing |
+| ⌘+, ⌘−, ⌘0 | zoom in, zoom out, fit |
+| ⌘W | close the window |
 
-Ein Doppelklick auf einen Text ändert ihn. Am Griff ⠿ lässt sich das Bild in eine andere App ziehen. Kopieren und Herausziehen geben in Editor und Library immer den bearbeiteten Stand weiter. Lässt er sich nicht speichern, wird nichts weitergegeben, und eine Meldung nennt den Grund.
+Double-click a text to change it. Use the ⠿ handle to drag the image into another app.
 
-## Voraussetzungen
+Copying and dragging always pass on the edited image, from the editor and from the library. If the latest change can’t be saved, nothing is passed on and a message tells you why.
 
-- Mac mit Apple Silicon, macOS 14 oder neuer
-- [rustup](https://rustup.rs): Die passende Rust-Version steht in `rust-toolchain.toml` und wird beim ersten Bauen geladen.
-- Xcode, weil eine Abhängigkeit Swift-Code übersetzt
+## Where your files are
 
-## Bauen
-
-Einmalig das Entwicklungszertifikat anlegen:
-
-```sh
-scripts/dev-cert.sh
-```
-
-Danach bei jedem Bauen:
-
-```sh
-scripts/bundle.sh
-open dist/Rustndrag.app
-```
-
-`bundle.sh` baut, signiert und prüft das Paket. Erst wenn alles geklappt hat, ersetzt es ein vorhandenes `dist/Rustndrag.app`.
-
-Tests laufen mit `cargo test`. Liegt auch ein Rust aus Homebrew auf dem Mac, muss `~/.cargo/bin` im `PATH` davor stehen; `bundle.sh` sorgt selbst dafür.
-
-## Signieren
-
-macOS knüpft die Erlaubnis zur Bildschirmaufnahme an die Signatur. Deshalb wird jeder Build mit demselben Zertifikat signiert, sonst müsste man sie nach jedem Bauen neu erteilen.
-
-`dev-cert.sh` erzeugt dafür das selbst signierte Zertifikat „Rustndrag Dev“ (zehn Jahre gültig) und legt es in den Anmelde-Schlüsselbund. Von den Programmen erhält nur `codesign` Zugriff auf den Schlüssel. Gibt es das Zertifikat schon, passiert nichts. Fragt macOS beim ersten Signieren nach dem Anmeldepasswort, ist „Immer erlauben“ die richtige Antwort. Wer das Zertifikat löscht und neu anlegt, muss die Bildschirmaufnahme danach einmal neu erlauben.
-
-| Variable | Bedeutung | Vorgabe |
-|---|---|---|
-| `RUSTNDRAG_SIGN_IDENTITY` | genauer Name der Identität | `Rustndrag Dev` |
-| `RUSTNDRAG_CODESIGN_FLAGS` | weitere Optionen für `codesign` (nur `bundle.sh`) | leer |
-| `RUSTNDRAG_KEYCHAIN` | Pfad eines anderen Schlüsselbunds, zum Testen | Anmelde-Schlüsselbund, bei `bundle.sh` die Suchliste |
-
-Fehlt die Identität oder ist ihr Name nicht eindeutig, bricht `bundle.sh` ab. Es weicht nie auf eine andere aus.
-
-Zertifikate, mit denen Rustndrag nie signiert werden soll, lassen sich in `scripts/identity.local` sperren, ein Name pro Zeile. Verglichen wird mit dem Namen und dem Inhaber des Zertifikats. Git ignoriert die Datei.
-
-Das Zertifikat gilt nur auf diesem Mac. Die Weitergabe an einen anderen Mac, mit Developer ID und Notarisierung, steht noch aus.
-
-## Bildschirmaufnahme erlauben
-
-Fehlt die Erlaubnis, zeigt Rustndrag beim Aufnehmen einen Hinweis und öffnet auf Klick die passende Stelle in den Systemeinstellungen. Danach kann ein Neustart der App nötig sein.
-
-Die App dafür mit `open` oder im Finder starten. Startet man das Programm im Paket direkt aus dem Terminal, gilt die Erlaubnis des Terminals und nicht die von Rustndrag.
-
-## Speicherorte
-
-| Was | Wo |
+| What | Where |
 |---|---|
-| Aufnahmen | `~/Pictures/Rustndrag Library/`, pro Aufnahme ein Ordner mit `original.png` und `meta.json`, nach einer Bearbeitung auch `edits.json` und `edited.png` |
-| Einstellungen | `~/Library/Application Support/Rustndrag/settings.json` |
-| Cache (Vorschaubilder, Dateien zum Herausziehen) | `~/Library/Caches/app.rustndrag.Rustndrag/` |
+| Captures | `~/Pictures/Rustndrag Library/`, one folder per capture with `original.png` and `meta.json`, plus `edits.json` and `edited.png` once edited |
+| Settings | `~/Library/Application Support/Rustndrag/settings.json` |
+| Cache (thumbnails, files for dragging) | `~/Library/Caches/app.rustndrag.Rustndrag/` |
 
-Gelöschte Aufnahmen liegen im Papierkorb von macOS, jede als Ordner. Er heißt nicht wie die Aufnahme, sondern nach ihrem Zeitpunkt und vier zufälligen Zeichen, zum Beispiel `20261231-080100-096-ed6a`; das Bild darin ist `original.png`. So kommt eine Aufnahme zurück:
+You can delete the cache at any time while the app isn’t running.
 
-1. Den ganzen Ordner aus dem Papierkorb direkt nach `~/Pictures/Rustndrag Library/` ziehen, nicht in einen Unterordner und ohne ihn umzubenennen. „Zurücklegen“ bietet der Finder hier nicht immer an.
-2. Rustndrag mit Cmd+Q beenden und neu starten. Die Library wird nur beim Start eingelesen, das Fenster zu schließen genügt nicht.
+## Restoring a deleted capture
 
-Name und Aufnahmezeit sind danach wieder da, sie stehen in `meta.json` im selben Ordner.
+Deleted captures are in the macOS Trash, each as a folder. The folder isn’t named after the capture but after the time it was taken plus four random characters, for example `20261231-080100-096-ed6a`. The image inside is `original.png`.
 
-Der Cache darf jederzeit weg, solange die App nicht läuft.
+1. Drag the whole folder from the Trash directly into `~/Pictures/Rustndrag Library/`, not into a subfolder, and don’t rename it. The Finder doesn’t always offer “Put Back” here.
+2. Quit Rustndrag with ⌘Q and open it again. Closing the window isn’t enough, because the library is only read at launch.
 
-Mit `RUSTNDRAG_LIBRARY` liegt alles zusammen in einem anderen Ordner, auch Einstellungen (`.settings.json`) und Cache (`.cache/`). Das ist für Versuche gedacht, die echte Library bleibt dabei unberührt:
+The name and the time of the capture come back too, because they are stored in `meta.json` in the same folder.
 
-```sh
-open --env RUSTNDRAG_LIBRARY="$HOME/rustndrag-versuch" dist/Rustndrag.app
-```
-
-## Eine Sprache ergänzen
-
-Am Beispiel Französisch:
-
-1. `locales/en.yml` nach `locales/fr.yml` kopieren und die Texte übersetzen. Platzhalter wie `%{name}` bleiben, wie sie sind.
-2. `resources/fr.lproj/InfoPlist.strings` anlegen, mit der Begründung für die Bildschirmaufnahme.
-3. `fr` in `resources/Info.plist` unter `CFBundleLocalizations` und in `src/ui/language.rs` eintragen, dort auch, ab wann die Mehrzahl gilt.
-
-`cargo test` meldet fehlende Texte, abweichende Platzhalter und vergessene Einträge.
-
-## Icon
-
-`resources/icon.icns` entsteht mit `scripts/icon.sh` aus `scripts/icon.swift`.
-
-## Lizenz
+## License
 
 [MIT](LICENSE)
