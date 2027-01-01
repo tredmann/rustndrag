@@ -111,9 +111,9 @@ fn clicking_and_typing_makes_one_text(cx: &mut TestAppContext) {
     bench.click((100., 100.));
     let asked = bench.asked();
     // Lauter Werkzeugtasten.
-    bench.keys("r p t space a z enter");
+    bench.keys("r a t space v c enter");
     bench.insert("Grüße 👩‍👩‍👧");
-    assert_eq!(bench.typed().unwrap(), "rpt az\nGrüße 👩‍👩‍👧|");
+    assert_eq!(bench.typed().unwrap(), "rat vc\nGrüße 👩‍👩‍👧|");
     assert_eq!(bench.state(), (Tool::Text, None));
     assert_eq!(bench.asked(), asked, "beim Tippen wird nichts gespeichert");
     assert_eq!(bench.saved(), []);
@@ -126,7 +126,7 @@ fn clicking_and_typing_makes_one_text(cx: &mut TestAppContext) {
     let Shape::Text { at, text, size } = &saved[0].shape else {
         panic!("kein Text");
     };
-    assert_eq!((text.as_str(), *size), ("rpt az\nGrüße 👩‍👩‍👧", 20.));
+    assert_eq!((text.as_str(), *size), ("rat vc\nGrüße 👩‍👩‍👧", 20.));
     // Die erste Zeile liegt mittig auf dem Klick.
     let (_, height) = draw::text_size("", 20., 2.);
     assert_near(*at, (100., 100. - height / 2.));
@@ -523,7 +523,7 @@ fn double_click_changes_an_existing_text(cx: &mut TestAppContext) {
     assert_eq!(bench.saved(), start);
 
     // Mit jedem Werkzeug, auch wenn beim Text der erste Klick etwas Neues beginnt.
-    for tool in ["t", "r", "p"] {
+    for tool in ["t", "r", "a"] {
         bench.keys(tool);
         bench.double_click((102., 120.));
         assert_eq!(bench.typed().unwrap(), "|Text", "{tool}");

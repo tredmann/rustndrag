@@ -93,7 +93,7 @@ fn large(cx: &mut TestAppContext) -> Bench {
 #[gpui::test]
 fn crop_tool_shows_the_whole_original_and_the_frame(cx: &mut TestAppContext) {
     let mut bench = bench(vec![], cx);
-    bench.keys("z");
+    bench.keys("c");
     assert_eq!(bench.state(), (Tool::Crop, None));
     assert_eq!(bench.frame(), Some(WHOLE));
     assert_eq!(bench.marks(), 9, "Rahmen und Griffe, nichts ist dunkel");
@@ -150,7 +150,7 @@ fn everything_but_the_frame_is_darkened_once() {
 fn dragging_in_the_whole_image_draws_a_frame(cx: &mut TestAppContext) {
     let mut bench = bench(vec![], cx);
     let asked = bench.asked();
-    bench.keys("z");
+    bench.keys("c");
     bench.drag((99.6, 50.4), (199.6, 130.4));
     assert_eq!(bench.frame(), Some(pixel_rect(100, 50, 100, 80)));
     assert_eq!(bench.state(), (Tool::Crop, None));
@@ -160,7 +160,7 @@ fn dragging_in_the_whole_image_draws_a_frame(cx: &mut TestAppContext) {
 #[gpui::test]
 fn dragging_outside_the_frame_replaces_it(cx: &mut TestAppContext) {
     let mut bench = cropped(crop(100, 100, 100, 100), cx);
-    bench.keys("z");
+    bench.keys("c");
     bench.drag((300., 250.), (260., 220.));
     assert_eq!(bench.frame(), Some(pixel_rect(260, 220, 40, 30)));
     // Über den Rand hinaus und von außerhalb herein.
@@ -179,7 +179,7 @@ fn dragging_outside_the_frame_replaces_it(cx: &mut TestAppContext) {
 fn click_or_drag_beside_the_image_keeps_the_frame(cx: &mut TestAppContext) {
     let start = pixel_rect(100, 100, 100, 100);
     let mut bench = cropped(crop(100, 100, 100, 100), cx);
-    bench.keys("z");
+    bench.keys("c");
     bench.click((300., 250.));
     bench.double_click((300., 250.));
     bench.drag((300., 250.), (304., 252.));
@@ -199,7 +199,7 @@ fn click_or_drag_beside_the_image_keeps_the_frame(cx: &mut TestAppContext) {
 #[gpui::test]
 fn frame_is_moved_inside_the_image(cx: &mut TestAppContext) {
     let mut bench = cropped(crop(100, 100, 100, 100), cx);
-    bench.keys("z");
+    bench.keys("c");
     bench.drag((130., 130.), (132., 131.));
     assert_eq!(bench.frame(), Some(pixel_rect(100, 100, 100, 100)));
     bench.drag((130., 130.), (150.4, 119.6));
@@ -213,7 +213,7 @@ fn frame_is_moved_inside_the_image(cx: &mut TestAppContext) {
 #[gpui::test]
 fn handles_resize_the_frame(cx: &mut TestAppContext) {
     let mut bench = bench(vec![], cx);
-    bench.keys("z");
+    bench.keys("c");
     // Am Bildrand, und neben der Mitte angefasst springt nichts.
     bench.drag((404., 306.), (304., 256.));
     assert_eq!(bench.frame(), Some(pixel_rect(0, 0, 300, 250)));
@@ -234,7 +234,7 @@ fn handles_resize_the_frame(cx: &mut TestAppContext) {
 #[gpui::test]
 fn shift_counts_at_once(cx: &mut TestAppContext) {
     let mut bench = bench(vec![], cx);
-    bench.keys("z");
+    bench.keys("c");
     bench.down((100., 100.));
     bench.drag_to((160., 130.), NONE);
     bench.window.simulate_modifiers_change(Modifiers::shift());
@@ -250,7 +250,7 @@ fn small_frame_can_be_moved_and_resized(cx: &mut TestAppContext) {
         for (w, h) in [(10, 10), (30, 10), (10, 100)] {
             save("a", crop(150, 120, w, h), cx);
             cx.run_until_parked();
-            bench.keys("z");
+            bench.keys("c");
             bench.keys(zoom);
             let inside = (150. + f64::from(w) / 4., 120. + f64::from(h) / 4.);
             bench.drag(inside, (inside.0 + 20., inside.1 + 14.));
@@ -272,7 +272,7 @@ fn small_frame_can_be_moved_and_resized(cx: &mut TestAppContext) {
 #[gpui::test]
 fn tiny_frame_can_be_grabbed_beside_it(cx: &mut TestAppContext) {
     let mut bench = cropped(crop(150, 120, 10, 10), cx);
-    bench.keys("z cmd-- cmd-- cmd--");
+    bench.keys("c cmd-- cmd-- cmd--");
     assert_eq!(bench.zoom(), 0.25);
     bench.drag((155., 155.), (175., 205.));
     assert_eq!(bench.frame(), Some(pixel_rect(170, 170, 10, 10)));
@@ -288,7 +288,7 @@ fn frame_of_a_tiny_original_is_all_of_it(cx: &mut TestAppContext) {
         editor,
         window,
     };
-    bench.keys("z");
+    bench.keys("c");
     bench.drag((-20., -20.), (30., 30.));
     assert_eq!(bench.frame(), Some(pixel_rect(0, 0, 6, 4)));
     bench.keys("enter");
@@ -298,7 +298,7 @@ fn frame_of_a_tiny_original_is_all_of_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn scrolling_during_a_drag_keeps_the_frame_under_the_mouse(cx: &mut TestAppContext) {
     let mut bench = bench(vec![], cx);
-    bench.keys("z cmd-+ cmd-+ cmd-+ cmd-+");
+    bench.keys("c cmd-+ cmd-+ cmd-+ cmd-+");
     bench.down((200., 150.));
     bench.drag_to((220., 170.), NONE);
     let place = bench.place((220., 170.));
@@ -318,7 +318,7 @@ fn scrolling_during_a_drag_keeps_the_frame_under_the_mouse(cx: &mut TestAppConte
 fn enter_takes_the_frame_as_one_step(cx: &mut TestAppContext) {
     let start = vec![frame(120., 60., 30., 30.)];
     let mut bench = bench(start.clone(), cx);
-    bench.keys("z");
+    bench.keys("c");
     bench.drag((100., 50.), (200., 100.));
     bench.drag((150., 75.), (160., 80.));
     let asked = bench.asked();
@@ -366,9 +366,9 @@ fn enter_works_while_the_tool_button_has_the_focus(cx: &mut TestAppContext) {
 fn crop_can_be_widened_again_and_objects_keep_their_place(cx: &mut TestAppContext) {
     let start = vec![frame(20., 20., 30., 30.), text(150., 100., "Text")];
     let mut bench = bench(start.clone(), cx);
-    bench.keys("z");
+    bench.keys("c");
     bench.drag((100., 50.), (200., 150.));
-    bench.keys("enter z");
+    bench.keys("enter c");
     assert_eq!(bench.frame(), Some(pixel_rect(100, 50, 100, 100)));
     bench.drag((100., 50.), (10., 10.));
     bench.keys("enter");
@@ -379,7 +379,7 @@ fn crop_can_be_widened_again_and_objects_keep_their_place(cx: &mut TestAppContex
     assert_eq!(bench.edits(), widened);
 
     // Das ganze Bild ist kein Zuschnitt.
-    bench.keys("z");
+    bench.keys("c");
     bench.drag((10., 10.), (-10., -10.));
     bench.drag((200., 150.), (420., 320.));
     bench.keys("enter");
@@ -398,9 +398,9 @@ fn unchanged_frame_is_no_step(cx: &mut TestAppContext) {
     ] {
         let mut bench = cropped(edits.clone(), cx);
         let asked = bench.asked();
-        bench.keys("z enter");
+        bench.keys("c enter");
         assert_eq!(bench.state().0, Tool::Select);
-        bench.keys("z");
+        bench.keys("c");
         bench.drag((150., 100.), (151., 101.));
         bench.keys("enter");
         assert_eq!(bench.edits(), edits);
@@ -416,7 +416,7 @@ fn untouched_frame_leaves_an_external_change_alone(cx: &mut TestAppContext) {
     for start in [Edits::default(), crop(100, 50, 200, 100)] {
         for keys in ["enter", "cmd-c"] {
             let mut bench = cropped(start.clone(), cx);
-            bench.keys("z");
+            bench.keys("c");
             save("a", crop(10, 20, 60, 50), cx);
             cx.run_until_parked();
             let asked = bench.asked();
@@ -428,7 +428,7 @@ fn untouched_frame_leaves_an_external_change_alone(cx: &mut TestAppContext) {
             // Verschoben gilt er.
             save("a", start.clone(), cx);
             cx.run_until_parked();
-            bench.keys("z");
+            bench.keys("c");
             save("a", crop(10, 20, 60, 50), cx);
             cx.run_until_parked();
             bench.drag((150., 300.), (200., 200.));
@@ -444,11 +444,11 @@ fn untouched_frame_leaves_an_external_change_alone(cx: &mut TestAppContext) {
 fn escape_ends_the_drag_then_the_frame(cx: &mut TestAppContext) {
     let start = crop(100, 50, 200, 100);
     let mut bench = cropped(start.clone(), cx);
-    bench.keys("z");
+    bench.keys("c");
     bench.drag((310., 200.), (350., 250.));
     bench.down((10., 200.));
     bench.drag_to((60., 250.), NONE);
-    bench.keys("enter cmd-z backspace z a");
+    bench.keys("enter cmd-z backspace c v");
     assert_eq!(bench.frame(), Some(pixel_rect(10, 200, 50, 50)));
     bench.keys("escape");
     bench.drag_to((90., 260.), NONE);
@@ -467,14 +467,14 @@ fn other_tools_drop_the_frame_and_the_same_one_keeps_it(cx: &mut TestAppContext)
     let start = crop(100, 50, 200, 100);
     let mut bench = cropped(start.clone(), cx);
     for (key, tool) in [
-        ("a", Tool::Select),
+        ("v", Tool::Select),
         ("r", Tool::Rect),
-        ("p", Tool::Arrow),
+        ("a", Tool::Arrow),
         ("t", Tool::Text),
     ] {
-        bench.keys("z");
+        bench.keys("c");
         bench.drag((310., 200.), (350., 250.));
-        bench.keys("z");
+        bench.keys("c");
         bench.press("tool-crop");
         assert_eq!(bench.frame(), Some(pixel_rect(310, 200, 40, 50)));
         bench.keys(key);
@@ -492,14 +492,14 @@ fn leaving_the_tool_fits_the_view(cx: &mut TestAppContext) {
     let mut bench = large(cx);
     let fitted = bench.zoom();
     assert!(fitted < 0.5);
-    bench.keys("cmd-+ cmd-+ z");
+    bench.keys("cmd-+ cmd-+ c");
     assert_eq!(bench.zoom(), fitted, "das ganze Original");
     for (keys, expected) in [("escape", fitted), ("a", fitted), ("cmd-z", fitted)] {
-        bench.keys("z cmd-+ cmd-+");
+        bench.keys("c cmd-+ cmd-+");
         bench.keys(keys);
         assert_eq!(bench.zoom(), expected, "{keys}");
     }
-    bench.keys("z");
+    bench.keys("c");
     bench.drag((1000., 1000.), (1500., 1400.));
     bench.keys("cmd-+ enter");
     assert_eq!(bench.edits(), crop(1000, 1000, 500, 400));
@@ -532,10 +532,10 @@ fn undo_and_redo_only_drop_the_frame(cx: &mut TestAppContext) {
     bench.drag((50., 50.), (150., 110.));
     bench.keys("r");
     bench.drag((200., 50.), (250., 110.));
-    bench.keys("cmd-z z");
+    bench.keys("cmd-z c");
     let one = objects(vec![frame(50., 50., 100., 60.)]);
     for key in ["cmd-z", "cmd-shift-z"] {
-        bench.keys("z");
+        bench.keys("c");
         bench.drag((100., 50.), (200., 150.));
         bench.keys(key);
         assert_eq!((bench.frame(), bench.state().0), (None, Tool::Select));
@@ -553,7 +553,7 @@ fn objects_are_shown_but_out_of_reach(cx: &mut TestAppContext) {
     let mut bench = bench(start.clone(), cx);
     bench.click((80., 50.));
     assert_eq!(bench.state().1, Some(1));
-    bench.keys("z");
+    bench.keys("c");
     assert_eq!(bench.state().1, None);
     bench.click((80., 50.));
     bench.double_click((160., 115.));
@@ -591,7 +591,7 @@ fn crop_needs_an_image(cx: &mut TestAppContext) {
         window,
     };
     bench.press("tool-crop");
-    bench.keys("z enter");
+    bench.keys("c enter");
     assert_eq!((bench.state().0, bench.frame()), (Tool::Select, None));
 }
 
@@ -602,7 +602,7 @@ fn saving_and_renaming_elsewhere_do_not_disturb_the_frame(cx: &mut TestAppContex
     let start = vec![frame(50., 50., 100., 60.)];
     let mut bench = bench(start.clone(), cx);
     let (a, b) = (entry("a", cx).id, entry("b", cx).id);
-    bench.keys("z");
+    bench.keys("c");
     bench.drag((100., 50.), (200., 150.));
     bench.down((210., 200.));
     bench.drag_to((260., 250.), NONE);
@@ -630,7 +630,7 @@ fn saving_and_renaming_elsewhere_do_not_disturb_the_frame(cx: &mut TestAppContex
 fn closing_drops_the_frame(cx: &mut TestAppContext) {
     let start = vec![frame(50., 50., 100., 60.)];
     let mut bench = bench(start.clone(), cx);
-    bench.keys("z");
+    bench.keys("c");
     bench.drag((100., 50.), (200., 150.));
     bench.down((210., 200.));
     bench.drag_to((260., 250.), NONE);
@@ -642,7 +642,7 @@ fn closing_drops_the_frame(cx: &mut TestAppContext) {
 #[gpui::test]
 fn quitting_drops_the_frame(cx: &mut TestAppContext) {
     let mut bench = bench(vec![], cx);
-    bench.keys("z");
+    bench.keys("c");
     bench.drag((100., 50.), (200., 150.));
     quit(cx);
     assert_eq!(bench.library.exits.get(), 1);
@@ -662,14 +662,14 @@ fn finished_input_contains_what_was_open(cx: &mut TestAppContext) {
     assert_eq!((bench.state().0, bench.typed()), (Tool::Select, None));
 
     // Auch ein Ziehen, das noch läuft.
-    bench.keys("z");
+    bench.keys("c");
     bench.down((100., 50.));
     bench.drag_to((200., 150.), NONE);
     bench.finish_input();
     assert_eq!(bench.edits().crop, Some(pixel_rect(100, 50, 100, 100)));
     assert_eq!((bench.state().0, bench.frame()), (Tool::Select, None));
     let asked = bench.asked();
-    bench.keys("z");
+    bench.keys("c");
     bench.finish_input();
     assert_eq!(bench.asked(), asked, "unverändert ist kein Schritt");
 }
@@ -704,7 +704,7 @@ fn original_removes_everything_as_one_step(cx: &mut TestAppContext) {
 fn original_drops_an_open_frame_or_text(cx: &mut TestAppContext) {
     let start = vec![text(50., 50., "Text")];
     let mut bench = bench(start.clone(), cx);
-    bench.keys("z");
+    bench.keys("c");
     bench.drag((100., 50.), (200., 150.));
     bench.press("original");
     assert_eq!((bench.frame(), bench.state().0), (None, Tool::Select));
@@ -729,7 +729,7 @@ fn original_is_locked_without_edits(cx: &mut TestAppContext) {
     let mut bench = bench(vec![], cx);
     let asked = bench.asked();
     bench.press("original");
-    bench.keys("z");
+    bench.keys("c");
     bench.drag((100., 50.), (200., 150.));
     bench.press("original");
     assert_eq!(bench.frame(), Some(pixel_rect(100, 50, 100, 100)));

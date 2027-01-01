@@ -14,16 +14,16 @@ use crate::ui::strings;
 impl EditorWindow {
     pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tools = Tool::ALL.map(|tool| {
-            let (id, label, name, key) = match tool {
-                Tool::Select => ("tool-select", strings::SELECT, strings::SELECT, "A"),
-                Tool::Crop => ("tool-crop", strings::CROP, strings::CROP, "Z"),
-                Tool::Rect => ("tool-rect", "▭", strings::RECT, "R"),
-                Tool::Arrow => ("tool-arrow", "→", strings::ARROW, "P"),
-                Tool::Text => ("tool-text", "T", strings::TEXT, "T"),
+            let (id, label, name) = match tool {
+                Tool::Select => ("tool-select", strings::SELECT, strings::SELECT),
+                Tool::Crop => ("tool-crop", strings::CROP, strings::CROP),
+                Tool::Rect => ("tool-rect", "▭", strings::RECT),
+                Tool::Arrow => ("tool-arrow", "→", strings::ARROW),
+                Tool::Text => ("tool-text", "T", strings::TEXT),
             };
             choice(id, label, self.tool == tool)
                 .accessibility_label(name)
-                .tooltip(strings::tool(name, key))
+                .tooltip(strings::tool(name, &tool.key().to_uppercase()))
                 .disabled(!self.can_use(tool))
                 .on_click(cx.listener(move |this, _, _, cx| this.use_tool(tool, cx)))
         });

@@ -38,6 +38,17 @@ impl Tool {
         Tool::Arrow,
         Tool::Text,
     ];
+
+    /// Die Taste kommt vom englischen Namen und gilt in jeder Sprache.
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Tool::Select => "v",
+            Tool::Crop => "c",
+            Tool::Rect => "r",
+            Tool::Arrow => "a",
+            Tool::Text => "t",
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Action)]
@@ -48,12 +59,8 @@ actions!(editor, [Undo, Redo, DeleteObject, Cancel]);
 
 pub(super) fn bind_keys(cx: &mut App) {
     let (context, always) = (Some(NOT_TYPING), Some(CONTEXT));
+    cx.bind_keys(Tool::ALL.map(|tool| KeyBinding::new(tool.key(), UseTool(tool), context)));
     cx.bind_keys([
-        KeyBinding::new("a", UseTool(Tool::Select), context),
-        KeyBinding::new("z", UseTool(Tool::Crop), context),
-        KeyBinding::new("r", UseTool(Tool::Rect), context),
-        KeyBinding::new("p", UseTool(Tool::Arrow), context),
-        KeyBinding::new("t", UseTool(Tool::Text), context),
         KeyBinding::new("cmd-z", Undo, always),
         KeyBinding::new("cmd-shift-z", Redo, always),
         KeyBinding::new("backspace", DeleteObject, context),

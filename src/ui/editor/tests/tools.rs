@@ -178,7 +178,7 @@ fn shift_draws_squares_and_arrows_in_steps(cx: &mut TestAppContext) {
     bench.keys("r");
     bench.drag_with((200., 200.), (150., 180.), Modifiers::shift());
     assert_eq!(bench.rect(0), area_of(150., 150., 50., 50.));
-    bench.keys("p");
+    bench.keys("a");
     bench.drag_with((50., 50.), (150., 56.), Modifiers::shift());
     let Shape::Arrow { from, to, line } = bench.saved()[1].shape else {
         panic!("kein Pfeil");
@@ -188,7 +188,7 @@ fn shift_draws_squares_and_arrows_in_steps(cx: &mut TestAppContext) {
     assert_eq!(bench.state(), (Tool::Select, Some(1)));
     assert_eq!(bench.marks(), 2);
 
-    bench.keys("p");
+    bench.keys("a");
     bench.drag((31., 41.), (60., 91.));
     assert_eq!(bench.saved()[2], arrow((31., 41.), (60., 91.)));
 }
@@ -213,7 +213,7 @@ fn shift_counts_at_once_during_a_drag(cx: &mut TestAppContext) {
 #[gpui::test]
 fn click_without_dragging_creates_nothing(cx: &mut TestAppContext) {
     let mut bench = bench(vec![], cx);
-    for (key, tool) in [("r", Tool::Rect), ("p", Tool::Arrow)] {
+    for (key, tool) in [("r", Tool::Rect), ("a", Tool::Arrow)] {
         bench.keys(key);
         bench.click((100., 100.));
         bench.drag((100., 100.), (105., 100.));
@@ -598,7 +598,7 @@ fn undo_goes_back_to_the_opened_state_and_saves_each_step(cx: &mut TestAppContex
         slice::from_ref(&first),
         "älter geht es nicht"
     );
-    bench.keys("p");
+    bench.keys("a");
     bench.drag((200., 200.), (250., 250.));
     bench.click((100., 50.));
     bench.keys("backspace");
@@ -716,15 +716,29 @@ fn keys_and_buttons_choose_every_tool(cx: &mut TestAppContext) {
     let mut bench = bench(vec![], cx);
     bench.press("tool-crop");
     assert_eq!(bench.state().0, Tool::Crop);
-    bench.keys("p");
+    bench.keys("a");
     assert_eq!(bench.state().0, Tool::Arrow);
-    bench.keys("z");
+    bench.keys("c");
     assert_eq!(bench.state().0, Tool::Crop);
     bench.keys("t");
     assert_eq!(bench.state().0, Tool::Text);
     bench.press("tool-rect");
     assert_eq!(bench.state().0, Tool::Rect);
-    bench.keys("a");
+    bench.keys("v");
+    assert_eq!(bench.state().0, Tool::Select);
+}
+
+#[gpui::test]
+fn tool_keys_are_the_same_in_every_language(cx: &mut TestAppContext) {
+    assert_eq!(Tool::ALL.map(Tool::key), ["v", "c", "r", "a", "t"]);
+    let mut bench = bench(vec![], cx);
+    for tool in Tool::ALL.into_iter().rev() {
+        // Beim Text gilt die Taste, solange noch nichts getippt wird.
+        bench.keys(tool.key());
+        assert_eq!(bench.state().0, tool);
+    }
+    // Die früheren Tasten.
+    bench.keys("z p");
     assert_eq!(bench.state().0, Tool::Select);
 }
 
@@ -937,7 +951,7 @@ fn drawing_tool_clears_the_selection(cx: &mut TestAppContext) {
     for tool in ["tool-rect", "tool-arrow", "tool-text", "tool-crop"] {
         bench.click((80., 50.));
         bench.press("tool-select");
-        bench.keys("a");
+        bench.keys("v");
         assert_eq!(bench.state(), (Tool::Select, Some(0)));
         bench.press(tool);
         assert_eq!(bench.state().1, None);

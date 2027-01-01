@@ -95,7 +95,7 @@ impl Bench {
 
     /// Öffnet den Rahmen und zieht ihn auf 100 × 80 Pixel auf.
     fn open_frame(&mut self) {
-        self.keys("z");
+        self.keys("c");
         self.drag((100., 50.), (200., 130.));
     }
 }
@@ -185,7 +185,7 @@ fn copy_after_a_failed_save_keeps_the_clipboard_and_says_why(cx: &mut TestAppCon
     assert!(bench.window.debug_bounds("messages").is_none());
 
     fs::remove_file(path).unwrap();
-    bench.keys("z");
+    bench.keys("c");
     bench.drag((100., 50.), (150., 100.));
     bench.press("copy");
     // Gezogen hat die linke obere Ecke.
@@ -379,7 +379,7 @@ fn library_ends_a_running_drag_in_the_editor(cx: &mut TestAppContext) {
     for by_drag in [false, true] {
         let mut bench = bench(vec![], cx);
         let mut library = open_library(cx);
-        bench.keys("z");
+        bench.keys("c");
         bench.down((100., 50.));
         bench.drag_to((200., 130.), Modifiers::none());
         let png = pass_on_from_library(by_drag, &mut library, cx);
@@ -393,7 +393,7 @@ fn untouched_frame_is_no_step_for_the_library(cx: &mut TestAppContext) {
     for by_drag in [false, true] {
         let mut bench = bench(vec![], cx);
         let mut library = open_library(cx);
-        bench.keys("z");
+        bench.keys("c");
         let png = pass_on_from_library(by_drag, &mut library, cx);
         assert_eq!(size_of(&png), (400, 300));
         assert_eq!(entry("a", cx).edits, None);
