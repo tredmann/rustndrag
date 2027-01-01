@@ -769,7 +769,7 @@ fn change_while_quitting_is_refused_and_says_why(cx: &mut TestAppContext) {
     let jobs = cx.read(|cx| AppState::model(cx).read(cx).jobs().clone());
     jobs.close();
     bench.keys("right");
-    assert_eq!(bench.error(), Some(strings::edits_while_quitting().into()));
+    assert_eq!(bench.error(), Some(strings::edits_while_quitting()));
     assert!(bench.window.debug_bounds("edits-error").is_some());
     assert_eq!(bench.rect(0).x, 50., "nicht gespeichert");
     jobs.reopen();

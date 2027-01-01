@@ -42,7 +42,7 @@ for flag in ${flags[@]+"${flags[@]}"}; do
         fail "Die Identität kommt nur aus RUSTNDRAG_SIGN_IDENTITY, nicht aus RUSTNDRAG_CODESIGN_FLAGS (${flag})."
 done
 
-/usr/bin/plutil -lint -s "$plist"
+/usr/bin/plutil -lint -s "$plist" "$root"/resources/*.lproj/InfoPlist.strings
 version=$(/usr/bin/awk -F'"' '
     /^\[/ { package = ($0 == "[package]") }
     package && /^version *=/ { print $2; exit }' "$root/Cargo.toml")
@@ -99,6 +99,8 @@ new=$work/Rustndrag.app
 mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
 cp -X "$plist" "$new/Contents/Info.plist"
 cp -X "$root/resources/icon.icns" "$new/Contents/Resources/icon.icns"
+# Die Abfrage zur Bildschirmaufnahme in jeder Sprache.
+cp -RX "$root"/resources/*.lproj "$new/Contents/Resources/"
 cp -X "$binary" "$new/Contents/MacOS/$(plist_value CFBundleExecutable)"
 
 # Über den SHA-1-Wert, weil codesign bei Namen auch Teiltreffer nimmt.
