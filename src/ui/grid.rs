@@ -275,9 +275,19 @@ impl Grid {
 
     fn reveal_cursor(&self, window: &Window, cx: &App) {
         if let Some(position) = self.model.read(cx).cursor_position() {
-            let columns = Layout::new(window.viewport_size().width, self.thumb_size).columns;
+            let layout = Layout::new(window.viewport_size().width, self.thumb_size);
+            // Vor dem ersten Zeichnen ist der Platz noch unbekannt.
+            let drawn = self.scroll.0.borrow().last_item_size;
+            let too_tall = drawn.is_some_and(|size| px(layout.row_height) > size.item.height);
+            // `Nearest` spränge bei einer Zeile, die nie ganz zu sehen ist, zwischen
+            // ihrem Anfang und ihrem Ende hin und her.
+            let strategy = if too_tall {
+                ScrollStrategy::Top
+            } else {
+                ScrollStrategy::Nearest
+            };
             self.scroll
-                .scroll_to_item(position / columns, ScrollStrategy::Nearest);
+                .scroll_to_item(position / layout.columns, strategy);
         }
     }
 

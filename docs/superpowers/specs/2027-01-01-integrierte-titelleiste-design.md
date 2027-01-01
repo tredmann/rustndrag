@@ -55,7 +55,7 @@ Ampelknöpfe, daneben Bereich, Fenster, Bildschirm, rechts die Suche mit Lupe. B
 - Knöpfe und Suche bekommen eine deckende Fläche, damit kein Bild durchscheint [V].
 - Klicks in der oberen Zeile treffen nie ein Bild darunter. Scrollen geht dort weiterhin [E].
 - Unten endet das Raster mit 68 Punkt freiem Platz. So lassen sich auch die letzten Namen über die Leisten scrollen [V].
-- Springt die Auswahl zu einem Bild, per Pfeiltaste oder nach einer Aufnahme, liegt es danach zwischen oberer Zeile und Leisten, nicht darunter [E].
+- Springt die Auswahl zu einem Bild, per Pfeiltaste oder nach einer Aufnahme, liegt es danach zwischen oberer Zeile und Leisten, nicht darunter [E]. Ist die Zeile höher als dieser Platz, steht ihr Anfang unter der oberen Zeile, und das Ende liegt unter den Leisten [E].
 - Der Rollbalken beginnt unter der oberen Zeile [E].
 
 ### Auswahlleiste unten links

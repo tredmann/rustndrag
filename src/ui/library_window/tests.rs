@@ -205,6 +205,34 @@ fn jumping_keeps_the_picture_between_the_bars(cx: &mut TestAppContext) {
     }
 }
 
+/// Die Zeile ist höher als der Platz zwischen oberer Zeile und Leisten. Dann zählt
+/// ihr Anfang.
+#[gpui::test]
+fn a_row_taller_than_the_free_space_shows_its_top(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = long_library(cx);
+    let grid = cx.update(|window, cx| {
+        let root = window.root::<gpui_component::Root>().flatten().unwrap();
+        let view = root.read(cx).view().clone();
+        let library = view.downcast::<LibraryWindow>().unwrap();
+        library.read(cx).grid.clone()
+    });
+    cx.update(|window, cx| grid.update(cx, |grid, cx| grid.set_thumb_size(400., window, cx)));
+    cx.simulate_resize(size(px(960.), px(440.)));
+    // Je zwei Bilder in einer Zeile, am Anfang, mittendrin und am Ende.
+    for (down, left) in [(0, 1), (5, 11), (20, COUNT - 1)] {
+        for _ in 0..down {
+            cx.simulate_keystrokes("down");
+        }
+        for key in ["right", "left", "right", "left"] {
+            cx.simulate_keystrokes(key);
+            let number: usize = selected(&mut cx)[0].parse().unwrap();
+            assert!(number == left || number == left + 1, "{number}");
+            let top = cell(number, &mut cx).expect("nicht gezeichnet").top();
+            assert_eq!(top, px(68.), "{number}");
+        }
+    }
+}
+
 #[gpui::test]
 fn clicks_on_the_title_row_do_not_reach_pictures(cx: &mut TestAppContext) {
     let (_dir, mut cx) = long_library(cx);
