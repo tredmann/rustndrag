@@ -23,9 +23,8 @@ use objc2_app_kit::{NSFont, NSFontWeightSemibold};
 
 use crate::edit::{Color, Edits, Object, PixelRect, Point, Rect, Shape};
 
-/// Größte Kantenlänge von `layer` in Gerätepixeln, zugleich die größte Textur auf
-/// Apple Silicon.
-const MAX_LAYER_SIDE: f64 = 16384.;
+/// Größte Kantenlänge einer Textur auf Apple Silicon und damit auch von `layer`.
+pub const MAX_TEXTURE: u32 = 16384;
 
 /// Kasten einschließlich Linie, Pfeilspitze und Überhang der Schrift, in Bildpixeln.
 pub fn bounds(object: &Object, factor: f64) -> Rect {
@@ -65,11 +64,14 @@ pub fn bounds(object: &Object, factor: f64) -> Rect {
 }
 
 /// Breite und Höhe des Textkastens in Bildpixeln; leere Zeilen zählen mit.
+// Das braucht erst die Auswahl im Editor, `caret` und `index_at` die Texteingabe.
+#[cfg_attr(not(test), expect(dead_code))]
 pub fn text_size(text: &str, points: f64, factor: f64) -> (f64, f64) {
     Layout::new(text, points * factor).size()
 }
 
 /// Einfügemarke vor Byte `index`: linke obere Ecke relativ zu `at`, und ihre Höhe.
+#[cfg_attr(not(test), expect(dead_code))]
 pub fn caret(text: &str, points: f64, factor: f64, index: usize) -> (Point, f64) {
     let layout = Layout::new(text, points * factor);
     let index = text.floor_char_boundary(index);
@@ -84,6 +86,7 @@ pub fn caret(text: &str, points: f64, factor: f64, index: usize) -> (Point, f64)
 }
 
 /// Byte-Index zur Stelle relativ zu `at`, immer an einer Zeichengrenze.
+#[cfg_attr(not(test), expect(dead_code))]
 pub fn index_at(text: &str, points: f64, factor: f64, at: Point) -> usize {
     let layout = Layout::new(text, points * factor);
     // Der Zuschlag fängt Rundung ab: `caret` liefert genau die Oberkante der Zeile.
@@ -104,12 +107,13 @@ pub fn index_at(text: &str, points: f64, factor: f64, at: Point) -> usize {
 /// Objekte im Bereich `area` (Bildpixel) mit `zoom` Gerätepixeln je Bildpixel, BGRA
 /// mit geradem Alpha. Angebrochene Pixel werden rechts und unten aufgerundet, das
 /// Bild ist also `width / zoom` Bildpixel breit. `None` bei leerer Fläche und bei
-/// mehr als `MAX_LAYER_SIDE` Pixeln Kantenlänge.
+/// mehr als `MAX_TEXTURE` Pixeln Kantenlänge.
 pub fn layer(objects: &[Object], factor: f64, area: Rect, zoom: f64) -> Option<RgbaImage> {
     let side = |length: f64| {
         let pixels = length * zoom;
         // Der Abzug fängt Rechenreste ab, 10 · 1,1 ist etwas mehr als 11.
-        (pixels > 0. && pixels <= MAX_LAYER_SIDE).then(|| (pixels - 1e-6).ceil().max(1.) as u32)
+        (pixels > 0. && pixels <= f64::from(MAX_TEXTURE))
+            .then(|| (pixels - 1e-6).ceil().max(1.) as u32)
     };
     let (width, height) = (side(area.w)?, side(area.h)?);
     let mut data = raster(objects, factor, (area.x, area.y), zoom, width, height);

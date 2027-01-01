@@ -211,6 +211,16 @@ impl Store {
         }
     }
 
+    /// Gibt einen gescheiterten Stand auf. `output` gibt danach wieder den zuletzt
+    /// gespeicherten heraus. Ein Stand, der noch kommt, bleibt angekündigt.
+    pub fn discard(&self, id: &str) {
+        self.writes.with(id, |slot| {
+            if matches!(slot.newest, Newest::Failed(_)) {
+                slot.newest = Newest::Saved;
+            }
+        });
+    }
+
     /// Schreibt den Stand und löst das Ticket ein, im Hintergrund aufzurufen.
     /// Leere Edits entfernen beide Dateien. Ist schon ein neuerer Stand
     /// gespeichert, bleibt der und kommt zurück. Eine defekte oder neuere

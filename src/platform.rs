@@ -1,7 +1,5 @@
 //! Schmale native Aufrufe, für die GPUI keine eigene Schnittstelle hat.
 
-// Bis der Editor es benutzt, rufen nur die Tests diesen Code auf.
-#[allow(dead_code)]
 pub mod draw;
 pub mod quick_look;
 

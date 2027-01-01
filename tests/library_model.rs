@@ -511,6 +511,57 @@ fn failed_save_says_why_until_one_succeeds(cx: &mut TestAppContext) {
     assert_eq!(library.entry("a", cx).edits, Some(crop(2, 2)));
 }
 
+#[gpui::test]
+fn discarding_a_failed_state_leaves_the_saved_one(cx: &mut TestAppContext) {
+    let library = library(&["a"], cx);
+    let id = library.entry("a", cx).id;
+    library.save(&id, crop(2, 2), cx);
+    cx.run_until_parked();
+    let saved = library.entry("a", cx);
+    let path = saved.dir.join(EDITS_FILE);
+    let on_disk = std::fs::read(&path).unwrap();
+    std::fs::write(&path, "{").unwrap();
+    library.save(&id, crop(1, 1), cx);
+    cx.run_until_parked();
+    std::fs::write(&path, on_disk).unwrap();
+    assert!(library.edits_error(&id, cx).is_some());
+
+    let events = library.watch_edits(cx);
+    let discard = |cx: &mut TestAppContext| {
+        library
+            .model
+            .update(cx, |model, cx| model.discard_edits(&id, cx));
+        cx.run_until_parked();
+    };
+    discard(cx);
+    assert_eq!(library.edits_error(&id, cx), None);
+    assert_eq!(*events.borrow(), [id.as_str()]);
+    assert_eq!(library.entry("a", cx), saved);
+    let output = futures::executor::block_on(library.store.output(&saved)).unwrap();
+    assert_eq!(output.stamp, saved.stamp);
+
+    // Ohne gescheiterten Stand gibt es nichts zu verwerfen, auch beim Speichern nicht.
+    library.save(&id, crop(3, 2), cx);
+    discard(cx);
+    assert_eq!(library.entry("a", cx).edits, Some(crop(3, 2)));
+    assert_eq!(events.borrow().len(), 2);
+
+    // Ein neuer Stand ist unterwegs, erst der entscheidet über den alten Fehler.
+    let on_disk = std::fs::read(&path).unwrap();
+    std::fs::write(&path, "{").unwrap();
+    library.save(&id, crop(1, 1), cx);
+    cx.run_until_parked();
+    std::fs::write(&path, on_disk).unwrap();
+    library.save(&id, crop(4, 2), cx);
+    library
+        .model
+        .update(cx, |model, cx| model.discard_edits(&id, cx));
+    assert!(library.edits_error(&id, cx).is_some());
+    cx.run_until_parked();
+    assert_eq!(library.edits_error(&id, cx), None);
+    assert_eq!(library.entry("a", cx).edits, Some(crop(4, 2)));
+}
+
 #[gpui::test(iterations = 10)]
 fn renaming_and_editing_at_once_keep_each_other(cx: &mut TestAppContext) {
     for rename_first in [true, false] {

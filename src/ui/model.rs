@@ -41,7 +41,8 @@ pub enum LibraryEvent {
     QueryChanged,
     /// Ein Name wurde nicht geschrieben, es gilt weiter der alte.
     RenameFailed,
-    /// Die Bearbeitung des Eintrags mit dieser Id ist gespeichert oder gescheitert.
+    /// Die Bearbeitung des Eintrags mit dieser Id ist gespeichert, gescheitert oder
+    /// verworfen.
     EditsChanged(String),
 }
 
@@ -162,6 +163,11 @@ impl LibraryModel {
 
     pub fn entry(&self, id: &str) -> Option<&Entry> {
         self.entries.iter().find(|entry| entry.id == id)
+    }
+
+    /// Ob das Löschen dieses Eintrags noch läuft.
+    pub(super) fn is_deleting(&self, id: &str) -> bool {
+        self.deleting.contains(id)
     }
 
     pub fn visible(&self) -> &[usize] {

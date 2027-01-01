@@ -1460,6 +1460,22 @@ fn edits_that_failed_before_quitting_prevent_the_first_quit(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn discarded_edits_no_longer_prevent_quitting(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let exits = watch_exit(&app, cx);
+    edit("a", crop(5), cx);
+    fail_to_edit("a", cx);
+    let id = entry("a", cx).id;
+    cx.update(|cx| AppState::model(cx).update(cx, |model, cx| model.discard_edits(&id, cx)));
+    let mut window = open_library(cx);
+    window.simulate_keystrokes("right cmd-c");
+    assert_eq!(copied_width(cx), Some(5));
+    quit(cx);
+    assert_eq!(exits.borrow().len(), 1);
+    assert_eq!(errors(cx), [""; 0]);
+}
+
+#[gpui::test]
 fn quit_names_what_is_still_unsaved_and_ends_once_all_is_repaired(cx: &mut TestAppContext) {
     let app = start(&["a", "b"], cx);
     let exits = watch_exit(&app, cx);

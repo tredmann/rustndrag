@@ -17,7 +17,7 @@ use crate::library::{CaptureMode, Meta, NewEntry, Store, Ticket};
 use crate::settings::Settings;
 use crate::ui::Paths;
 
-struct NoCapture;
+pub(in crate::ui) struct NoCapture;
 
 impl CaptureBackend for NoCapture {
     fn has_permission(&self) -> bool {
@@ -236,6 +236,10 @@ fn only_entry(grid: &Entity<Grid>, cx: &mut VisualTestContext) -> Entry {
     grid.read_with(cx, |grid, cx| grid.model.read(cx).entries()[0].clone())
 }
 
+fn applied(grid: &Entity<Grid>, id: &str, cx: &mut VisualTestContext) -> u64 {
+    grid.read_with(cx, |grid, cx| grid.model.read(cx).edits_applied(id))
+}
+
 /// Ein Stand, auf den ab jetzt jede Ausgabe wartet.
 fn announce(grid: &Entity<Grid>, id: &str, cx: &mut VisualTestContext) -> Ticket {
     grid.read_with(cx, |grid, cx| {
@@ -305,6 +309,7 @@ fn late_output_leaves_a_newer_state_alone(cx: &mut TestAppContext) {
     edit(&grid, &id, 6, cx);
     cx.run_until_parked();
     let asked = only_entry(&grid, cx);
+    let applied = applied(&grid, &asked.id, cx);
     RgbaImage::new(4, 6).save(asked.original_path()).unwrap();
     let model = grid.read_with(cx, |grid, _| grid.model.clone());
     let store = model.read_with(cx, |model, _| model.store().unwrap().clone());
@@ -312,11 +317,65 @@ fn late_output_leaves_a_newer_state_alone(cx: &mut TestAppContext) {
     assert_ne!(output.stamp, asked.stamp);
 
     edit(&grid, &id, 3, cx);
-    model.update(cx, |model, cx| model.output_ready(&asked, &output, cx));
+    model.update(cx, |model, cx| {
+        model.output_ready(&asked, applied, &output, cx)
+    });
     assert_eq!(only_entry(&grid, cx), asked);
     cx.run_until_parked();
     let saved = only_entry(&grid, cx);
-    model.update(cx, |model, cx| model.output_ready(&asked, &output, cx));
+    model.update(cx, |model, cx| {
+        model.output_ready(&asked, applied, &output, cx)
+    });
     assert_eq!(only_entry(&grid, cx), saved);
     assert_eq!(store.load().unwrap().entries, [saved]);
+}
+
+/// Zwei Ausgaben sind unterwegs, die ältere meldet sich zuletzt.
+#[gpui::test]
+fn older_output_does_not_replace_a_newer_one(cx: &mut TestAppContext) {
+    let (_dir, grid, cx) = grid(&["a"], cx);
+    let id = only_entry(&grid, cx).id;
+    edit(&grid, &id, 6, cx);
+    cx.run_until_parked();
+    let asked = only_entry(&grid, cx);
+    let applied = applied(&grid, &id, cx);
+    let model = grid.read_with(cx, |grid, _| grid.model.clone());
+    let store = model.read_with(cx, |model, _| model.store().unwrap().clone());
+    let [older, newer] = [40, 90].map(|height| {
+        RgbaImage::new(4, height)
+            .save(asked.original_path())
+            .unwrap();
+        futures::executor::block_on(store.output(&asked)).unwrap()
+    });
+    assert_ne!(older.stamp, newer.stamp);
+
+    for output in [&newer, &older] {
+        model.update(cx, |model, cx| {
+            model.output_ready(&asked, applied, output, cx)
+        });
+        assert_eq!(only_entry(&grid, cx).stamp, newer.stamp);
+    }
+}
+
+/// Das Entfernen der Bearbeitung bringt den Stempel des Originals zurück.
+#[gpui::test]
+fn late_output_does_not_bring_removed_edits_back(cx: &mut TestAppContext) {
+    let (_dir, grid, cx) = grid(&["a"], cx);
+    let model = grid.read_with(cx, |grid, _| grid.model.clone());
+    let store = model.read_with(cx, |model, _| model.store().unwrap().clone());
+    let asked = only_entry(&grid, cx);
+    let applied = applied(&grid, &asked.id, cx);
+    edit(&grid, &asked.id, 5, cx);
+    cx.run_until_parked();
+    let output = futures::executor::block_on(store.output(&asked)).unwrap();
+
+    model.update(cx, |model, cx| {
+        model.save_edits(&asked.id, Edits::default(), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(only_entry(&grid, cx), asked);
+    model.update(cx, |model, cx| {
+        model.output_ready(&asked, applied, &output, cx)
+    });
+    assert_eq!(only_entry(&grid, cx), asked);
 }

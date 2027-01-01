@@ -465,6 +465,32 @@ fn failed_save_blocks_the_output_until_one_succeeds() {
 
 /// JSON kennt kein NaN; geschrieben machte es den Eintrag unlesbar.
 #[test]
+fn giving_up_a_failed_state_puts_out_the_saved_one_again() {
+    let (_tmp, store, entry) = library();
+    let saved = save(&store, &entry, &crop(0, 0, 30, 20)).unwrap();
+    drop(store.announce(&entry.id));
+    assert!(matches!(
+        output(&store, &entry),
+        Err(OutputError::Unsaved(None))
+    ));
+    store.discard(&entry.id);
+    assert_eq!(output(&store, &entry).unwrap().stamp, saved.stamp);
+
+    // Was noch kommt, wird nicht verworfen.
+    let ticket = store.announce(&entry.id);
+    store.discard(&entry.id);
+    assert!(store.output(&entry).now_or_never().is_none());
+    store
+        .save_edits(&entry, &crop(0, 0, 12, 12), ticket)
+        .unwrap();
+    store.discard(&entry.id);
+    assert_eq!(
+        pixels(&output(&store, &entry).unwrap().path).dimensions(),
+        (12, 12)
+    );
+}
+
+#[test]
 fn unreadable_numbers_are_not_saved() {
     let (_tmp, store, entry) = library();
     let mut edits = objects(None);

@@ -108,7 +108,10 @@ impl Preview {
         let number = self.newest.get() + 1;
         self.newest.set(number);
         let model = cx.update(|cx| AppState::model(cx));
-        let Some(store) = model.read_with(cx, |model, _| model.store().cloned()) else {
+        let (store, applied) = model.read_with(cx, |model, _| {
+            (model.store().cloned(), model.edits_applied(&entry.id))
+        });
+        let Some(store) = store else {
             return;
         };
         let (entry, output, path) = cx
@@ -118,7 +121,9 @@ impl Preview {
             })
             .await;
         if let Some(output) = output {
-            model.update(cx, |model, cx| model.output_ready(&entry, &output, cx));
+            model.update(cx, |model, cx| {
+                model.output_ready(&entry, applied, &output, cx)
+            });
         }
         if self.newest.get() != number {
             return;

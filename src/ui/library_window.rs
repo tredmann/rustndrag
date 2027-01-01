@@ -487,7 +487,7 @@ pub(super) fn error_strip(model: &Entity<LibraryModel>, cx: &App) -> Option<AnyE
 }
 
 /// Hinweiszeile unter der Werkzeugleiste.
-fn strip() -> gpui::Div {
+pub(super) fn strip() -> gpui::Div {
     div()
         .flex()
         .flex_none()

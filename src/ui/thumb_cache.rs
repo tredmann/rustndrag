@@ -108,6 +108,7 @@ impl Thumbs {
             self.slots.entry(entry.id.clone()).or_insert(Slot::Loading);
             let (store, cache) = (store.clone(), self.cache.clone());
             let model = self.model.clone();
+            let applied = model.read(cx).edits_applied(&entry.id);
             cx.spawn(async move |this, cx| {
                 let (entry, output, loaded) = cx
                     .background_spawn(async move {
@@ -116,7 +117,9 @@ impl Thumbs {
                     })
                     .await;
                 if let Some(output) = output {
-                    model.update(cx, |model, cx| model.output_ready(&entry, &output, cx));
+                    model.update(cx, |model, cx| {
+                        model.output_ready(&entry, applied, &output, cx)
+                    });
                 }
                 // Scheitert nur, wenn das Fenster inzwischen geschlossen ist.
                 this.update(cx, |this, cx| this.job_ended(entry, wanted, loaded, cx))
@@ -213,7 +216,7 @@ async fn load(
 }
 
 /// GPUI erwartet BGRA.
-fn to_render(mut image: RgbaImage) -> Arc<RenderImage> {
+pub(super) fn to_render(mut image: RgbaImage) -> Arc<RenderImage> {
     for pixel in image.pixels_mut() {
         pixel.0.swap(0, 2);
     }

@@ -52,6 +52,7 @@ impl AppState {
                 return;
             }
             AppState::commit_open_name(cx);
+            AppState::commit_editors(cx);
             let jobs = AppState::jobs(cx);
             let warned = matches!(
                 cx.global::<AppState>().quitting,
@@ -185,7 +186,7 @@ impl AppState {
             state.settings_window = WindowSlot::Closed;
             // Vielleicht nahm darin noch ein Feld eine Kombination auf.
             AppState::resume_hotkeys(cx);
-        } else {
+        } else if !AppState::forget_editor(id, cx) {
             return;
         }
         if !AppState::is_unattended(cx) {
@@ -205,6 +206,7 @@ impl AppState {
         let state = cx.global::<AppState>();
         matches!(state.window, WindowSlot::Closed)
             && matches!(state.settings_window, WindowSlot::Closed)
+            && state.editors.is_empty()
             && !state.hotkeys.any_active()
     }
 }

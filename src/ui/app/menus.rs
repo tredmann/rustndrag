@@ -4,7 +4,7 @@ use gpui::{App, KeyBinding, Menu, MenuItem, actions};
 
 use super::AppState;
 use crate::library::CaptureMode;
-use crate::ui::{library_window, strings};
+use crate::ui::{editor, library_window, strings};
 
 actions!(
     rustndrag,
@@ -28,6 +28,7 @@ pub(super) fn bind_actions(cx: &mut App) {
         KeyBinding::new("cmd-q", Quit, None),
     ]);
     library_window::bind_keys(cx);
+    editor::bind_keys(cx);
     cx.set_menus([
         Menu::new(strings::APP_NAME).items([
             MenuItem::action(strings::MENU_SETTINGS, ShowSettings),

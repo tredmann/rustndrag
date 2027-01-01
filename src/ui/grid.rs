@@ -30,7 +30,7 @@ use crate::library::{Entry, OutputError};
 use crate::output;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 pub(super) const CONTEXT: &str = "LibraryGrid";
 
@@ -285,6 +285,7 @@ impl Grid {
         let Some(job) = self.model.read(cx).jobs().start(Job::Copy) else {
             return;
         };
+        let applied = self.model.read(cx).edits_applied(&entry.id);
         let model = self.model.clone();
         let newest = self.copy.clone();
         let number = newest.get() + 1;
@@ -302,7 +303,9 @@ impl Grid {
                 })
                 .await;
             let item = copied.and_then(|(output, item)| {
-                model.update(cx, |model, cx| model.output_ready(&entry, &output, cx));
+                model.update(cx, |model, cx| {
+                    model.output_ready(&entry, applied, &output, cx)
+                });
                 Ok(item?)
             });
             cx.update(|cx| match item {
@@ -335,6 +338,7 @@ impl Grid {
         });
         let model = self.model.read(cx);
         let entries: Vec<Entry> = model.selected().into_iter().cloned().collect();
+        let applied: Vec<u64> = entries.iter().map(|e| model.edits_applied(&e.id)).collect();
         let store = model.store().cloned();
         let ids: HashSet<String> = entries.iter().map(|entry| entry.id.clone()).collect();
         self.model
@@ -384,8 +388,9 @@ impl Grid {
                 })
                 .await;
             model.update(cx, |model, cx| {
-                for (entry, output) in &outputs {
-                    model.output_ready(entry, output, cx);
+                // Bei einem Fehler fehlen die letzten.
+                for ((entry, output), applied) in outputs.iter().zip(applied) {
+                    model.output_ready(entry, applied, output, cx);
                 }
             });
             if let Some((name, err)) = failure {
@@ -540,6 +545,9 @@ impl Grid {
                 if !modifiers.platform && !modifiers.shift {
                     this.model
                         .update(cx, |model, cx| model.select(&id, false, cx));
+                    if event.click_count() == 2 {
+                        AppState::show_editor(&id, cx);
+                    }
                 }
             })
         };

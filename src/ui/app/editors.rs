@@ -1,0 +1,140 @@
+//! Editor-Fenster: höchstens eines je Aufnahme.
+
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, TitlebarOptions, WeakEntity, WindowBounds, WindowId,
+    WindowOptions, px, size,
+};
+use gpui_component::Root;
+
+use super::{AppState, WindowSlot};
+use crate::ui::editor::EditorWindow;
+use crate::ui::strings;
+
+pub(super) struct Editor {
+    /// Die Aufnahme.
+    id: String,
+    window: WindowSlot,
+    view: WeakEntity<EditorWindow>,
+}
+
+impl AppState {
+    /// Holt den Editor dieser Aufnahme nach vorn und öffnet ihn, falls er zu ist.
+    /// Gibt es die Aufnahme nicht, wird sie gerade gelöscht oder die App beendet,
+    /// passiert nichts.
+    pub fn show_editor(id: &str, cx: &mut App) {
+        let id = id.to_string();
+        // Während eines Fenster-Ereignisses fehlt das Fenster in der App-Liste.
+        cx.defer(move |cx| {
+            let model = AppState::model(cx);
+            let model = model.read(cx);
+            if model.is_deleting(&id) || model.jobs().is_closed() {
+                return;
+            }
+            let Some(entry) = model.entry(&id) else {
+                return;
+            };
+            let options = window_options(&entry.meta.name, cx);
+            match AppState::editor(&id, cx).map(|editor| &editor.window) {
+                Some(WindowSlot::Opening) => return,
+                Some(WindowSlot::Open(handle)) => {
+                    let handle = *handle;
+                    match handle.update(cx, |_, window, _| window.activate_window()) {
+                        Ok(()) => return cx.activate(true),
+                        Err(err) => eprintln!("Fenster nicht erreichbar: {err:#}"),
+                    }
+                    AppState::forget_editor(handle.window_id(), cx);
+                }
+                Some(WindowSlot::Closed) | None => {}
+            }
+            cx.global_mut::<AppState>().editors.push(Editor {
+                id: id.clone(),
+                window: WindowSlot::Opening,
+                view: WeakEntity::new_invalid(),
+            });
+            let opening = cx.open_window(options, {
+                let id = id.clone();
+                move |window, cx| {
+                    let view = cx.new(|cx| EditorWindow::new(&id, window, cx));
+                    if let Some(editor) = AppState::editor(&id, cx) {
+                        editor.view = view.downgrade();
+                    }
+                    cx.new(|cx| Root::new(view, window, cx))
+                }
+            });
+            cx.spawn(async move |cx| {
+                let opened = opening.await;
+                cx.update(|cx| AppState::editor_opened(&id, opened.map(Into::into), cx));
+            })
+            .detach();
+        });
+    }
+
+    fn editor_opened(id: &str, opened: anyhow::Result<AnyWindowHandle>, cx: &mut App) {
+        match opened {
+            Ok(handle) => {
+                if let Some(editor) = AppState::editor(id, cx) {
+                    editor.window = WindowSlot::Open(handle);
+                }
+                if cx.windows().contains(&handle) {
+                    cx.activate(true);
+                } else {
+                    // Die Aufnahme wurde inzwischen gelöscht. `window_closed` kannte
+                    // das Fenster da noch nicht.
+                    AppState::window_closed(handle.window_id(), cx);
+                }
+            }
+            Err(err) => {
+                eprintln!("Fenster nicht geöffnet: {err:#}");
+                let state = cx.global_mut::<AppState>();
+                state.editors.retain(|editor| editor.id != id);
+                AppState::report(strings::EDITOR_NOT_OPENED, cx);
+                AppState::show_library(cx);
+            }
+        }
+    }
+
+    fn editor<'a>(id: &str, cx: &'a mut App) -> Option<&'a mut Editor> {
+        let editors = &mut cx.global_mut::<AppState>().editors;
+        editors.iter_mut().find(|editor| editor.id == id)
+    }
+
+    /// `false`, wenn zu diesem Fenster kein Editor gehört.
+    pub(super) fn forget_editor(window: WindowId, cx: &mut App) -> bool {
+        let editors = &mut cx.global_mut::<AppState>().editors;
+        let open = editors.len();
+        editors.retain(|editor| !editor.window.is(window));
+        editors.len() < open
+    }
+
+    /// Übernimmt offene Eingaben aller Editoren.
+    pub(super) fn commit_editors(cx: &mut App) {
+        let editors = &cx.global::<AppState>().editors;
+        let open: Vec<_> = editors
+            .iter()
+            .filter_map(|editor| match editor.window {
+                WindowSlot::Open(handle) => Some((handle, editor.view.upgrade()?)),
+                WindowSlot::Opening | WindowSlot::Closed => None,
+            })
+            .collect();
+        for (handle, view) in open {
+            let committed = handle.update(cx, |_, window, cx| {
+                view.update(cx, |view, cx| view.commit(window, cx))
+            });
+            if let Err(err) = committed {
+                eprintln!("Editor-Fenster nicht erreichbar: {err:#}");
+            }
+        }
+    }
+}
+
+fn window_options(name: &str, cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(760.)), cx)),
+        window_min_size: Some(size(px(640.), px(420.))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(name.to_string().into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}

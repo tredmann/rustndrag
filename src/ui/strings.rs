@@ -4,6 +4,8 @@ use std::fmt::Display;
 use std::io;
 use std::path::Path;
 
+use image::ImageError;
+
 use crate::capture::CaptureError;
 use crate::hotkeys::{Code, HotKey, HotkeyError, Modifiers};
 use crate::library::{BrokenReason, CaptureMode, OutputError, StoreError};
@@ -46,14 +48,20 @@ pub const QUIT_AFTER_FAILURE: &str = "Rustndrag ist noch offen, weil etwas nicht
 
 pub const WINDOW_NOT_OPENED: &str = "Das Library-Fenster konnte nicht geöffnet werden.";
 pub const SETTINGS_NOT_OPENED: &str = "Die Einstellungen konnten nicht geöffnet werden.";
+pub const EDITOR_NOT_OPENED: &str = "Der Editor konnte nicht geöffnet werden.";
 pub const OVERLAY_NOT_OPENED: &str =
     "Aufnahme fehlgeschlagen: Die Auswahl konnte nicht geöffnet werden";
 
+const IMAGE_UNREADABLE: &str = "Die Bilddatei lässt sich nicht lesen";
 pub const PREVIEW_FILE_MISSING: &str = "Die Bilddatei fehlt";
 pub const PREVIEW_NOT_OPENED: &str = "Das Fenster ließ sich nicht öffnen";
 
 /// Eine Änderung kam, während die App schon beendet wurde.
 pub const EDITS_WHILE_QUITTING: &str = "Speichern fehlgeschlagen: Rustndrag wurde gerade beendet. Die nächste Änderung wird wieder gespeichert.";
+
+pub const EDITOR_LOADING: &str = "Wird geladen …";
+pub const CLOSING_AFTER_SAVE: &str = "Wird gespeichert … Danach schließt sich das Fenster.";
+pub const CLOSE_DISCARDS: &str = "Noch einmal schließen verwirft die letzte Änderung.";
 
 pub const DRAG_TIMEOUT: &str =
     "Herausziehen fehlgeschlagen: Die Dateien waren nicht rechtzeitig bereit.";
@@ -138,7 +146,7 @@ fn broken_cause(reason: &BrokenReason) -> String {
 
 pub fn thumbnail_error(err: &ThumbError) -> &'static str {
     match err {
-        ThumbError::Original(_) => "Die Bilddatei lässt sich nicht lesen",
+        ThumbError::Original(_) => IMAGE_UNREADABLE,
         ThumbError::Cache(_) => "Das Vorschaubild ließ sich nicht im Cache ablegen",
     }
 }
@@ -221,6 +229,14 @@ pub fn copy_failed(err: &OutputError) -> String {
 
 pub fn edits_failed(err: &StoreError) -> String {
     format!("Speichern fehlgeschlagen: {}", store_error(err))
+}
+
+/// Der Editor kann das Original nicht zeigen.
+pub fn editor_failed(err: &ImageError) -> String {
+    match err {
+        ImageError::IoError(err) => format!("{IMAGE_UNREADABLE}: {}", io_error(err)),
+        err => logged(IMAGE_UNREADABLE, err),
+    }
 }
 
 pub fn crop_dropped(name: &str) -> String {

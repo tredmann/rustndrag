@@ -51,8 +51,11 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - In den Einstellungen gibt es nach der Aufnahme zusätzlich die Wahl **„Editor öffnen“**, wie im Hauptdesign vorgesehen. Standard bleibt die Library. Entstehen bei einer Aufnahme mehrere Bilder, öffnet sich stattdessen die Library [E].
 - Der Fenstertitel ist der Name der Aufnahme und folgt einem Umbenennen [E].
 - Das Bild wird in das Fenster eingepasst, aber nie über seine wirkliche Größe hinaus vergrößert. ⌘+ und ⌘− ändern die Ansicht zwischen 10 und 800 %, ⌘0 passt wieder ein. Ist das Bild größer als das Fenster, lässt es sich mit dem Trackpad oder Mausrad schieben [E].
+  - Die Stufen sind 10, 25, 50, 75, 100, 150, 200, 400 und 800 %, gezoomt wird um die Fenstermitte. 100 % heißt ein Bildpixel je Gerätepixel. ⌘= vergrößert ebenfalls, weil ⌘+ sonst auf manchen Tastaturen ⇧ verlangt. Ein eingepasstes Bild bleibt es auch, wenn sich die Fenstergröße ändert [E].
 - ⌘W oder der rote Knopf schließt das Fenster. Esc schließt es nie [E].
 - Wird die Aufnahme in der Library gelöscht, schließt sich ihr Editor [E].
+- Für eine Aufnahme, die es nicht mehr gibt oder die gerade gelöscht wird, öffnet sich kein Editor, ebenso wenig während des Beendens [E].
+- Lässt sich das Original nicht lesen, steht der Grund im Fenster statt des Bildes [E].
 - Ein Editor zählt wie die Library als eigenes Fenster: Solange einer offen ist, endet die App nicht von selbst [E].
 
 ## Werkzeuge
@@ -122,6 +125,8 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - Gespeichert wird nach jedem abgeschlossenen Schritt im Hintergrund, geschrieben wird erst neben die Datei und dann umbenannt. Eine Texteingabe wird spätestens beim Schließen oder Beenden übernommen [E].
 - Eine Änderung, die erst während des Beendens kommt, wird nicht mehr angenommen. Die App bleibt dann offen, der Grund steht im Editor, und die Aufnahme wird bis zum nächsten gelungenen Speichern nicht ausgegeben [E].
 - Beenden wartet auf offenes Speichern wie bisher. Scheitert das Speichern, steht der Grund im Editor. Das erste Schließen lässt ihn dann offen, das zweite schließt ihn und verwirft den ungespeicherten Stand [E].
+  - Schließen wartet auf offenes Speichern und sagt das im Fenster, damit es nicht hängengeblieben wirkt [E].
+  - Nach dem Verwerfen gilt überall wieder der zuletzt gespeicherte Stand. Ändert sich nach dem ersten Schließen noch etwas an der Bearbeitung, zählt das nächste Schließen wieder als erstes [E].
 - Ist beim Beenden eine Änderung nicht gespeichert, auch von einem früheren Versuch, bleibt die App einmal offen und nennt Aufnahme und Grund. Noch einmal beenden verwirft die Änderung; ändert sich vorher etwas an einer Bearbeitung, kommt der Hinweis erneut [E].
 - **Änderungen über die Vorschau-App:** Die Schnellvorschau zeigt bei bearbeiteten Aufnahmen `edited.png`, sonst wie bisher das Original.
   - Wird `edited.png` dort verändert, verwirft Rustndrag diese Änderung und erzeugt das Bild neu aus `edits.json` [E].
@@ -135,6 +140,8 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 ## Technik
 
 - Der Zeichencode kennt kein Fenster: hinein gehen Objekte, Ausschnitt und Maßstab, heraus kommt ein Bild. Welche Bibliothek zeichnet und wie Text gesetzt wird, entscheidet der Umsetzer nach dem Wegwerf-Test.
+- Im Fenster ist jedes Objekt ein eigenes Bild. Es wird nur neu gezeichnet, wenn sich Objekt oder Zoom ändern, und reicht höchstens 512 Gerätepixel über den sichtbaren Bereich hinaus. Erst wenn Schieben darüber hinausführt, entsteht es neu [E].
+- Die Grafikkarte nimmt Bilder bis 16384 Pixel Kantenlänge. Größere Originale werden im Fenster aus Kacheln zusammengesetzt [E].
 - Natives nur in `src/platform.rs` und `src/platform/`, deutsche Texte nur in `src/ui/strings.rs`.
 
 ## Prüfung

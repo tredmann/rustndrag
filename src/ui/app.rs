@@ -31,6 +31,7 @@ use crate::platform::quick_look::QuickLook;
 use crate::settings::{self, AfterCapture, Settings};
 use crate::{output, platform, thumbs};
 
+mod editors;
 mod menus;
 mod preferences;
 #[cfg(test)]
@@ -39,6 +40,7 @@ mod quit;
 #[cfg(test)]
 mod tests;
 
+use editors::Editor;
 use quit::Quitting;
 
 const LIBRARY_VARIABLE: &str = "RUSTNDRAG_LIBRARY";
@@ -137,6 +139,7 @@ pub struct AppState {
     quitting: Quitting,
     window: WindowSlot,
     settings_window: WindowSlot,
+    editors: Vec<Editor>,
     /// Das letzte Fenster ging während einer Aufnahme zu.
     quit_after_capture: bool,
     hotkeys: Hotkeys,
@@ -242,6 +245,7 @@ impl AppState {
             quitting: Quitting::No,
             window: WindowSlot::Closed,
             settings_window: WindowSlot::Closed,
+            editors: Vec::new(),
             quit_after_capture: false,
             hotkeys,
             hotkey_errors: Vec::new(),
@@ -258,6 +262,7 @@ impl AppState {
         // Nur ein Netz für Wege an `quit` vorbei: GPUI wartet hier 200 ms.
         cx.on_app_quit(|cx| {
             AppState::commit_open_name(cx);
+            AppState::commit_editors(cx);
             let jobs = AppState::jobs(cx);
             jobs.close();
             async move { jobs.settled().await }

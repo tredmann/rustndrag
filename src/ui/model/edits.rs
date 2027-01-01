@@ -30,6 +30,8 @@ pub(super) struct EditSaves {
     open: usize,
     /// Warum der neueste Stand nicht gespeichert ist.
     error: Option<SharedString>,
+    /// Siehe `edits_applied`.
+    applied: u64,
     /// Der neueste Stand kam beim Beenden und wurde nicht mehr angenommen. Ältere
     /// Ergebnisse ändern dann nichts mehr an `error`.
     refused: bool,
@@ -62,6 +64,7 @@ impl LibraryModel {
         };
         saves.open += 1;
         saves.refused = false;
+        cx.notify();
         let id = entry.id.clone();
         self.on_disk(
             job,
@@ -84,6 +87,22 @@ impl LibraryModel {
         self.saves.get(id)?.error.as_ref()
     }
 
+    /// Gibt einen gescheiterten Stand auf: Überall gilt wieder der zuletzt
+    /// gespeicherte. Tut nichts ohne Fehler und solange noch gespeichert wird.
+    pub fn discard_edits(&mut self, id: &str, cx: &mut Context<Self>) {
+        let (Some(store), Some(saves)) = (&self.store, self.saves.get_mut(id)) else {
+            return;
+        };
+        if saves.open > 0 || saves.error.take().is_none() {
+            return;
+        }
+        saves.refused = false;
+        store.discard(id);
+        self.edits_revision += 1;
+        cx.emit(LibraryEvent::EditsChanged(id.to_string()));
+        cx.notify();
+    }
+
     /// Aufnahmen, deren neuester Stand gescheitert ist, mit dem Grund; die neueste
     /// Aufnahme zuerst.
     pub(in crate::ui) fn unsaved(&self) -> Vec<(&Entry, &SharedString)> {
@@ -101,7 +120,14 @@ impl LibraryModel {
         unsaved
     }
 
-    /// Ändert sich mit jeder Bearbeitung und jedem Ergebnis eines Speicherns.
+    /// Wie oft `Entry::edits` seit dem Start ersetzt wurde. Vor `Store::output` zu
+    /// lesen und an `output_ready` zu geben.
+    pub(in crate::ui) fn edits_applied(&self, id: &str) -> u64 {
+        self.saves.get(id).map_or(0, |saves| saves.applied)
+    }
+
+    /// Ändert sich mit jeder Bearbeitung, jedem Ergebnis eines Speicherns und jedem
+    /// Verwerfen.
     pub(in crate::ui) fn edits_revision(&self) -> u64 {
         self.edits_revision
     }
@@ -132,6 +158,7 @@ impl LibraryModel {
                     entry.edits = saved.edits;
                     entry.stamp = saved.stamp;
                     entry.file_size = saved.file_size;
+                    saves.applied += 1;
                 }
             }
             // Ein neuerer Stand folgt noch, nur der zählt.
@@ -152,26 +179,30 @@ impl LibraryModel {
 
     /// Nach jedem gelungenen `Store::output` für `asked` aufzurufen, auch wenn das
     /// Bild nicht mehr gebraucht wird: Ein entfallener Zuschnitt kommt nur einmal.
+    /// `applied` ist `edits_applied` von vor der Anfrage.
     pub(in crate::ui) fn output_ready(
         &mut self,
         asked: &Entry,
+        applied: u64,
         output: &Output,
         cx: &mut Context<Self>,
     ) {
-        let pending = self.edits_pending(&asked.id);
+        // Der Stempel taugt dafür nicht: Ohne Bearbeitung ist es wieder der des
+        // Originals.
+        let current = !self.edits_pending(&asked.id) && self.edits_applied(&asked.id) == applied;
         let entry = self.entries.iter_mut().find(|entry| entry.id == asked.id);
         let name = entry.as_ref().map_or(&asked.meta.name, |e| &e.meta.name);
         let dropped = output.crop_dropped.then(|| strings::crop_dropped(name));
         if let Some(entry) = entry
             // Sonst gilt schon ein neuerer Stand, oder er kommt gleich.
-            && !pending
-            && entry.stamp == asked.stamp
+            && current
             && entry.stamp != output.stamp
         {
             // Eine andere App hat eine der Dateien verändert.
             entry.stamp = output.stamp;
             entry.file_size = output.stamp.len;
             entry.edits = output.edits.clone();
+            self.saves.entry(asked.id.clone()).or_default().applied += 1;
             cx.notify();
         }
         if let Some(message) = dropped {
