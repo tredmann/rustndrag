@@ -13,6 +13,7 @@ use gpui_component::{ActiveTheme as _, Sizable as _, Theme};
 
 use super::app::AppState;
 use super::grid::{self, Grid};
+use super::icons;
 use super::model::{LibraryEvent, LibraryModel};
 use super::strings;
 use super::title_row::{self, control, title_row};
@@ -346,6 +347,7 @@ impl LibraryWindow {
                     .w(px(240.))
                     .child(
                         Input::new(&self.search)
+                            .prefix(icons::search().small())
                             .aria_label(strings::search())
                             .context_menu(text_menu),
                     ),
@@ -416,8 +418,10 @@ impl LibraryWindow {
         let quitting = model.jobs().is_closed();
         let status = if quitting {
             strings::quitting().to_string()
-        } else {
+        } else if model.selected().len() > 1 {
             strings::selection_status(model.selected().len(), model.visible().len())
+        } else {
+            strings::selection_count(model.selected().len(), model.visible().len())
         };
         let theme = cx.theme();
         div()

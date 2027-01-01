@@ -58,6 +58,7 @@ plain_texts! {
     dismiss,
     cut,
     copy,
+    edit,
     paste,
     select_all,
     permission_title,
@@ -167,16 +168,22 @@ pub fn entries(count: usize) -> String {
     }
 }
 
-pub fn selection_status(selected: usize, total: usize) -> String {
-    if selected > 1 {
-        text!(
-            "selection_status.copies_first",
-            selected = selected,
-            total = total
-        )
-    } else {
-        text!("selection_status.plain", selected = selected, total = total)
+/// „6 Treffer“, „1 result“.
+pub fn hits(count: usize) -> String {
+    match current().plural(count) {
+        Plural::One => text!("hits.one", count = count),
+        Plural::Other => text!("hits.other", count = count),
     }
+}
+
+/// „3 von 16“, die Zahl der gewählten Bilder.
+pub fn selection_count(selected: usize, total: usize) -> String {
+    text!("selection_count", selected = selected, total = total)
+}
+
+/// Hinweis bei mehreren gewählten Bildern: ⌘C nimmt nur das erste.
+pub fn selection_status(selected: usize, total: usize) -> String {
+    text!("selection_status", selected = selected, total = total)
 }
 
 pub fn broken_entries(count: usize) -> String {
@@ -546,7 +553,10 @@ mod tests {
         assert_eq!(entries(2), "2 Einträge");
         assert_eq!(broken_entries(1), "1 Eintrag konnte nicht gelesen werden");
         assert_eq!(broken_entries(2), "2 Einträge konnten nicht gelesen werden");
-        assert_eq!(selection_status(1, 7), "1 von 7 ausgewählt");
+        assert_eq!(edit(), "Bearbeiten");
+        assert_eq!(hits(1), "1 Treffer");
+        assert_eq!(hits(6), "6 Treffer");
+        assert_eq!(selection_count(1, 16), "1 von 16");
     }
 
     #[test]
@@ -695,7 +705,6 @@ mod tests {
 
     #[test]
     fn copying_several_says_that_only_the_first_is_taken() {
-        assert_eq!(selection_status(0, 7), "0 von 7 ausgewählt");
         assert_eq!(
             selection_status(3, 7),
             "3 von 7 ausgewählt, ⌘C kopiert nur das erste Bild"
@@ -717,6 +726,10 @@ mod tests {
                 selection_status(3, 7),
                 "3 of 7 selected, ⌘C copies only the first image"
             );
+            assert_eq!(edit(), "Edit");
+            assert_eq!(hits(1), "1 result");
+            assert_eq!(hits(6), "6 results");
+            assert_eq!(selection_count(3, 16), "3 of 16");
             assert_eq!(file_size(512), "512 bytes");
             assert_eq!(file_size(1_800_000), "1.8 MB");
             assert_eq!(no_hits("x"), "No results for “x”.");
@@ -784,7 +797,7 @@ mod tests {
     fn singular_texts_name_the_count() {
         for language in Language::ALL {
             let texts = texts_of(language);
-            for key in ["entries.one", "broken_entries.one"] {
+            for key in ["entries.one", "hits.one", "broken_entries.one"] {
                 assert!(placeholders(&texts[key]).contains("count"), "{key}");
             }
         }

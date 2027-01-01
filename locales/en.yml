@@ -16,6 +16,7 @@ dismiss: "Dismiss"
 
 cut: "Cut"
 copy: "Copy"
+edit: "Edit"
 paste: "Paste"
 select_all: "Select All"
 
@@ -108,9 +109,11 @@ empty_library_variable: "RUSTNDRAG_LIBRARY is set but empty."
 entries:
   one: "%{count} entry"
   other: "%{count} entries"
-selection_status:
-  plain: "%{selected} of %{total} selected"
-  copies_first: "%{selected} of %{total} selected, ⌘C copies only the first image"
+hits:
+  one: "%{count} result"
+  other: "%{count} results"
+selection_count: "%{selected} of %{total}"
+selection_status: "%{selected} of %{total} selected, ⌘C copies only the first image"
 broken_entries:
   one: "%{count} entry couldn’t be read"
   other: "%{count} entries couldn’t be read"

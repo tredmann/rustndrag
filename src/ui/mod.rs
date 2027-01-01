@@ -4,6 +4,7 @@ mod app;
 mod editor;
 mod grid;
 mod handout;
+mod icons;
 mod jobs;
 pub mod language;
 mod library_window;
