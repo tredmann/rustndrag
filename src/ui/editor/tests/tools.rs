@@ -6,6 +6,7 @@ use std::slice;
 use super::*;
 use crate::edit::Handle;
 use crate::ui::editor::tools::grips;
+use crate::ui::language::{Language, with_language};
 
 fn arrow(from: (f64, f64), to: (f64, f64)) -> Object {
     Object {
@@ -1165,4 +1166,103 @@ fn keys_still_work_when_the_focused_button_is_gone(cx: &mut TestAppContext) {
     assert_eq!(bench.saved(), []);
     bench.keys("cmd-z cmd-z");
     assert_eq!(bench.saved(), start);
+}
+
+// ---- Der Name in der oberen Zeile
+
+fn resize(width: f32, window: &mut VisualTestContext) {
+    window.simulate_resize(size(px(width), px(420.)));
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn title_row_shows_the_name_from_900_points(cx: &mut TestAppContext) {
+    let _library = start(&[("a", 40, 30)], cx);
+    let (_editor, mut window) = open("a", cx);
+    resize(899., &mut window);
+    assert!(window.debug_bounds("editor-name").is_none());
+    resize(900., &mut window);
+    let name = window.debug_bounds("editor-name").expect("editor-name");
+    assert!((name.center().x - px(450.)).abs() <= px(1.), "{name:?}");
+    assert!((name.center().y - px(26.)).abs() <= px(1.), "{name:?}");
+}
+
+#[gpui::test]
+fn long_names_stay_between_the_buttons(cx: &mut TestAppContext) {
+    long_name_fits(cx);
+}
+
+#[gpui::test]
+fn long_names_stay_between_the_english_buttons(cx: &mut TestAppContext) {
+    with_language(Language::English, || long_name_fits(cx));
+}
+
+fn long_name_fits(cx: &mut TestAppContext) {
+    let long = "Langer Name ".repeat(17)[..200].to_string();
+    let _library = start(&[(&long, 40, 30)], cx);
+    let (_editor, mut window) = open(&long, cx);
+    for width in [900., 1100.] {
+        resize(width, &mut window);
+        let [tool, name, original] = ["tool-text", "editor-name", "original"]
+            .map(|part| window.debug_bounds(part).expect(part));
+        assert!(
+            name.left() >= tool.right() && name.right() <= original.left(),
+            "bei {width}: {tool:?}, {name:?}, {original:?}"
+        );
+        assert!((name.center().x - px(width / 2.)).abs() <= px(1.));
+        // Der Platz ist ausgenutzt, und es bleibt bei einer Zeile.
+        assert_eq!(name.size.width, px(width - 780.));
+        assert!(name.size.height < px(30.), "{name:?}");
+    }
+}
+
+#[gpui::test]
+fn title_row_follows_a_rename(cx: &mut TestAppContext) {
+    let _library = start(&[("a", 40, 30)], cx);
+    let (editor, mut window) = open("a", cx);
+    let before = window.debug_bounds("editor-name").expect("editor-name");
+    let id = entry("a", cx).id;
+    cx.update(|cx| {
+        AppState::model(cx).update(cx, |model, cx| model.rename(&id, "Karte", cx).unwrap())
+    });
+    cx.run_until_parked();
+    assert_eq!(window.window_title().as_deref(), Some("Karte"));
+    assert_eq!(
+        editor.read_with(cx, |editor, _| editor.name.clone()),
+        "Karte"
+    );
+    let after = window.debug_bounds("editor-name").expect("editor-name");
+    assert!(after.size.width > before.size.width, "neu gezeichnet");
+}
+
+/// Auf der Testplattform ist `start_window_move` `unimplemented!()`.
+#[gpui::test]
+#[should_panic(expected = "not implemented")]
+fn the_name_moves_the_window(cx: &mut TestAppContext) {
+    let _library = start(&[("a", 40, 30)], cx);
+    let (_editor, mut window) = open("a", cx);
+    let name = window.debug_bounds("editor-name").expect("editor-name");
+    window.simulate_mouse_down(name.center(), LEFT, Modifiers::none());
+    let to = name.center() + point(px(20.), px(0.));
+    window.simulate_mouse_move(to, LEFT, Modifiers::none());
+}
+
+#[gpui::test]
+fn title_row_fits_the_smallest_window(cx: &mut TestAppContext) {
+    smallest_window_fits(cx);
+}
+
+#[gpui::test]
+fn english_title_row_fits_the_smallest_window(cx: &mut TestAppContext) {
+    with_language(Language::English, || smallest_window_fits(cx));
+}
+
+fn smallest_window_fits(cx: &mut TestAppContext) {
+    let _library = start(&[("a", 40, 30)], cx);
+    let (_editor, mut window) = open("a", cx);
+    resize(640., &mut window);
+    let [tool, original, copy] =
+        ["tool-text", "original", "copy"].map(|part| window.debug_bounds(part).expect(part));
+    assert!(tool.right() <= original.left(), "{tool:?}, {original:?}");
+    assert!(copy.right() <= px(628.), "{copy:?}");
 }

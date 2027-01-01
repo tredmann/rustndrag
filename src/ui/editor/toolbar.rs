@@ -1,6 +1,6 @@
 //! Die Leiste des Editors: Werkzeuge in der oberen Zeile und darunter die Eigenschaften.
 
-use gpui::{Context, SharedString, Window, div, prelude::*, rgb};
+use gpui::{App, Context, Div, SharedString, Window, div, prelude::*, px, rgb};
 use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _};
 
@@ -10,7 +10,13 @@ use crate::edit::{Color, LINES, Shape, TEXT_SIZES};
 use crate::platform::draw;
 use crate::ui::app::AppState;
 use crate::ui::strings;
-use crate::ui::title_row::{self, control, title_row};
+use crate::ui::title_row::{self, control, title_row, with_title};
+
+/// Erst ab dieser Fensterbreite ist zwischen den Knöpfen Platz für den Namen.
+const NAME_FROM: f32 = 900.;
+/// Was neben dem Namen frei bleibt. Er steht in der Mitte des Fensters, deshalb zählt
+/// die breitere Seite doppelt: Die deutschen Werkzeuge enden erst bei gut 370 Punkt.
+const BESIDE_NAME: f32 = 780.;
 
 impl EditorWindow {
     pub(super) fn toolbar(
@@ -35,50 +41,44 @@ impl EditorWindow {
                 .disabled(!self.can_use(tool))
                 .on_click(cx.listener(move |this, _, _, cx| this.use_tool(tool, cx)))
         });
+        let row = title_row(title_row::HEIGHT, window)
+            .child(
+                control("tools-control").child(ButtonGroup::new("tools").outline().children(tools)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        control("original-control").child(
+                            Button::new("original")
+                                .debug_selector(|| "original".to_string())
+                                .outline()
+                                .label(strings::original())
+                                .tooltip(strings::original_hint())
+                                // Offenes allein ließe sich nicht zurückholen.
+                                .disabled(self.edits.is_empty())
+                                .on_click(cx.listener(|this, _, _, cx| this.restore_original(cx))),
+                        ),
+                    )
+                    .child(control("grip-control").child(self.grip(cx)))
+                    .child(
+                        control("copy-control").child(
+                            Button::new("copy")
+                                .debug_selector(|| "copy".to_string())
+                                .outline()
+                                .label(strings::copy())
+                                .tooltip(strings::tool(&strings::copy(), "⌘C"))
+                                .on_click(cx.listener(|this, _, _, cx| this.copy_image(cx))),
+                        ),
+                    ),
+            );
         div()
             .flex()
             .flex_col()
             .flex_none()
             .text_sm()
-            .child(
-                title_row(title_row::HEIGHT, window)
-                    .child(
-                        control("tools-control")
-                            .child(ButtonGroup::new("tools").outline().children(tools)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                control("original-control").child(
-                                    Button::new("original")
-                                        .debug_selector(|| "original".to_string())
-                                        .outline()
-                                        .label(strings::original())
-                                        .tooltip(strings::original_hint())
-                                        // Offenes allein ließe sich nicht zurückholen.
-                                        .disabled(self.edits.is_empty())
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.restore_original(cx)),
-                                        ),
-                                ),
-                            )
-                            .child(control("grip-control").child(self.grip(cx)))
-                            .child(
-                                control("copy-control").child(
-                                    Button::new("copy")
-                                        .debug_selector(|| "copy".to_string())
-                                        .outline()
-                                        .label(strings::copy())
-                                        .tooltip(strings::tool(&strings::copy(), "⌘C"))
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.copy_image(cx)),
-                                        ),
-                                ),
-                            ),
-                    ),
-            )
+            .child(with_title(row, self.title(window, cx)))
             .child(
                 div()
                     .flex()
@@ -92,6 +92,19 @@ impl EditorWindow {
                     .child(self.colors(cx))
                     .children(self.measures(cx)),
             )
+    }
+
+    /// Der Name des Bildes, ohne eigene Reaktion auf die Maus.
+    fn title(&self, window: &Window, cx: &App) -> Option<Div> {
+        let width = window.viewport_size().width;
+        (width >= px(NAME_FROM)).then(|| {
+            div()
+                .debug_selector(|| "editor-name".to_string())
+                .max_w(width - px(BESIDE_NAME))
+                .truncate()
+                .text_color(cx.theme().muted_foreground)
+                .child(self.name.clone())
+        })
     }
 
     fn colors(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

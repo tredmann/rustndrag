@@ -16,7 +16,7 @@ use super::app::AppState;
 use super::library_window::{error_strip, text_menu};
 use super::model::LibraryModel;
 use super::strings;
-use super::title_row::{self, title_row};
+use super::title_row::{self, title_row, with_title};
 use crate::hotkeys::{self, HotkeyError};
 use crate::library::{CaptureMode, next_name};
 use crate::platform;
@@ -420,22 +420,11 @@ impl SettingsWindow {
 
 /// Die obere Zeile mit dem Namen des Fensters in der Mitte.
 fn title(window: &Window) -> impl IntoElement + use<> {
-    div()
-        .relative()
-        .flex_none()
-        .child(title_row(title_row::SETTINGS_HEIGHT, window))
-        // Über der Zeile, denn deren Inhalt beginnt erst neben den Ampelknöpfen. Ohne
-        // eigene Reaktion auf die Maus verschiebt auch der Name das Fenster.
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(marked("settings-title", strings::settings())),
-        )
+    let name = marked("settings-title", strings::settings());
+    with_title(
+        title_row(title_row::SETTINGS_HEIGHT, window),
+        Some(name.font_weight(gpui::FontWeight::SEMIBOLD)),
+    )
 }
 
 fn section(title: SharedString, cx: &App) -> gpui::Div {

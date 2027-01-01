@@ -63,6 +63,25 @@ impl RenderOnce for TitleRow {
     }
 }
 
+/// Legt einen Titel in die Mitte des Fensters, über die Zeile, denn deren Inhalt
+/// beginnt erst neben den Ampelknöpfen. Ohne eigene Reaktion auf die Maus verschiebt
+/// auch der Titel das Fenster.
+pub(super) fn with_title(row: TitleRow, title: Option<Div>) -> Div {
+    div()
+        .relative()
+        .flex_none()
+        .child(row)
+        .children(title.map(|title| {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(title)
+        }))
+}
+
 /// Hülle für ein Bedienelement in der oberen Zeile: Dort verschiebt Ziehen das
 /// Fenster nicht, und ein Doppelklick gilt nicht der Zeile.
 pub(super) fn control(id: &'static str) -> Stateful<Div> {
