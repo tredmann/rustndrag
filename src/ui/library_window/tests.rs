@@ -1,9 +1,12 @@
 //! Das echte Library-Fenster auf der GPUI-Testplattform.
 
+use std::time::Duration;
+
 use gpui::{
-    Bounds, ClipboardItem, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels, Point,
-    ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, size,
+    Background, Bounds, ClipboardItem, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels,
+    Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, size,
 };
+use gpui_component::ThemeMode;
 use image::RgbaImage;
 use tempfile::TempDir;
 
@@ -465,7 +468,7 @@ fn copy_icon_says_why_there_is_no_copy(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn edit_icon_opens_the_editor(cx: &mut TestAppContext) {
-    let (_dir, mut cx) = library(&["a"], cx);
+    let (_dir, mut cx) = library(&["a", "b"], cx);
     cx.simulate_keystrokes("right enter");
     cx.simulate_input("Karte");
     assert_eq!(cx.windows().len(), 1);
@@ -474,9 +477,67 @@ fn edit_icon_opens_the_editor(cx: &mut TestAppContext) {
         assert_eq!(cx.windows().len(), 2);
         assert_eq!(selected(&mut cx), ["Karte"]);
     }
+    // Im Namensfeld bewegte der Pfeil nur die Einfügemarke.
+    cx.simulate_keystrokes("right");
+    assert_eq!(selected(&mut cx), ["a"], "das Raster hat die Tastatur");
     cx.simulate_keystrokes("cmd-f");
     cx.simulate_input("K");
     assert_eq!(query(&mut cx), "K");
+}
+
+/// Der Knopf mit der Maus darauf muss sich von der Leiste abheben, auch gedrückt.
+#[gpui::test]
+fn icons_light_up_under_the_mouse(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a"], cx);
+    cx.simulate_keystrokes("right");
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        cx.update(|window, cx| Theme::change(mode, Some(window), cx));
+        cx.run_until_parked();
+        for icon in ["edit-icon", "copy-icon"] {
+            let center = cx.debug_bounds(icon).expect(icon).center();
+            let outside = point(px(500.), px(300.));
+            cx.simulate_mouse_move(outside, None, Modifiers::none());
+            assert_eq!(fill(icon, &mut cx), None, "{icon}, {mode:?}");
+            cx.simulate_mouse_move(center, None, Modifiers::none());
+            let bar: Background = cx.update(|_, cx| cx.theme().muted).into();
+            let hovered = fill(icon, &mut cx).expect("keine Fläche");
+            assert_ne!(hovered, bar, "{icon}, {mode:?}");
+            cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
+            let pressed = fill(icon, &mut cx).expect("keine Fläche");
+            assert!(pressed != bar && pressed != hovered, "{icon}, {mode:?}");
+            // Woanders losgelassen, löst der Knopf nicht aus.
+            cx.simulate_mouse_up(outside, MouseButton::Left, Modifiers::none());
+        }
+    }
+}
+
+/// Womit die Fläche genau an dieser Stelle gefüllt ist.
+fn fill(selector: &'static str, cx: &mut VisualTestContext) -> Option<Background> {
+    let bounds = cx.debug_bounds(selector).expect(selector);
+    cx.update(|window, _| {
+        let bounds = bounds.scale(window.scale_factor());
+        let mut quads = window.painted_quads().into_iter().rev();
+        let quad = quads.find(|quad| quad.bounds == bounds && !quad.background.is_transparent());
+        quad.map(|quad| quad.background)
+    })
+}
+
+/// Ab 760 Punkt steht der ganze Satz schon in der Leiste.
+#[gpui::test]
+fn narrow_bar_has_the_whole_sentence_as_tooltip(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a", "b", "c"], cx);
+    cx.simulate_keystrokes("cmd-a");
+    let sentence: &'static str = strings::selection_status(3, 3).leak();
+    for (width, expected) in [(760., false), (759., true)] {
+        cx.simulate_resize(size(px(width), px(360.)));
+        let bar = cx.debug_bounds("selection-bar").expect("selection-bar");
+        let text = point(bar.left() + px(25.), bar.center().y);
+        cx.simulate_mouse_move(text, None, Modifiers::none());
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        let shown = cx.debug_bounds(sentence).is_some();
+        assert_eq!(shown, expected, "bei {width}");
+    }
 }
 
 #[gpui::test]

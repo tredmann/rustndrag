@@ -5,7 +5,7 @@ use gpui::{
     App, BoxShadow, Context, Div, SharedString, Window, black, div, linear_color_stop,
     linear_gradient, point, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonGroup, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::slider::Slider;
 use gpui_component::tooltip::Tooltip;
@@ -100,17 +100,23 @@ impl LibraryWindow {
             .items_center()
             .justify_between()
             .gap_2()
-            .child(div().min_w_0().flex().children(self.left_bar(window, cx)))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .children(self.render_left_bar(window, cx)),
+            )
             .child(zoom)
     }
 
-    fn left_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    fn render_left_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let narrow = window.viewport_size().width < px(NARROW);
         let copy = icon_button(
             "copy-icon",
             icons::copy(),
             strings::copy(),
             strings::tool(&strings::copy(), "⌘C"),
+            cx,
         )
         .on_click(cx.listener(|this, _, window, cx| this.copy_selected(window, cx)));
         let small = |text: SharedString| bar("hits-bar", SMALL_HEIGHT, cx).child(text);
@@ -120,11 +126,14 @@ impl LibraryWindow {
             LeftBar::Quitting => Some(small(strings::quitting())),
             LeftBar::Hits(count) => Some(small(strings::hits(count).into())),
             LeftBar::One { total } => {
-                let edit =
-                    icon_button("edit-icon", icons::edit(), strings::edit(), strings::edit())
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.edit_selected(window, cx)),
-                        );
+                let edit = icon_button(
+                    "edit-icon",
+                    icons::edit(),
+                    strings::edit(),
+                    strings::edit(),
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.edit_selected(window, cx)));
                 let count = div()
                     .flex_none()
                     .text_color(cx.theme().muted_foreground)
@@ -144,7 +153,14 @@ impl LibraryWindow {
                 let text = div().id("selection-text").min_w_0().truncate();
                 let text = if narrow {
                     text.child(strings::selection_count(selected, total))
-                        .tooltip(move |window, cx| Tooltip::new(status.clone()).build(window, cx))
+                        .tooltip(move |window, cx| {
+                            let status = status.clone();
+                            let text = move |_: &mut Window, _: &mut App| {
+                                let name = status.to_string();
+                                div().debug_selector(|| name).child(status.clone())
+                            };
+                            Tooltip::element(text).build(window, cx)
+                        })
                 } else {
                     text.child(status)
                 };
@@ -238,10 +254,16 @@ fn icon_button(
     icon: Icon,
     name: SharedString,
     tooltip: impl Into<SharedString>,
+    cx: &App,
 ) -> Button {
+    // `ghost` leuchtet in der Farbe der Leiste auf, das sähe man nicht.
+    let hover = cx.theme().switch;
+    let colors = ButtonCustomVariant::new(cx)
+        .hover(hover)
+        .active(hover.opacity(0.7));
     Button::new(id)
         .debug_selector(move || id.to_string())
-        .ghost()
+        .custom(colors)
         .icon(icon)
         .size(px(ICON_BUTTON))
         .rounded(px(ICON_BUTTON / 2.))
