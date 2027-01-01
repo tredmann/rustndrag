@@ -23,7 +23,7 @@ Der Nutzer möchte den Quellcode öffentlich auf GitHub stellen [N]. Dabei werde
 
 - Das Hochladen selbst. Es braucht eine eigene Zustimmung.
 - Eine fertige App zum Herunterladen. Dafür fehlen die Notarisierung und eine Liste der Lizenzen aller Abhängigkeiten.
-- Übersetzung von README, Specs oder Oberfläche.
+- Übersetzung von README, Specs oder Oberfläche. Die Oberfläche ist inzwischen übersetzt, siehe [mehrsprachige Oberfläche](2027-01-01-mehrsprachigkeit-design.md).
 
 ## Prüfung
 

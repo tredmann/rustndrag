@@ -2,7 +2,7 @@
 
 Native macOS screenshot app in Rust with GPUI, inspired by SnapNDrag Pro 4.5.6 but not affiliated with its maker: capture a region, window or screen, keep everything in a library, edit, and pass the image on by copy or drag.
 
-The user speaks German. Talk to them in German; code identifiers, commit messages and this file are English, code comments and UI texts are German.
+The user speaks German. Talk to them in German; code identifiers, commit messages and this file are English, code comments are German. UI texts exist in German and English.
 
 ## Every change starts with a brainstorming
 
@@ -29,6 +29,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 | Stage 1: capture, hotkeys, library, search, drag, copy, app bundle | done, except distribution | `2026-12-30-rustndrag-design.md` (main design) |
 | Quick preview with the space bar (Quick Look) | done | `2026-12-31-schnellvorschau-design.md` |
 | Stage 2a: editor with crop, rectangle, arrow, text, undo, copy and drag | done | `2026-12-31-editor-design.md` |
+| German and English UI, chosen from the language of the Mac | done | `2027-01-01-mehrsprachigkeit-design.md` |
 | Distribution with the user's own Developer ID and notarisation | on hold until the user says otherwise | main design |
 | Stage 2b: oval, highlighter, blur, emoji tool, PNG/JPEG export | on hold, the user is happy with the current features | none yet |
 | Stage 3: folders, own trash, list view, batch rename, timer, last selection, scaling, sharing, printing, menu bar icon, floating window, login item | not started | main design |
@@ -75,7 +76,9 @@ Library, settings and cache then all live in that folder. Start the app with `op
 | `src/ui/editor/` | editor window: `canvas` (view and layers), `tools`, `typing`, `cropping`, `passing` (copy and drag), `toolbar` |
 | `src/ui/handout.rs` | copy and drag, shared by library and editor |
 | `src/ui/jobs.rs` | accepted work that must finish before the app quits |
-| `src/ui/strings.rs` | all visible texts |
+| `locales/*.yml` | all visible texts, one file per language |
+| `src/ui/strings.rs` | the only access to these texts; which message belongs to which error |
+| `src/ui/language.rs` | supported languages, plural rules, the language in use |
 
 On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.json` and, once edited, `edits.json` and `edited.png`. Settings are in `~/Library/Application Support/Rustndrag/`, the cache in `~/Library/Caches/app.rustndrag.Rustndrag/`.
 
@@ -88,7 +91,7 @@ On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.jso
 - Broken entries are shown, never deleted. An unreadable `edits.json`, or one from a newer version, is never overwritten; a broken settings file is backed up first.
 - `meta.json` and `edits.json` carry a version. Raise it only if an older app would misread the file; an added field does not count and survives rewriting in `meta.json`. Entries from a newer version are shown as broken and left alone.
 - `edits.json` is the truth; `edited.png` can always be regenerated. Stamps tie it to the original and the result.
-- Errors are never swallowed: they reach the user in German, and a message must not get lost because a window closes or the app quits.
+- Errors are never swallowed: they reach the user in the language of the app, and a message must not get lost because a window closes or the app quits.
 
 **Passing images on**
 
@@ -100,7 +103,9 @@ On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.jso
 
 - One drawing path: `platform::draw` draws for the window and for the file, so both look the same.
 - Native code only in `src/capture/`, `src/platform.rs` and `src/platform/`, each `unsafe` with a SAFETY comment.
-- User-facing text only in `src/ui/strings.rs`.
+- User-facing text only in `locales/*.yml`, used only through `src/ui/strings.rs`. Every language is complete; tests compare the files. Adding one is described in the README.
+- `rust-i18n` stays at the version `gpui-component` uses, otherwise each has its own language setting.
+- Unit tests run in German, `with_language` switches one test. Tests in `tests/` call `set_language` themselves.
 - No network access, no telemetry. No graphics, sounds or files from SnapNDrag.
 - Minimum macOS 14, Apple Silicon only. `gpui` and `gpui-component` are pinned to exact versions and are updated together.
 - Never block the UI thread. The one exception is the wait of at most 2 seconds for drag files.
@@ -121,7 +126,7 @@ On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.jso
 
 ## Known gaps
 
-- Not checked in the real app: several displays, time until the overlay appears, revoked permission, restoring an entry from the Trash.
+- Not checked in the real app: settings and editor in English, the per-app language in System Settings, the translated permission prompt, several displays, time until the overlay appears, revoked permission, restoring an entry from the Trash.
 - No log file; technical causes only go to stderr.
 - Two running instances on the same library are not protected against each other.
 - Changing the display arrangement during a selection is not noticed.

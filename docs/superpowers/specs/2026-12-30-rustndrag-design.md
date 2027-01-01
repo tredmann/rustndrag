@@ -42,7 +42,7 @@ Am wichtigsten sind dem Nutzer [N]:
 - Vergleichsmaßstab ist SnapNDrag Pro 4.5.6, installiert auf dem Entwicklungs-Mac. Der Umfang steht vollständig in diesem Dokument.
 - macOS verlangt die Berechtigung „Bildschirmaufnahme“. Sie hängt an der Code-Signatur, deshalb muss jeder Build mit derselben Identität signiert werden.
 - **Signatur:** Der Nutzer hat eine eigene Developer ID, die auf diesem Mac noch nicht installiert ist [N]. Entwickelt wird mit einem selbst erstellten lokalen Zertifikat [E]. Für die Weitergabe an den anderen Mac wird mit der eigenen Developer ID signiert und notarisiert. Die Identität ist eine Build-Einstellung. Das auf diesem Mac vorhandene Zertifikat der Firma des Nutzers wird nicht verwendet [E]. Nach dem Wechsel der Identität muss die Berechtigung einmal neu erteilt werden.
-- Oberfläche auf Deutsch, Texte an einer Stelle gesammelt [E].
+- Oberfläche auf Deutsch, Texte an einer Stelle gesammelt [E]. Ersetzt durch die [mehrsprachige Oberfläche](2027-01-01-mehrsprachigkeit-design.md): Sprache des Macs, sonst Englisch.
 - Kein Netzwerkzugriff, keine Telemetrie [E].
 - Eigener Name und eigenes Icon. Keine Grafiken, Klänge oder Dateien aus SnapNDrag [E].
 

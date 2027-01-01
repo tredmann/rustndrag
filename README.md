@@ -6,6 +6,8 @@ Rustndrag nimmt einen Bereich, ein einzelnes Fenster oder den ganzen Bildschirm 
 
 Ein Doppelklick öffnet eine Aufnahme im Editor. In den Einstellungen lässt sich wählen, dass er nach jeder einzelnen Aufnahme von selbst aufgeht.
 
+Die Oberfläche gibt es auf Deutsch und Englisch. Sie richtet sich beim Start nach der Sprache des Macs oder der, die dort für Rustndrag eingestellt ist. Passt keine, erscheint sie auf Englisch.
+
 Die App greift nicht auf das Netzwerk zu.
 
 Rustndrag ist inspiriert von SnapNDrag, aber ein eigenständiges Projekt ohne Verbindung zu dessen Hersteller. Es enthält weder Code noch Grafiken oder Klänge daraus.
@@ -16,7 +18,7 @@ Der Editor schneidet Aufnahmen zu und setzt Rechtecke, Pfeile und Text darauf. A
 
 | Taste | Wirkung |
 |---|---|
-| A, Z, R, P, T | Auswahl, Zuschneiden, Rechteck, Pfeil, Text |
+| V, C, R, A, T | Auswahl, Zuschneiden, Rechteck, Pfeil, Text |
 | ⇧ beim Ziehen | Quadrat, beim Pfeil 45°-Schritte |
 | Enter | Zuschnitt übernehmen, im Text eine neue Zeile |
 | Esc | abbrechen, Text beenden, Markierung aufheben; schließt nie das Fenster |
@@ -100,6 +102,16 @@ Mit `RUSTNDRAG_LIBRARY` liegt alles zusammen in einem anderen Ordner, auch Einst
 ```sh
 open --env RUSTNDRAG_LIBRARY="$HOME/rustndrag-versuch" dist/Rustndrag.app
 ```
+
+## Eine Sprache ergänzen
+
+Am Beispiel Französisch:
+
+1. `locales/en.yml` nach `locales/fr.yml` kopieren und die Texte übersetzen. Platzhalter wie `%{name}` bleiben, wie sie sind.
+2. `resources/fr.lproj/InfoPlist.strings` anlegen, mit der Begründung für die Bildschirmaufnahme.
+3. `fr` in `resources/Info.plist` unter `CFBundleLocalizations` und in `src/ui/language.rs` eintragen, dort auch, ab wann die Mehrzahl gilt.
+
+`cargo test` meldet fehlende Texte, abweichende Platzhalter und vergessene Einträge.
 
 ## Icon
 

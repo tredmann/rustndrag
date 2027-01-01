@@ -1,6 +1,6 @@
 # Mehrsprachige Oberfläche: Design
 
-Stand: 2027-01-01. Status: vom Nutzer freigegeben, noch nicht umgesetzt.
+Stand: 2027-01-01. Status: vom Nutzer freigegeben, umgesetzt.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** unwidersprochener Vorschlag, **[E]** Entscheidung des Autors.
 
@@ -26,7 +26,7 @@ Diese Spec ersetzt „Oberfläche auf Deutsch“ im Hauptdesign.
 
 ## Texte
 
-- Die Texte liegen in `locales/de.yml` und `locales/en.yml` und werden in die App einkompiliert [E].
+- Die Texte liegen in `locales/de.yml` und `locales/en.yml` und werden in die App einkompiliert [E]. `build.rs` sorgt dafür, dass Cargo nach einer Änderung daran neu baut; von selbst bemerkt es sie nicht [E].
 - `src/ui/strings.rs` bleibt die einzige Stelle, über die die Oberfläche an Texte kommt [E]. Aus den Konstanten werden Funktionen. Welche Meldung zu welchem Fehler gehört, steht weiter dort.
 - Jede Meldung ist in der YAML-Datei ein ganzer Satz mit benannten Platzhaltern, soweit es geht. Bisher zusammengesetzte Satzteile werden aufgelöst, weil andere Sprachen anders bauen [E].
 - Mehrzahl: Texte mit Anzahl haben die Formen `one` und `other`. Welche gilt, entscheidet eine kleine Regel pro Sprache in Rust [E]. Im Französischen zählt zum Beispiel auch 0 als Einzahl.
@@ -86,6 +86,8 @@ Von Hand, mit eigener Test-Library und vorher angekündigt:
 - Start auf Deutsch, Englisch und Französisch (dann Englisch), dazu die Spracheinstellung pro App.
 - Passen die englischen Texte in Library, Einstellungen und Werkzeugleiste?
 - Gilt die Berechtigung zur Bildschirmaufnahme nach dem neuen Build weiter?
+
+Ergebnis vom 2027-01-01: Library und Menüleiste in der echten App angesehen, auf Deutsch, Englisch und Französisch (dann Englisch), jeweils mit einer Spracheinstellung nur für diesen Start. Werkzeugleiste und Auswahl „Nach der Aufnahme“ passen in den Tests auch auf Englisch in schmale Fenster. Nicht angesehen: Einstellungen und Editor auf Englisch, die Spracheinstellung pro App in den Systemeinstellungen, die übersetzte Abfrage von macOS und eine Aufnahme mit dem neuen Build.
 
 ## Dokumentation
 

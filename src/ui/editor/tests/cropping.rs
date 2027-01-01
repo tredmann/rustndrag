@@ -5,6 +5,7 @@ use super::tools::{Bench, LEFT, bench, text};
 use super::*;
 use crate::edit::{Handle, MIN_CROP};
 use crate::ui::editor::tools::grips;
+use crate::ui::language::{Language, with_language};
 
 const NONE: Modifiers = Modifiers {
     control: false,
@@ -494,7 +495,7 @@ fn leaving_the_tool_fits_the_view(cx: &mut TestAppContext) {
     assert!(fitted < 0.5);
     bench.keys("cmd-+ cmd-+ c");
     assert_eq!(bench.zoom(), fitted, "das ganze Original");
-    for (keys, expected) in [("escape", fitted), ("a", fitted), ("cmd-z", fitted)] {
+    for (keys, expected) in [("escape", fitted), ("v", fitted), ("cmd-z", fitted)] {
         bench.keys("c cmd-+ cmd-+");
         bench.keys(keys);
         assert_eq!(bench.zoom(), expected, "{keys}");
@@ -760,8 +761,17 @@ fn original_waits_for_the_end_of_a_drag(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn tool_row_fits_into_the_narrowest_window(cx: &mut TestAppContext) {
+    tool_row_fits(cx);
+}
+
+#[gpui::test]
+fn english_tool_row_fits_into_the_narrowest_window(cx: &mut TestAppContext) {
+    with_language(Language::English, || tool_row_fits(cx));
+}
+
+fn tool_row_fits(cx: &mut TestAppContext) {
     let mut bench = bench(vec![frame(50., 50., 100., 60.)], cx);
-    for keys in ["a", "z", "t"] {
+    for keys in ["v", "c", "t"] {
         bench.keys(keys);
         bench.window.simulate_resize(size(px(640.), px(420.)));
         let tools = bench.window.debug_bounds("tool-text").unwrap();

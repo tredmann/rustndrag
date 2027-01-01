@@ -73,6 +73,8 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 | Pfeil | P | vom Anfang zur Spitze ziehen; mit ⇧ in 45°-Schritten |
 | Text | T | hinklicken und tippen |
 
+Die Tasten in dieser Tabelle sind ersetzt, es gelten V, C, R, A und T: siehe [mehrsprachige Oberfläche](2027-01-01-mehrsprachigkeit-design.md).
+
 - Nach dem Zeichnen ist das neue Objekt markiert und das Werkzeug wieder „Auswahl“ [V].
 - Ein Klick ohne Ziehen erzeugt weder Rechteck noch Pfeil [E].
 - Als Ziehen zählt eine Bewegung ab 3 Punkten. Wer beim Auswählen weniger wackelt, verschiebt nichts [E].
@@ -199,7 +201,7 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - Der Zeichencode kennt kein Fenster: hinein gehen Objekte, Ausschnitt und Maßstab, heraus kommt ein Bild. Welche Bibliothek zeichnet und wie Text gesetzt wird, entscheidet der Umsetzer nach dem Wegwerf-Test.
 - Im Fenster ist jedes Objekt ein eigenes Bild. Verschieben behält dieses Bild, während des Ziehens bis auf ein halbes Gerätepixel genau. Es wird nur neu gezeichnet, wenn sich Objekt oder Zoom ändern, und reicht höchstens 512 Gerätepixel über den sichtbaren Bereich hinaus. Erst wenn Schieben darüber hinausführt, entsteht es neu [E].
 - Die Grafikkarte nimmt Bilder bis 16384 Pixel Kantenlänge. Größere Originale werden im Fenster aus Kacheln zusammengesetzt [E].
-- Natives nur in `src/platform.rs` und `src/platform/`, deutsche Texte nur in `src/ui/strings.rs`.
+- Natives nur in `src/platform.rs` und `src/platform/`, deutsche Texte nur in `src/ui/strings.rs`. Die Texte liegen inzwischen in `locales/`, siehe [mehrsprachige Oberfläche](2027-01-01-mehrsprachigkeit-design.md).
 
 ## Prüfung
 

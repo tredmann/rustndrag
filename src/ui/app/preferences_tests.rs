@@ -11,6 +11,7 @@ use tempfile::TempDir;
 use super::tests::OneDisplay;
 use super::*;
 use crate::hotkeys::{HotKey, Registrar, notation, parse_hotkey};
+use crate::ui::language::{Language, with_language};
 
 const A: u16 = 0x00;
 const Q: u16 = 0x0c;
@@ -590,6 +591,15 @@ fn settings_open_only_once(cx: &mut TestAppContext) {
 /// Die Testschrift ist breiter als die echte, deshalb nicht bei der kleinsten Breite.
 #[gpui::test]
 fn every_choice_after_a_capture_fits_and_is_saved(cx: &mut TestAppContext) {
+    choices_after_a_capture_fit(cx);
+}
+
+#[gpui::test]
+fn english_choices_after_a_capture_fit(cx: &mut TestAppContext) {
+    with_language(Language::English, || choices_after_a_capture_fit(cx));
+}
+
+fn choices_after_a_capture_fit(cx: &mut TestAppContext) {
     let app = Harness::new(Settings::default(), &[], cx);
     let mut window = open(AppState::show_settings, cx);
     for (button, chosen) in [
