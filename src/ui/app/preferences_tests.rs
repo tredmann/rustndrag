@@ -5,7 +5,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{AnyWindowHandle, Modifiers, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    AnyWindowHandle, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
+    px,
+};
 use tempfile::TempDir;
 
 use super::tests::OneDisplay;
@@ -614,6 +617,28 @@ fn settings_open_only_once(cx: &mut TestAppContext) {
     library.simulate_keystrokes("cmd-,");
     library.run_until_parked();
     assert_eq!(cx.windows().len(), 2);
+}
+
+#[gpui::test]
+fn everything_fits_without_scrolling(cx: &mut TestAppContext) {
+    nothing_to_scroll(cx);
+}
+
+#[gpui::test]
+fn everything_fits_without_scrolling_in_english(cx: &mut TestAppContext) {
+    with_language(Language::English, || nothing_to_scroll(cx));
+}
+
+fn nothing_to_scroll(cx: &mut TestAppContext) {
+    let _app = Harness::new(Settings::default(), &[], cx);
+    let mut window = open(AppState::show_settings, cx);
+    let before = window.debug_bounds("after-show").unwrap();
+    window.simulate_event(ScrollEvent {
+        position: before.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-500.))),
+        ..Default::default()
+    });
+    assert_eq!(window.debug_bounds("after-show").unwrap(), before);
 }
 
 /// Die Testschrift ist breiter als die echte, deshalb nicht bei der kleinsten Breite.

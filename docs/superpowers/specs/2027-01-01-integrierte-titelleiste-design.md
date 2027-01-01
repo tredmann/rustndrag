@@ -114,7 +114,7 @@ Die kleinste Breite bleibt 620 Punkt. Unter 760 Punkt [E]
 - **Verlauf:** GPUI kann nur zwei Farbpunkte je Verlauf, deshalb liegen zwei Flächen untereinander [E].
 - **Raster:** oberer und unterer Rand als Innenabstand der Liste. GPUI rechnet ihn beim Springen zu einem Eintrag ein.
 - **Neue Texte** in `locales/de.yml` und `en.yml`: „Bearbeiten“ / „Edit“ und die kurze Anzahl „%{selected} von %{total}“ / „%{selected} of %{total}“, dazu die Treffer mit Ein- und Mehrzahl: „1 Treffer“, „6 Treffer“ / „1 result“, „6 results“.
-- **Fenstergrößen:** Die Titelleiste zählt jetzt zum Inhalt. Die Zahlen bleiben trotzdem: Library anfangs 960 × 680, mindestens 620 × 360, Editor anfangs 1100 × 760, mindestens 640 × 420. Die Einstellungen sind nur noch 780 statt 810 hoch [E].
+- **Fenstergrößen:** Die Titelleiste zählt jetzt zum Inhalt. Die Zahlen bleiben trotzdem: Library anfangs 960 × 680, mindestens 620 × 360, Editor anfangs 1100 × 760, mindestens 640 × 420, Einstellungen 810 hoch. Die zuerst geplanten 780 reichten nicht, der Inhalt ließ sich um 6 Punkt scrollen [E].
 
 Zuerst wird in der echten App ausprobiert, ob Verschieben, Doppelklick, Vollbild und die Lage der Ampelknöpfe funktionieren. Die Testplattform von GPUI kann Fenster nicht verschieben. Geht etwas davon nicht, wird vor dem Weiterbauen gefragt [E].
 

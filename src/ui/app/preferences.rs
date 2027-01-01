@@ -172,7 +172,7 @@ impl AppState {
 
 fn window_options(cx: &App) -> WindowOptions {
     WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, size(px(560.), px(780.)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(560.), px(810.)), cx)),
         window_min_size: Some(size(px(480.), px(320.))),
         ..title_row::window_options(strings::settings(), title_row::SETTINGS_HEIGHT)
     }
