@@ -1,6 +1,6 @@
 # Editor, Etappe 2a: Design
 
-Stand: 2026-12-31. Status: umgesetzt. Die Prüfung von Hand steht zum Teil noch aus.
+Stand: 2026-12-31. Status: umgesetzt. Am 2027-01-01 vom Nutzer von Hand geprüft und freigegeben.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** unwidersprochener Vorschlag, **[E]** Entscheidung des Autors.
 
