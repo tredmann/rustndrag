@@ -1,13 +1,17 @@
 //! Das echte Library-Fenster auf der GPUI-Testplattform.
 
 use gpui::{
-    Bounds, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
-    VisualTestContext, point,
+    Bounds, ClipboardItem, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels, Point,
+    ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, size,
 };
+use image::RgbaImage;
 use tempfile::TempDir;
 
+use super::bars::{LeftBar, left_bar};
 use super::*;
+use crate::library::LoadResult;
 use crate::ui::grid::tests::start;
+use crate::ui::language::{Language, with_language};
 
 /// Das offene Library-Fenster mit den Einträgen `names`.
 pub(super) fn library(names: &[&str], cx: &mut TestAppContext) -> (TempDir, VisualTestContext) {
@@ -70,7 +74,11 @@ fn title_row_leaves_room_for_the_traffic_lights(cx: &mut TestAppContext) {
 
 /// Genug Bilder, um darin zu scrollen: „01“ steht vorn, in jeder Zeile vier.
 fn long_library(cx: &mut TestAppContext) -> (TempDir, VisualTestContext) {
-    let names: Vec<String> = (1..=COUNT).rev().map(|n| format!("{n:02}")).collect();
+    numbered_library(COUNT, cx)
+}
+
+fn numbered_library(count: usize, cx: &mut TestAppContext) -> (TempDir, VisualTestContext) {
+    let names: Vec<String> = (1..=count).rev().map(|n| format!("{n:02}")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let (dir, mut cx) = library(&names, cx);
     let size = cx.update(|window, _| window.viewport_size());
@@ -137,6 +145,22 @@ fn pictures_are_drawn_down_to_the_edge_of_the_window(cx: &mut TestAppContext) {
     let fourth_row = cell(13, &mut cx).expect("vierte Zeile").top();
     assert_eq!(fourth_row, px(68. + 3. * ROW));
     assert!(fourth_row > px(680. - 68.) && fourth_row < px(680.));
+}
+
+/// Die letzte Zeile ist nicht voll und beginnt im freien Platz für die Leisten.
+#[gpui::test]
+fn a_short_last_row_at_the_edge_takes_clicks(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = numbered_library(14, cx);
+    let last = cell(14, &mut cx).expect("letztes Bild");
+    assert_eq!(last.top(), px(68. + 3. * ROW));
+    assert!(last.top() > px(680. - 68.) && last.top() < px(680.));
+    assert_eq!(cell(13, &mut cx).unwrap().top(), last.top());
+    cx.simulate_click(last.origin + point(px(90.), px(10.)), Modifiers::none());
+    assert_eq!(selected(&mut cx), ["14"]);
+    // Daneben ist kein Bild mehr.
+    let beside = last.origin + point(px(90.) + last.size.width + px(69.), px(10.));
+    cx.simulate_click(beside, Modifiers::none());
+    assert_eq!(selected(&mut cx), ["14"]);
 }
 
 #[gpui::test]
@@ -259,4 +283,329 @@ fn tab_goes_from_the_search_to_the_grid(cx: &mut TestAppContext) {
     let (_dir, mut cx) = library(&["a"], cx);
     cx.simulate_keystrokes("cmd-f tab right");
     assert_eq!(selected(&mut cx), ["a"]);
+}
+
+fn with_model<R>(
+    cx: &mut VisualTestContext,
+    run: impl FnOnce(&mut LibraryModel, &mut Context<LibraryModel>) -> R,
+) -> R {
+    let result = cx.update(|_, cx| AppState::model(cx).update(cx, run));
+    cx.run_until_parked();
+    result
+}
+
+fn bar(cx: &mut VisualTestContext) -> LeftBar {
+    cx.update(|_, cx| left_bar(AppState::model(cx).read(cx)))
+}
+
+/// Was das Model beim Beenden und nach einem abgeblasenen Beenden meldet.
+fn set_quitting(quitting: bool, cx: &mut VisualTestContext) {
+    with_model(cx, |model, cx| {
+        if quitting {
+            model.jobs().close();
+        } else {
+            model.jobs().reopen();
+        }
+        cx.notify();
+    });
+}
+
+fn click(selector: &'static str, cx: &mut VisualTestContext) {
+    let center = cx.debug_bounds(selector).expect(selector).center();
+    cx.simulate_click(center, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn query(cx: &mut VisualTestContext) -> String {
+    with_model(cx, |model, _| model.query().to_string())
+}
+
+#[gpui::test]
+fn left_bar_follows_selection_and_search(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["ab", "ac", "b"], cx);
+    // Welche der beiden linken Leisten zu sehen ist.
+    let shown = |cx: &mut VisualTestContext| {
+        ["selection-bar", "hits-bar"].map(|bar| cx.debug_bounds(bar).is_some())
+    };
+    let search = |query: &str, cx: &mut VisualTestContext| {
+        with_model(cx, |model, cx| model.set_query(query.into(), cx))
+    };
+    assert_eq!(
+        (bar(&mut cx), shown(&mut cx)),
+        (LeftBar::Hidden, [false; 2])
+    );
+    search("a", &mut cx);
+    let hits = (LeftBar::Hits(2), [false, true]);
+    assert_eq!((bar(&mut cx), shown(&mut cx)), hits);
+    search("x", &mut cx);
+    assert_eq!(
+        (bar(&mut cx), shown(&mut cx)),
+        (LeftBar::Hidden, [false; 2])
+    );
+
+    search("a", &mut cx);
+    cx.simulate_keystrokes("right");
+    let one = (LeftBar::One { total: 2 }, [true, false]);
+    assert_eq!((bar(&mut cx), shown(&mut cx)), one);
+    search("", &mut cx);
+    assert_eq!(bar(&mut cx), LeftBar::One { total: 3 });
+    cx.simulate_keystrokes("shift-right cmd-a");
+    let many = LeftBar::Many {
+        selected: 3,
+        total: 3,
+    };
+    assert_eq!((bar(&mut cx), shown(&mut cx)), (many, [true, false]));
+    for icon in ["edit-icon", "name-field"] {
+        assert!(cx.debug_bounds(icon).is_none(), "{icon}");
+    }
+    assert!(cx.debug_bounds("copy-icon").is_some());
+
+    let quitting = (LeftBar::Quitting, [false, true]);
+    set_quitting(true, &mut cx);
+    assert_eq!((bar(&mut cx), shown(&mut cx)), quitting);
+    search("x", &mut cx);
+    assert!(selected(&mut cx).is_empty());
+    assert_eq!((bar(&mut cx), shown(&mut cx)), quitting);
+}
+
+#[gpui::test]
+fn bars_float_above_the_lower_edge(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a"], cx);
+    let edges = |bar: &'static str, cx: &mut VisualTestContext| {
+        let bounds = cx.debug_bounds(bar).expect(bar);
+        let window = cx.update(|window, _| window.viewport_size());
+        let below = f32::from(window.height - bounds.bottom());
+        let right = f32::from(window.width - bounds.right());
+        (
+            f32::from(bounds.left()),
+            right,
+            below,
+            f32::from(bounds.size.height),
+        )
+    };
+    let (_, right, below, height) = edges("zoom-bar", &mut cx);
+    assert_eq!((right, below, height), (16., 20., 36.));
+    with_model(&mut cx, |model, cx| model.set_query("a".into(), cx));
+    let (left, _, below, height) = edges("hits-bar", &mut cx);
+    assert_eq!((left, below, height), (16., 20., 36.));
+    cx.simulate_keystrokes("right");
+    let (left, _, below, height) = edges("selection-bar", &mut cx);
+    assert_eq!((left, below, height), (16., 16., 44.));
+    let sizes = ["name-field", "edit-icon", "copy-icon"]
+        .map(|part| cx.debug_bounds(part).expect(part).size);
+    let icon = size(px(32.), px(32.));
+    assert_eq!(sizes, [size(px(180.), px(28.)), icon, icon]);
+}
+
+/// Das vorderste Bild ist breiter als die anderen, daran erkennt man die Kopie.
+fn library_with_a_wide_first_picture(cx: &mut TestAppContext) -> (TempDir, VisualTestContext) {
+    let (dir, mut cx) = library(&["a", "b"], cx);
+    let path = with_model(&mut cx, |model, _| {
+        model.visible_entry(0).unwrap().original_path()
+    });
+    RgbaImage::new(20, 6).save(path).unwrap();
+    (dir, cx)
+}
+
+#[gpui::test]
+fn copy_icon_does_the_same_as_the_shortcut(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library_with_a_wide_first_picture(cx);
+    cx.simulate_keystrokes("right right");
+    assert_eq!(selected(&mut cx), ["a"]);
+    cx.simulate_keystrokes("cmd-c");
+    cx.run_until_parked();
+    let second = cx.read_from_clipboard().expect("Kopie von a");
+    cx.simulate_keystrokes("cmd-a cmd-c");
+    cx.run_until_parked();
+    let first = cx.read_from_clipboard().expect("Kopie von b");
+    assert_ne!(first, second);
+
+    // Aus dem Suchfeld heraus, danach gehen die Pfeiltasten weiter.
+    for (keys, expected) in [("cmd-a", first), ("left right", second)] {
+        cx.write_to_clipboard(ClipboardItem::new_string("alt".into()));
+        cx.simulate_keystrokes(keys);
+        cx.simulate_keystrokes("cmd-f");
+        click("copy-icon", &mut cx);
+        assert_eq!(cx.read_from_clipboard(), Some(expected), "{keys}");
+    }
+    cx.simulate_keystrokes("left");
+    assert_eq!(selected(&mut cx), ["b"]);
+}
+
+#[gpui::test]
+fn copy_icon_takes_over_an_open_name(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a"], cx);
+    cx.simulate_keystrokes("right enter");
+    cx.simulate_input("Karte");
+    click("copy-icon", &mut cx);
+    assert_eq!(selected(&mut cx), ["Karte"]);
+    let item = cx.read_from_clipboard().expect("keine Kopie");
+    assert!(matches!(
+        item.entries(),
+        [gpui::ClipboardEntry::Image(_), ..]
+    ));
+    // Weitertippen trifft das Raster, nicht den Namen.
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("right");
+    assert_eq!(selected(&mut cx), ["Karte"]);
+}
+
+/// Wie ⌘C: Ohne gespeicherten Stand gibt es keine Kopie, sondern den Grund.
+#[gpui::test]
+fn copy_icon_says_why_there_is_no_copy(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a"], cx);
+    let original = with_model(&mut cx, |model, _| model.entries()[0].original_path());
+    std::fs::remove_file(original).unwrap();
+    cx.simulate_keystrokes("right");
+    click("copy-icon", &mut cx);
+    assert_eq!(cx.read_from_clipboard(), None);
+    let errors = with_model(&mut cx, |model, _| model.errors().to_vec());
+    assert_eq!(errors.len(), 1, "{errors:?}");
+}
+
+#[gpui::test]
+fn edit_icon_opens_the_editor(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a"], cx);
+    cx.simulate_keystrokes("right enter");
+    cx.simulate_input("Karte");
+    assert_eq!(cx.windows().len(), 1);
+    for _ in 0..2 {
+        click("edit-icon", &mut cx);
+        assert_eq!(cx.windows().len(), 2);
+        assert_eq!(selected(&mut cx), ["Karte"]);
+    }
+    cx.simulate_keystrokes("cmd-f");
+    cx.simulate_input("K");
+    assert_eq!(query(&mut cx), "K");
+}
+
+#[gpui::test]
+fn clicks_on_the_bars_do_not_reach_pictures(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = long_library(cx);
+    cx.simulate_keystrokes("right");
+    let selection = cx.debug_bounds("selection-bar").expect("selection-bar");
+    let zoom = cx.debug_bounds("zoom-bar").expect("zoom-bar");
+    for (x, number) in [(selection.left() + px(5.), 13), (zoom.right() - px(5.), 16)] {
+        let position = point(x, zoom.center().y);
+        assert!(cell(number, &mut cx).unwrap().contains(&position));
+        cx.simulate_click(position, Modifiers::none());
+        assert_eq!(selected(&mut cx), ["01"], "über {number}");
+    }
+}
+
+#[gpui::test]
+fn the_bars_still_scroll_the_grid(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = long_library(cx);
+    cx.simulate_keystrokes("right");
+    for part in ["selection-bar", "name-field", "copy-icon", "zoom-bar"] {
+        let before = cell(5, &mut cx).unwrap().top();
+        let center = cx.debug_bounds(part).expect(part).center();
+        scroll(center, 10., &mut cx);
+        let after = cell(5, &mut cx).unwrap().top();
+        assert_eq!(after, before - px(10.), "{part}");
+    }
+}
+
+#[gpui::test]
+fn bars_never_overlap(cx: &mut TestAppContext) {
+    bars_fit(cx);
+}
+
+#[gpui::test]
+fn english_bars_never_overlap(cx: &mut TestAppContext) {
+    with_language(Language::English, || bars_fit(cx));
+}
+
+fn bars_fit(cx: &mut TestAppContext) {
+    let long = "Langer Name ".repeat(17)[..200].to_string();
+    let (_dir, mut cx) = library(&[&long], cx);
+    // Die übrigen 999 gibt es nur hier, nicht auf der Platte.
+    let ids = with_model(&mut cx, |model, cx| {
+        let first = model.entries()[0].clone();
+        let copies = (1..1000).map(|number| {
+            let mut entry = first.clone();
+            entry.id = format!("{number}");
+            entry
+        });
+        let loaded = LoadResult {
+            entries: copies.collect(),
+            broken: vec![],
+        };
+        model.loaded(loaded, cx);
+        [first.id, "1".into(), "2".into()]
+    });
+    for width in [620., 759., 760., 960.] {
+        cx.simulate_resize(size(px(width), px(360.)));
+        for count in [1, 3] {
+            with_model(&mut cx, |model, cx| {
+                for (index, id) in ids[..count].iter().enumerate() {
+                    model.select(id, index > 0, cx);
+                }
+            });
+            let selection = cx.debug_bounds("selection-bar").expect("selection-bar");
+            let zoom = cx.debug_bounds("zoom-bar").expect("zoom-bar");
+            // Echt kleiner: Bei Gleichheit wäre der Text schon gekürzt.
+            assert!(
+                selection.right() + px(8.) < zoom.left(),
+                "{count} bei {width}: {selection:?}, {zoom:?}"
+            );
+            let copy = cx.debug_bounds("copy-icon").expect("copy-icon");
+            assert!(copy.right() < selection.right(), "{count} bei {width}");
+            if count == 1 {
+                let expected = if width < 760. { 130. } else { 180. };
+                let field = cx.debug_bounds("name-field").expect("name-field");
+                assert_eq!(field.size.width, px(expected), "bei {width}");
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn quitting_while_typing_a_name_keeps_the_shortcuts(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a", "b"], cx);
+    cx.simulate_keystrokes("right enter");
+    set_quitting(true, &mut cx);
+    // Enter darf das verschwundene Feld nicht wieder zum Ziel machen.
+    cx.simulate_keystrokes("enter");
+    set_quitting(false, &mut cx);
+    cx.simulate_keystrokes("right");
+    assert_eq!(selected(&mut cx), ["a"], "das Raster hat die Tastatur");
+
+    cx.simulate_keystrokes("enter");
+    set_quitting(true, &mut cx);
+    cx.simulate_keystrokes("cmd-f");
+    set_quitting(false, &mut cx);
+    cx.simulate_input("a");
+    assert_eq!(query(&mut cx), "a");
+}
+
+/// Mit Tab geht es vom Raster durch die Leisten, und verschwindet dabei eine, hat
+/// wieder das Raster die Tastatur.
+#[gpui::test]
+fn tab_goes_from_the_grid_through_the_bars(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a"], cx);
+    // Nur ein aktives Fenster meldet, dass ein Feld den Fokus verliert.
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_keystrokes("right tab cmd-a");
+    cx.simulate_input("Karte");
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(selected(&mut cx), ["Karte"]);
+    cx.simulate_keystrokes("enter");
+    // Ein Knopf gilt erst beim Loslassen der Taste.
+    cx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 2, "Bearbeiten");
+
+    cx.simulate_keystrokes("tab tab tab");
+    with_model(&mut cx, |model, cx| {
+        let id = model.entries()[0].id.clone();
+        // Nimmt den Eintrag aus der Auswahl.
+        model.select(&id, true, cx);
+    });
+    assert_eq!(bar(&mut cx), LeftBar::Hidden);
+    cx.simulate_keystrokes("right");
+    assert_eq!(selected(&mut cx), ["Karte"]);
 }

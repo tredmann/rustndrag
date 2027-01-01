@@ -1,14 +1,14 @@
-//! Das Library-Fenster: das Raster über die ganze Fläche, darüber obere Zeile und
-//! Fußzeile, dazu die Hinweise.
+//! Das Library-Fenster: das Raster über die ganze Fläche, darüber die obere Zeile und
+//! die schwebenden Leisten, dazu die Hinweise.
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, Focusable as _, KeyBinding, PromptButton, PromptLevel,
     SharedString, Subscription, Window, actions, div, prelude::*, px,
 };
 use gpui_component::button::Button;
-use gpui_component::input::{self, Escape, Input, InputEvent, InputState};
+use gpui_component::input::{self, Escape, InputEvent, InputState};
 use gpui_component::native_menu::NativeMenu;
-use gpui_component::slider::{Slider, SliderEvent, SliderState, SliderValue};
+use gpui_component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_component::{ActiveTheme as _, Sizable as _, Theme};
 
 use super::app::AppState;
@@ -41,7 +41,7 @@ pub(super) fn bind_keys(cx: &mut App) {
     grid::bind_keys(cx);
 }
 
-/// Der Eintrag, dessen Name im Feld unten steht.
+/// Der Eintrag, dessen Name im Feld der Auswahlleiste steht.
 #[derive(Clone, PartialEq)]
 struct NameTarget {
     id: String,
@@ -57,7 +57,7 @@ pub struct LibraryWindow {
     name_target: Option<NameTarget>,
     zoom: Entity<SliderState>,
     asking_permission: bool,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 7],
 }
 
 impl LibraryWindow {
@@ -92,6 +92,13 @@ impl LibraryWindow {
             cx.subscribe_in(&zoom, window, Self::on_zoom_event),
             cx.observe_window_appearance(window, |_, window, cx| {
                 Theme::sync_system_appearance(Some(window), cx);
+            }),
+            // Mit einer Leiste verschwindet auch, was darin den Fokus hatte. Ohne Fokus
+            // kämen die Tasten des Fensters nicht mehr an.
+            cx.on_focus_lost(window, |this, window, cx| {
+                this.focus_grid(window, cx);
+                // GPUI zeichnet danach nicht von selbst neu.
+                window.defer(cx, |window, _| window.refresh());
             }),
         ];
         let mut this = LibraryWindow {
@@ -297,6 +304,22 @@ impl LibraryWindow {
         }
     }
 
+    /// Dasselbe wie ⌘C im Raster, nach einer offenen Eingabe im Namensfeld.
+    fn copy_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_name(window, cx);
+        self.grid.update(cx, |grid, cx| grid.copy_first(cx));
+        self.focus_grid(window, cx);
+    }
+
+    /// Dasselbe wie ein Doppelklick auf das eine ausgewählte Bild.
+    fn edit_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_name(window, cx);
+        if let Some(target) = &self.name_target {
+            AppState::show_editor(&target.id, cx);
+        }
+        self.focus_grid(window, cx);
+    }
+
     /// Esc im Namensfeld verwirft die Eingabe.
     fn discard_name(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
         self.show_name(self.name_target.clone(), window, cx);
@@ -407,61 +430,6 @@ impl LibraryWindow {
             .child(hint)
             .into_any_element()
     }
-
-    fn footer(&self, cx: &mut Context<Self>) -> Div {
-        let model = self.model.read(cx);
-        let quitting = model.jobs().is_closed();
-        let status = if quitting {
-            strings::quitting().to_string()
-        } else if model.selected().len() > 1 {
-            strings::selection_status(model.selected().len(), model.visible().len())
-        } else {
-            strings::selection_count(model.selected().len(), model.visible().len())
-        };
-        let theme = cx.theme();
-        div()
-            .absolute()
-            .bottom_0()
-            .left_0()
-            .right_0()
-            .block_mouse_except_scroll()
-            .bg(theme.background)
-            .flex()
-            .items_center()
-            .gap_3()
-            .p_3()
-            .border_t_1()
-            .border_color(theme.border)
-            .text_sm()
-            .child(strings::name())
-            .child(
-                div()
-                    .w(px(240.))
-                    .on_action(cx.listener(Self::discard_name))
-                    .child(
-                        Input::new(&self.name)
-                            .small()
-                            .aria_label(strings::name())
-                            .disabled(quitting || self.name_target.is_none())
-                            .context_menu(text_menu),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .text_center()
-                    .text_color(theme.muted_foreground)
-                    .child(status),
-            )
-            .child(
-                div().w(px(140.)).child(
-                    Slider::new(&self.zoom)
-                        .horizontal()
-                        .accessibility_label(strings::zoom()),
-                ),
-            )
-            .child(strings::zoom())
-    }
 }
 
 /// Fehlermeldungen, sichtbar bis zum Ausblenden.
@@ -542,6 +510,6 @@ impl Render for LibraryWindow {
             )
             .children(fade)
             .child(self.top_row(window, cx))
-            .child(self.footer(cx).tab_group().tab_index(1))
+            .child(self.bottom_bars(window, cx).tab_group().tab_index(1))
     }
 }

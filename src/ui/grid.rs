@@ -23,6 +23,7 @@ use super::preview::Target;
 use super::strings;
 use super::thumb_cache::{Slot, Thumbs};
 use crate::library::Entry;
+use crate::settings::THUMB_SIZES;
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -43,6 +44,13 @@ const BORDER: f32 = 2.;
 const LABEL_HEIGHT: f32 = 46.;
 /// So viele Zeilen ober- und unterhalb der sichtbaren werden vorgeladen.
 const MARGIN_ROWS: usize = 2;
+
+// Im freien Platz unten beginnt höchstens eine Zeile, `render_rows` zeichnet nur eine mehr.
+const _: () = assert!(BOTTOM_INSET < row_height(*THUMB_SIZES.start()));
+
+const fn row_height(thumb_size: f32) -> f32 {
+    GAP + thumb_size * ASPECT + LABEL_HEIGHT
+}
 
 actions!(
     library_grid,
@@ -78,7 +86,7 @@ impl Layout {
         Layout {
             columns,
             gap: ((space - columns as f32 * thumb_size) / gaps).max(GAP),
-            row_height: GAP + thumb_size * ASPECT + LABEL_HEIGHT,
+            row_height: row_height(thumb_size),
         }
     }
 }
@@ -310,6 +318,11 @@ impl Grid {
     }
 
     fn copy(&mut self, _: &CopyImage, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy_first(cx);
+    }
+
+    /// Kopiert das erste ausgewählte Bild in Anzeigereihenfolge.
+    pub(super) fn copy_first(&mut self, cx: &mut Context<Self>) {
         let first = self.model.read(cx).selected().first().map(|e| e.id.clone());
         if let Some(id) = first {
             AppState::finish_input_of(slice::from_ref(&id), cx);
