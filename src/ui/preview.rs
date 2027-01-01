@@ -142,7 +142,7 @@ impl Preview {
 
 /// Die Datei zum Anzeigen oder die Ursache, und was `Store::output` dazu ergab.
 async fn picture(store: &Store, entry: &Entry) -> (Option<Output>, Result<PathBuf, String>) {
-    let missing = || strings::PREVIEW_FILE_MISSING.to_string();
+    let missing = || strings::preview_file_missing().to_string();
     let (path, output) = match store.output(entry).await {
         Ok(output) => (output.path.clone(), Some(output)),
         // Die Vorschau gibt nichts weiter: Bis das Speichern gelingt, zeigt sie das

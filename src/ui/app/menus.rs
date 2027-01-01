@@ -31,14 +31,14 @@ pub(super) fn bind_actions(cx: &mut App) {
     editor::bind_keys(cx);
     cx.set_menus([
         Menu::new(strings::APP_NAME).items([
-            MenuItem::action(strings::MENU_SETTINGS, ShowSettings),
+            MenuItem::action(strings::menu_settings(), ShowSettings),
             MenuItem::separator(),
-            MenuItem::action(strings::MENU_QUIT, Quit),
+            MenuItem::action(strings::menu_quit(), Quit),
         ]),
-        Menu::new(strings::MENU_CAPTURE).items([
-            MenuItem::action(strings::REGION, CaptureRegion),
-            MenuItem::action(strings::WINDOW, CaptureWindow),
-            MenuItem::action(strings::SCREEN, CaptureScreen),
+        Menu::new(strings::menu_capture()).items([
+            MenuItem::action(strings::region(), CaptureRegion),
+            MenuItem::action(strings::window(), CaptureWindow),
+            MenuItem::action(strings::screen(), CaptureScreen),
         ]),
     ]);
 }

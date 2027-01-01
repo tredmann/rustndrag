@@ -191,20 +191,20 @@ impl EditorWindow {
     pub(super) fn grip(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let is_free = self.is_grip_free(cx);
         let hint = if is_free {
-            strings::DRAG_OUT_HINT
+            strings::drag_out_hint()
         } else if self.model.read(cx).edits_error(&self.id).is_some() {
-            strings::DRAG_OUT_UNSAVED
+            strings::drag_out_unsaved()
         } else if matches!(self.drag_file.state, FileState::Failed(_)) {
-            strings::DRAG_OUT_FAILED
+            strings::drag_out_failed()
         } else {
-            strings::DRAG_OUT_WAITS
+            strings::drag_out_waits()
         };
         let release = |this: &mut Self| this.gripped = false;
         let theme = cx.theme();
         let grip = div()
             .id("grip")
             .debug_selector(|| "grip".to_string())
-            .aria_label(strings::DRAG_OUT)
+            .aria_label(strings::drag_out())
             .flex()
             .flex_none()
             .items_center()
@@ -212,7 +212,7 @@ impl EditorWindow {
             .rounded(theme.radius)
             .border_1()
             .border_color(theme.border)
-            .tooltip(move |window, cx| Tooltip::new(hint).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
             .map(|grip| {
                 if is_free {
                     let hovered = theme.muted;

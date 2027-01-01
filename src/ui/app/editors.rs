@@ -137,7 +137,7 @@ impl AppState {
                 eprintln!("Fenster nicht geöffnet: {err:#}");
                 let state = cx.global_mut::<AppState>();
                 state.editors.retain(|editor| editor.id != id);
-                AppState::report(strings::EDITOR_NOT_OPENED, cx);
+                AppState::report(strings::editor_not_opened(), cx);
                 AppState::show_library(cx);
             }
         }

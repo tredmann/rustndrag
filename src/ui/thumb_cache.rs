@@ -210,7 +210,7 @@ async fn load(
     };
     let image = thumbs::load_thumbnail(id, &path, cache).map_err(|err| {
         eprintln!("Kein Vorschaubild für {id}: {err}");
-        strings::thumbnail_error(&err).into()
+        strings::thumbnail_error(&err)
     });
     (output, image.map(to_render))
 }

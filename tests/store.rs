@@ -5,6 +5,7 @@ use std::path::Path;
 use chrono::Local;
 use image::{Rgba, RgbaImage};
 use rustndrag::library::{BrokenReason, CaptureMode, Meta, NewEntry, Store};
+use rustndrag::ui::language::{Language, set_language};
 use rustndrag::ui::strings;
 use serde_json::{Map, Value};
 
@@ -95,6 +96,7 @@ fn open_creates_missing_root() {
 
 #[test]
 fn reasons_of_broken_entries_are_german() {
+    set_language(Language::German);
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().to_path_buf()).unwrap();
     std::fs::create_dir(dir.path().join("ohne")).unwrap();

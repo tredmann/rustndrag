@@ -1,11 +1,14 @@
-//! Alle sichtbaren Texte der Oberfläche, samt Mehrzahlformen und Fehlermeldungen.
+//! Alle sichtbaren Texte der Oberfläche: der einzige Zugang zu den Sprachdateien in
+//! `locales/` und welche Meldung zu welchem Fehler gehört.
 
 use std::fmt::Display;
 use std::io;
 use std::path::Path;
 
+use gpui::SharedString;
 use image::ImageError;
 
+use super::language::{Plural, current};
 use crate::capture::CaptureError;
 use crate::edit::Color;
 use crate::hotkeys::{Code, HotKey, HotkeyError, Modifiers};
@@ -16,157 +19,171 @@ use crate::ui::Job;
 
 pub const APP_NAME: &str = "Rustndrag";
 
-pub const REGION: &str = "Bereich";
-pub const WINDOW: &str = "Fenster";
-pub const SCREEN: &str = "Bildschirm";
-pub const MENU_CAPTURE: &str = "Aufnahme";
-pub const MENU_QUIT: &str = "Rustndrag beenden";
+/// Ein Text in der Sprache der App. Der Schlüssel steht immer als Literal da, damit
+/// ein Test findet, was in den Sprachdateien fehlt.
+macro_rules! text {
+    ($key:tt $(, $name:ident = $value:expr)* $(,)?) => {
+        rust_i18n::t!($key, locale = current().code() $(, $name = $value)*).into_owned()
+    };
+}
 
-pub const MENU_SETTINGS: &str = "Einstellungen…";
+/// Texte ohne Platzhalter, jeder als Funktion mit dem Namen seines Schlüssels.
+macro_rules! plain_texts {
+    ($($(#[$doc:meta])* $name:ident,)*) => {
+        $($(#[$doc])* pub fn $name() -> SharedString {
+            crate::_rust_i18n_translate(current().code(), stringify!($name))
+                .into_owned()
+                .into()
+        })*
 
-pub const SEARCH: &str = "Suche…";
-pub const NAME: &str = "Name";
-pub const ZOOM: &str = "Zoom";
-pub const LOADING: &str = "Library wird geladen…";
-pub const EMPTY: &str =
-    "Noch keine Screenshots. Nimm oben einen Bereich, ein Fenster oder den Bildschirm auf.";
-pub const NO_THUMBNAIL: &str = "Keine Vorschau";
-pub const SHOW_IN_FINDER: &str = "Im Finder zeigen";
-pub const DISMISS: &str = "Ausblenden";
+        #[cfg(test)]
+        const PLAIN: &[&str] = &[$(stringify!($name)),*];
+    };
+}
 
-pub const CUT: &str = "Ausschneiden";
-pub const COPY: &str = "Kopieren";
-pub const PASTE: &str = "Einsetzen";
-pub const SELECT_ALL: &str = "Alles auswählen";
+plain_texts! {
+    region,
+    window,
+    screen,
+    menu_capture,
+    menu_quit,
+    menu_settings,
+    search,
+    name,
+    zoom,
+    loading,
+    empty,
+    no_thumbnail,
+    show_in_finder,
+    dismiss,
+    cut,
+    copy,
+    paste,
+    select_all,
+    permission_title,
+    permission_detail,
+    open_system_settings,
+    cancel,
+    quitting,
+    quit_after_failure,
+    window_not_opened,
+    settings_not_opened,
+    editor_not_opened,
+    overlay_not_opened,
+    image_unreadable,
+    thumbnail_not_cached,
+    preview_file_missing,
+    preview_not_opened,
+    /// Eine Änderung kam, während die App schon beendet wurde.
+    edits_while_quitting,
+    select,
+    crop,
+    rect,
+    arrow,
+    text_tool,
+    original,
+    original_hint,
+    drag_out,
+    drag_out_hint,
+    drag_out_waits,
+    drag_out_failed,
+    drag_out_unsaved,
+    color_label,
+    line,
+    text_size,
+    editor_loading,
+    closing_after_save,
+    close_discards,
+    /// Nur die Meldung, der Stand bleibt ungespeichert.
+    hide_message,
+    drag_timeout,
+    settings,
+    settings_capture,
+    show_cursor,
+    show_cursor_hint,
+    window_shadow,
+    window_shadow_hint,
+    dim,
+    crosshair,
+    all_displays,
+    all_displays_hint,
+    after_capture,
+    after_capture_show,
+    after_capture_edit,
+    after_capture_stay,
+    settings_names,
+    name_prefix,
+    name_prefix_empty,
+    name_digits,
+    settings_hotkeys,
+    hotkeys_hint,
+    hotkey_none,
+    hotkey_recording,
+    hotkey_clear,
+    no_home,
+    empty_library_variable,
+}
 
-pub const PERMISSION_TITLE: &str = "Rustndrag darf den Bildschirm noch nicht aufnehmen.";
-pub const PERMISSION_DETAIL: &str = "Erlaube Rustndrag in den Systemeinstellungen unter „Bildschirmaufnahme“ den Zugriff. Danach kann ein Neustart der App nötig sein.";
-pub const OPEN_SYSTEM_SETTINGS: &str = "Systemeinstellungen öffnen";
-pub const CANCEL: &str = "Abbrechen";
-
-pub const QUITTING: &str = "Wird beendet…";
-pub const QUIT_AFTER_FAILURE: &str = "Rustndrag ist noch offen, weil etwas nicht geklappt hat. Noch einmal beenden schließt die App.";
-
-pub const WINDOW_NOT_OPENED: &str = "Das Library-Fenster konnte nicht geöffnet werden.";
-pub const SETTINGS_NOT_OPENED: &str = "Die Einstellungen konnten nicht geöffnet werden.";
-pub const EDITOR_NOT_OPENED: &str = "Der Editor konnte nicht geöffnet werden.";
-pub const OVERLAY_NOT_OPENED: &str =
-    "Aufnahme fehlgeschlagen: Die Auswahl konnte nicht geöffnet werden";
-
-const IMAGE_UNREADABLE: &str = "Die Bilddatei lässt sich nicht lesen";
-pub const PREVIEW_FILE_MISSING: &str = "Die Bilddatei fehlt";
-pub const PREVIEW_NOT_OPENED: &str = "Das Fenster ließ sich nicht öffnen";
-
-/// Eine Änderung kam, während die App schon beendet wurde.
-pub const EDITS_WHILE_QUITTING: &str = "Speichern fehlgeschlagen: Rustndrag wurde gerade beendet. Die nächste Änderung wird wieder gespeichert.";
-
-pub const SELECT: &str = "Auswahl";
-pub const CROP: &str = "Zuschneiden";
-pub const RECT: &str = "Rechteck";
-pub const ARROW: &str = "Pfeil";
-pub const TEXT: &str = "Text";
-pub const ORIGINAL: &str = "Original";
-pub const ORIGINAL_HINT: &str = "Original: alle Objekte und den Zuschnitt entfernen";
-pub const DRAG_OUT: &str = "Herausziehen";
-pub const DRAG_OUT_HINT: &str = "Herausziehen: das Bild in eine andere App ziehen";
-pub const DRAG_OUT_WAITS: &str = "Herausziehen: Das Bild wird noch vorbereitet";
-pub const DRAG_OUT_FAILED: &str =
-    "Herausziehen: Das Bild ließ sich nicht vorbereiten. Ein Klick versucht es noch einmal";
-pub const DRAG_OUT_UNSAVED: &str = "Herausziehen: Die letzte Änderung ist nicht gespeichert";
-pub const COLOR: &str = "Farbe";
-pub const LINE: &str = "Linie";
-pub const TEXT_SIZE: &str = "Schriftgröße";
-
-pub const EDITOR_LOADING: &str = "Wird geladen …";
-pub const CLOSING_AFTER_SAVE: &str = "Wird gespeichert … Danach schließt sich das Fenster.";
-pub const CLOSE_DISCARDS: &str = "Noch einmal schließen verwirft die letzte Änderung.";
-/// Nur die Meldung, der Stand bleibt ungespeichert.
-pub const HIDE_MESSAGE: &str = "Meldung ausblenden";
-
-pub const DRAG_TIMEOUT: &str =
-    "Herausziehen fehlgeschlagen: Die Dateien waren nicht rechtzeitig bereit.";
-
-pub const SETTINGS: &str = "Einstellungen";
-pub const SETTINGS_CAPTURE: &str = "Aufnahme";
-pub const SHOW_CURSOR: &str = "Mauszeiger mit aufnehmen";
-pub const SHOW_CURSOR_HINT: &str = "Gilt für „Bildschirm“ und „Fenster“, nicht für „Bereich“.";
-pub const WINDOW_SHADOW: &str = "Fensterschatten mit aufnehmen";
-pub const WINDOW_SHADOW_HINT: &str = "Gilt für die Aufnahme einzelner Fenster.";
-pub const DIM: &str = "Bildschirm bei der Auswahl abdunkeln";
-pub const CROSSHAIR: &str = "Fadenkreuz bei der Auswahl zeigen";
-pub const ALL_DISPLAYS: &str = "Alle Bildschirme aufnehmen";
-pub const ALL_DISPLAYS_HINT: &str = "„Bildschirm“ nimmt dann jeden angeschlossenen Monitor als eigenes Bild auf, sonst nur den unter dem Mauszeiger.";
-pub const AFTER_CAPTURE: &str = "Nach der Aufnahme";
-pub const AFTER_CAPTURE_SHOW: &str = "Library zeigen";
-pub const AFTER_CAPTURE_EDIT: &str = "Editor öffnen";
-pub const AFTER_CAPTURE_STAY: &str = "Im Hintergrund bleiben";
-
-pub const SETTINGS_NAMES: &str = "Namen neuer Aufnahmen";
-pub const NAME_PREFIX: &str = "Anfang";
-pub const NAME_PREFIX_EMPTY: &str =
-    "Der Anfang darf nicht leer sein. Bis dahin gilt der bisherige weiter.";
-pub const NAME_DIGITS: &str = "Mindestens so viele Ziffern";
-
-pub const SETTINGS_HOTKEYS: &str = "Tastenkürzel";
-pub const HOTKEYS_HINT: &str = "Sie wirken in jeder App. Solange mindestens eins aktiv ist, läuft Rustndrag auch ohne offenes Fenster weiter.";
-pub const HOTKEY_NONE: &str = "Festlegen…";
-pub const HOTKEY_RECORDING: &str = "Tasten drücken…";
-pub const HOTKEY_CLEAR: &str = "Löschen";
-
-pub const NO_HOME: &str = "Der Benutzerordner ist unbekannt, $HOME ist nicht gesetzt.";
-pub const EMPTY_LIBRARY_VARIABLE: &str = "RUSTNDRAG_LIBRARY ist gesetzt, aber leer.";
-
-/// Name und Taste eines Werkzeugs, „Pfeil (P)“.
+/// Name und Taste eines Werkzeugs, „Pfeil (A)“.
 pub fn tool(name: &str, key: &str) -> String {
     format!("{name} ({key})")
 }
 
-pub fn color(color: Color) -> &'static str {
+pub fn color(color: Color) -> SharedString {
     match color {
-        Color::Red => "Rot",
-        Color::Orange => "Orange",
-        Color::Yellow => "Gelb",
-        Color::Green => "Grün",
-        Color::Blue => "Blau",
-        Color::Violet => "Violett",
-        Color::Black => "Schwarz",
-        Color::White => "Weiß",
+        Color::Red => text!("color.red"),
+        Color::Orange => text!("color.orange"),
+        Color::Yellow => text!("color.yellow"),
+        Color::Green => text!("color.green"),
+        Color::Blue => text!("color.blue"),
+        Color::Violet => text!("color.violet"),
+        Color::Black => text!("color.black"),
+        Color::White => text!("color.white"),
     }
+    .into()
 }
 
 pub fn color_hint(chosen: Color) -> String {
-    format!("{COLOR}: {}", color(chosen))
+    text!("color_hint", color = color(chosen))
 }
 
 pub fn line_hint(points: f64) -> String {
-    let unit = if points == 1. { "Punkt" } else { "Punkte" };
-    format!("{LINE}: {points} {unit}")
+    if points == 1. {
+        text!("line_hint.one", points = points)
+    } else {
+        text!("line_hint.other", points = points)
+    }
 }
 
 pub fn text_size_hint(points: f64) -> String {
-    format!("{TEXT_SIZE}: {points} Punkte")
+    text!("text_size_hint", points = points)
 }
 
 /// „1 Eintrag“, „2 Einträge“.
 pub fn entries(count: usize) -> String {
-    match count {
-        1 => "1 Eintrag".to_string(),
-        _ => format!("{count} Einträge"),
+    match current().plural(count) {
+        Plural::One => text!("entries.one", count = count),
+        Plural::Other => text!("entries.other", count = count),
     }
 }
 
 pub fn selection_status(selected: usize, total: usize) -> String {
-    let copies = if selected > 1 {
-        ", ⌘C kopiert nur das erste Bild"
+    if selected > 1 {
+        text!(
+            "selection_status.copies_first",
+            selected = selected,
+            total = total
+        )
     } else {
-        ""
-    };
-    format!("{selected} von {total} ausgewählt{copies}")
+        text!("selection_status.plain", selected = selected, total = total)
+    }
 }
 
 pub fn broken_entries(count: usize) -> String {
-    let verb = if count == 1 { "konnte" } else { "konnten" };
-    format!("{} {verb} nicht gelesen werden", entries(count))
+    match current().plural(count) {
+        Plural::One => text!("broken_entries.one", count = count),
+        Plural::Other => text!("broken_entries.other", count = count),
+    }
 }
 
 pub fn broken_reason(dir: &Path, reason: &BrokenReason) -> String {
@@ -175,236 +192,211 @@ pub fn broken_reason(dir: &Path, reason: &BrokenReason) -> String {
 }
 
 fn broken_cause(reason: &BrokenReason) -> String {
+    let invalid = |file: &str, err: &serde_json::Error| {
+        text!(
+            "broken.invalid",
+            file = file,
+            line = err.line(),
+            column = err.column()
+        )
+    };
     match reason {
-        BrokenReason::Missing { file } => format!("{file} fehlt"),
+        BrokenReason::Missing { file } => text!("broken.missing", file = file),
         BrokenReason::Unreadable { file, source } => {
-            let cause = known_io_error(source).unwrap_or(UNKNOWN_IO_ERROR);
-            format!("{file} ist nicht lesbar: {cause}")
+            let cause = known_io_error(source).unwrap_or_else(unknown_io_error);
+            text!("broken.unreadable", file = file, cause = cause)
         }
-        BrokenReason::InvalidMeta(err) => {
-            let (line, column) = (err.line(), err.column());
-            format!("meta.json ist ungültig (Zeile {line}, Spalte {column})")
-        }
-        BrokenReason::NewerMeta => "Stammt aus einer neueren Version von Rustndrag".to_string(),
-        BrokenReason::InvalidEdits(err) => {
-            let (line, column) = (err.line(), err.column());
-            format!("edits.json ist ungültig (Zeile {line}, Spalte {column})")
-        }
-        BrokenReason::NewerEdits => {
-            "Mit einer neueren Version von Rustndrag bearbeitet".to_string()
-        }
-        BrokenReason::Unfinished => "Das Speichern wurde nicht beendet".to_string(),
+        BrokenReason::InvalidMeta(err) => invalid("meta.json", err),
+        BrokenReason::NewerMeta => text!("broken.newer_meta"),
+        BrokenReason::InvalidEdits(err) => invalid("edits.json", err),
+        BrokenReason::NewerEdits => text!("broken.newer_edits"),
+        BrokenReason::Unfinished => text!("broken.unfinished"),
     }
 }
 
-pub fn thumbnail_error(err: &ThumbError) -> &'static str {
+pub fn thumbnail_error(err: &ThumbError) -> SharedString {
     match err {
-        ThumbError::Original(_) => IMAGE_UNREADABLE,
-        ThumbError::Cache(_) => "Das Vorschaubild ließ sich nicht im Cache ablegen",
+        ThumbError::Original(_) => image_unreadable(),
+        ThumbError::Cache(_) => thumbnail_not_cached(),
     }
 }
 
 pub fn no_hits(query: &str) -> String {
-    format!("Keine Treffer für „{query}“.")
+    text!("no_hits", query = query)
 }
 
-/// Dezimale Einheiten wie im Finder, mit Komma: „512 Byte“, „84 KB“, „1,8 MB“.
+/// Dezimale Einheiten wie im Finder: „512 Byte“, „84 KB“, „1,8 MB“.
 pub fn file_size(bytes: u64) -> String {
     const KB: f64 = 1e3;
     const MB: f64 = 1e6;
     const GB: f64 = 1e9;
     let size = bytes as f64;
-    let (value, unit) = if size < KB {
-        return format!("{bytes} Byte");
+    let decimal = |value: f64| format!("{value:.1}").replace('.', &text!("decimal_separator"));
+    if size < KB {
+        match current().plural(bytes as usize) {
+            Plural::One => text!("file_size.byte.one", size = bytes),
+            Plural::Other => text!("file_size.byte.other", size = bytes),
+        }
     } else if size < 999.5 * KB {
-        return format!("{:.0} KB", size / KB);
+        text!("file_size.kb", size = format!("{:.0}", size / KB))
     } else if size < 999.95 * MB {
-        (size / MB, "MB")
+        text!("file_size.mb", size = decimal(size / MB))
     } else {
-        (size / GB, "GB")
-    };
-    format!("{value:.1} {unit}").replace('.', ",")
+        text!("file_size.gb", size = decimal(size / GB))
+    }
 }
 
 pub fn capture_failed(err: &CaptureError) -> String {
     match err {
-        CaptureError::Store(err) => format!(
-            "Die Aufnahme konnte nicht gespeichert werden: {}",
-            store_error(err)
-        ),
-        CaptureError::PermissionMissing => PERMISSION_TITLE.to_string(),
-        CaptureError::DisplayGone => {
-            "Aufnahme fehlgeschlagen: Der Monitor ist nicht mehr vorhanden".to_string()
-        }
-        CaptureError::WindowGone => {
-            "Aufnahme fehlgeschlagen: Das Fenster ist nicht mehr vorhanden".to_string()
-        }
-        CaptureError::System(cause) => logged(
-            "Aufnahme fehlgeschlagen: macOS hat kein Bild geliefert",
-            cause,
-        ),
-        CaptureError::Overlay(cause) => logged(OVERLAY_NOT_OPENED, cause),
+        CaptureError::Store(err) => text!("capture_failed.store", cause = store_error(err)),
+        CaptureError::PermissionMissing => permission_title().to_string(),
+        CaptureError::DisplayGone => text!("capture_failed.display_gone"),
+        CaptureError::WindowGone => text!("capture_failed.window_gone"),
+        CaptureError::System(cause) => logged(text!("capture_failed.system"), cause),
+        CaptureError::Overlay(cause) => logged(overlay_not_opened().to_string(), cause),
     }
 }
 
 pub fn open_failed(err: &StoreError) -> String {
-    format!(
-        "Die Library konnte nicht geöffnet werden: {}",
-        store_error(err)
-    )
+    text!("open_failed", cause = store_error(err))
 }
 
 pub fn load_failed(err: &StoreError) -> String {
-    format!(
-        "Die Library konnte nicht gelesen werden: {}",
-        store_error(err)
-    )
+    text!("load_failed", cause = store_error(err))
 }
 
 pub fn rename_failed(err: &StoreError) -> String {
-    format!("Umbenennen fehlgeschlagen: {}", store_error(err))
+    text!("rename_failed", cause = store_error(err))
 }
 
 pub fn delete_failed(name: &str, err: &StoreError) -> String {
-    format!(
-        "„{name}“ konnte nicht gelöscht werden: {}",
-        store_error(err)
-    )
+    text!("delete_failed", name = name, cause = store_error(err))
 }
 
 pub fn delete_rejected(err: &StoreError) -> String {
-    format!("Löschen fehlgeschlagen: {}", store_error(err))
+    text!("delete_rejected", cause = store_error(err))
 }
 
 pub fn copy_failed(err: &OutputError) -> String {
-    format!("Kopieren fehlgeschlagen: {}", output_error(err))
+    text!("copy_failed", cause = output_error(err))
 }
 
 pub fn edits_failed(err: &StoreError) -> String {
-    format!("Speichern fehlgeschlagen: {}", store_error(err))
+    text!("edits_failed", cause = store_error(err))
 }
 
 /// Der Editor kann das Original nicht zeigen.
 pub fn editor_failed(err: &ImageError) -> String {
     match err {
-        ImageError::IoError(err) => format!("{IMAGE_UNREADABLE}: {}", io_error(err)),
-        err => logged(IMAGE_UNREADABLE, err),
+        ImageError::IoError(err) => text!("editor_failed", cause = io_error(err)),
+        err => logged(image_unreadable().to_string(), err),
     }
 }
 
 pub fn crop_dropped(name: &str) -> String {
-    format!("Der Zuschnitt von „{name}“ passte nicht mehr zum Original und wurde entfernt.")
+    text!("crop_dropped", name = name)
 }
 
 pub fn preview_failed(name: &str, reason: &str) -> String {
-    format!("Vorschau von „{name}“ fehlgeschlagen: {reason}")
+    text!("preview_failed", name = name, cause = reason)
 }
 
 pub fn drag_failed(name: &str, err: &OutputError) -> String {
-    format!(
-        "Herausziehen von „{name}“ fehlgeschlagen: {}",
-        output_error(err)
-    )
+    text!("drag_failed", name = name, cause = output_error(err))
 }
 
 pub fn drag_cleanup_failed(err: &io::Error) -> String {
-    format!(
-        "Alte Dateien vom Herausziehen konnten nicht entfernt werden: {}",
-        io_error(err)
-    )
+    text!("drag_cleanup_failed", cause = io_error(err))
 }
 
 pub fn settings_problem(problem: &SettingsProblem) -> String {
-    let (what, path, source) = match problem {
+    match problem {
         SettingsProblem::Reset(backup) => {
-            return format!(
-                "Die Einstellungen waren defekt und wurden zurückgesetzt. Die alte Datei liegt unter {}.",
-                backup.display()
-            );
+            text!("settings_problem.reset", path = backup.display())
         }
-        SettingsProblem::Unreadable { path, source } => {
-            ("konnten nicht gelesen werden", path, source)
-        }
-        SettingsProblem::NotBackedUp { path, source } => (
-            "sind defekt und konnten nicht gesichert werden",
-            path,
-            source,
+        SettingsProblem::Unreadable { path, source } => text!(
+            "settings_problem.unreadable",
+            cause = io_error(source),
+            path = path.display()
         ),
-    };
-    format!(
-        "Die Einstellungen {what}: {}. Bis zum Beenden gelten die Vorgaben und deine Änderungen, gespeichert wird nichts. Die Datei {} bleibt, wie sie ist.",
-        io_error(source),
-        path.display()
-    )
+        SettingsProblem::NotBackedUp { path, source } => text!(
+            "settings_problem.not_backed_up",
+            cause = io_error(source),
+            path = path.display()
+        ),
+    }
 }
 
 pub fn settings_not_saved(err: &io::Error) -> String {
-    format!(
-        "Die Einstellungen konnten nicht gespeichert werden: {}",
-        io_error(err)
-    )
+    text!("settings_not_saved", cause = io_error(err))
 }
 
 pub fn quit_timeout(pending: &[Job]) -> String {
-    let pending: Vec<&str> = pending.iter().map(|job| job_name(*job)).collect();
-    format!(
-        "Rustndrag ist noch offen, nach 10 Sekunden läuft noch: {}. Noch einmal beenden bricht das ab.",
-        pending.join(", ")
-    )
+    let pending: Vec<String> = pending.iter().map(|job| job_name(*job)).collect();
+    text!("quit_timeout", jobs = pending.join(", "))
 }
 
-/// `error` ist der ganze Satz aus `edits_failed` oder `EDITS_WHILE_QUITTING`.
+/// `error` ist der ganze Satz aus `edits_failed` oder `edits_while_quitting`.
 pub fn quit_unsaved(name: &str, others: usize, error: &str) -> String {
-    let others = match others {
-        0 => String::new(),
-        1 => " und einer weiteren Aufnahme".to_string(),
-        _ => format!(" und {others} weiteren Aufnahmen"),
-    };
-    format!(
-        "Rustndrag ist noch offen, weil Änderungen an „{name}“{others} nicht gespeichert sind. {}. Noch einmal beenden verwirft sie und schließt die App.",
-        error.trim_end_matches('.')
-    )
+    let error = error.trim_end_matches('.');
+    if others == 0 {
+        return text!("quit_unsaved.alone", name = name, error = error);
+    }
+    match current().plural(others) {
+        Plural::One => text!(
+            "quit_unsaved.one",
+            name = name,
+            count = others,
+            error = error
+        ),
+        Plural::Other => text!(
+            "quit_unsaved.other",
+            name = name,
+            count = others,
+            error = error
+        ),
+    }
 }
 
-fn job_name(job: Job) -> &'static str {
+fn job_name(job: Job) -> String {
     match job {
-        Job::Capture => "Aufnahme speichern",
-        Job::Rename => "Umbenennen",
-        Job::Delete => "Löschen",
-        Job::Edit => "Bearbeitung speichern",
-        Job::Copy => "Kopieren",
-        Job::Drag => "Herausziehen",
-        Job::Settings => "Einstellungen speichern",
+        Job::Capture => text!("job.capture"),
+        Job::Rename => text!("job.rename"),
+        Job::Delete => text!("job.delete"),
+        Job::Edit => text!("job.edit"),
+        Job::Copy => text!("job.copy"),
+        Job::Drag => text!("job.drag"),
+        Job::Settings => text!("job.settings"),
     }
 }
 
 pub fn name_example(name: &str) -> String {
-    format!("Beispiel: {name}")
+    text!("name_example", name = name)
 }
 
-pub fn mode(mode: CaptureMode) -> &'static str {
+pub fn mode(mode: CaptureMode) -> SharedString {
     match mode {
-        CaptureMode::Region => REGION,
-        CaptureMode::Window => WINDOW,
-        CaptureMode::Screen => SCREEN,
+        CaptureMode::Region => region(),
+        CaptureMode::Window => window(),
+        CaptureMode::Screen => screen(),
     }
 }
 
 pub fn hotkey_failed(failed: CaptureMode, err: &HotkeyError) -> String {
-    format!(
-        "Das Tastenkürzel für „{}“ gilt nicht: {}. In den Einstellungen lässt es sich ändern.",
-        mode(failed),
-        hotkey_error(err)
+    text!(
+        "hotkey_failed",
+        mode = mode(failed),
+        cause = hotkey_error(err)
     )
 }
 
 pub fn hotkey_error(err: &HotkeyError) -> String {
     match err {
-        HotkeyError::Invalid => "Diese Kombination lässt sich nicht verwenden".to_string(),
-        HotkeyError::NeedsModifier => "Nur zusammen mit ⌘, ⌃ oder ⌥ möglich".to_string(),
-        HotkeyError::Duplicate(other) => format!("Schon für „{}“ vergeben", mode(*other)),
-        HotkeyError::Taken => "Schon von einer anderen App belegt".to_string(),
-        HotkeyError::System(_) => "Das System hat diese Kombination nicht angenommen".to_string(),
+        HotkeyError::Invalid => text!("hotkey_error.invalid"),
+        HotkeyError::NeedsModifier => text!("hotkey_error.needs_modifier"),
+        HotkeyError::Duplicate(other) => text!("hotkey_error.duplicate", mode = mode(*other)),
+        HotkeyError::Taken => text!("hotkey_error.taken"),
+        HotkeyError::System(_) => text!("hotkey_error.system"),
     }
 }
 
@@ -424,9 +416,9 @@ pub fn hotkey(hotkey: &HotKey, label: Option<String>) -> String {
         .collect();
     let code = hotkey.key.to_string();
     let key = match (special_key(hotkey.key), label) {
-        (Some(name), _) => name.to_string(),
+        (Some(name), _) => name,
         // Der Ziffernblock schreibt dieselben Zeichen wie andere Tasten.
-        (None, Some(label)) if code.starts_with("Numpad") => format!("Ziffernblock {label}"),
+        (None, Some(label)) if code.starts_with("Numpad") => text!("key.numpad", key = label),
         (None, Some(label)) => label,
         // Ohne Belegung zählt der Aufdruck einer US-Tastatur.
         (None, None) => code
@@ -439,15 +431,15 @@ pub fn hotkey(hotkey: &HotKey, label: Option<String>) -> String {
 }
 
 /// Tasten, die nichts Sichtbares schreiben.
-fn special_key(key: Code) -> Option<&'static str> {
-    Some(match key {
-        Code::Space => "Leertaste",
+fn special_key(key: Code) -> Option<String> {
+    let symbol = match key {
+        Code::Space => return Some(text!("key.space")),
         Code::Enter => "↩",
         Code::NumpadEnter => "⌤",
         Code::Tab => "⇥",
         Code::Backspace => "⌫",
         Code::Delete => "⌦",
-        Code::Insert => "Einfg",
+        Code::Insert => return Some(text!("key.insert")),
         Code::Escape => "⎋",
         Code::Home => "↖",
         Code::End => "↘",
@@ -458,7 +450,8 @@ fn special_key(key: Code) -> Option<&'static str> {
         Code::ArrowUp => "↑",
         Code::ArrowDown => "↓",
         _ => return None,
-    })
+    };
+    Some(symbol.to_string())
 }
 
 fn store_error(err: &StoreError) -> String {
@@ -467,16 +460,14 @@ fn store_error(err: &StoreError) -> String {
             format!("{} ({})", io_error(source), path.display())
         }
         StoreError::Trash(err) => trash_error(err),
-        StoreError::Image(err) => logged("Das Bild ließ sich nicht als PNG schreiben", err),
-        StoreError::Render(err) => logged(NOT_RENDERED, err),
-        StoreError::Json(err) => logged("Die Metadaten ließen sich nicht schreiben", err),
-        StoreError::Edits(err) => logged("Die Bearbeitung ließ sich nicht schreiben", err),
+        StoreError::Image(err) => logged(text!("store_error.image"), err),
+        StoreError::Render(err) => logged(text!("store_error.render"), err),
+        StoreError::Json(err) => logged(text!("store_error.meta"), err),
+        StoreError::Edits(err) => logged(text!("store_error.edits"), err),
         StoreError::Broken { reason, .. } => broken_cause(reason),
-        StoreError::EmptyName => "Der Name darf nicht leer sein".to_string(),
+        StoreError::EmptyName => text!("store_error.empty_name"),
     }
 }
-
-const NOT_RENDERED: &str = "Das bearbeitete Bild ließ sich nicht erzeugen";
 
 pub fn output_error(err: &OutputError) -> String {
     let unsaved = match err {
@@ -485,62 +476,63 @@ pub fn output_error(err: &OutputError) -> String {
             StoreError::Io { source, .. } => io_error(source),
             cause => store_error(cause),
         },
-        OutputError::Unsaved(None) => "Das Speichern wurde abgebrochen".to_string(),
+        OutputError::Unsaved(None) => text!("save_cancelled"),
         OutputError::Io(err) => return io_error(err),
         OutputError::Broken(reason) => return broken_cause(reason),
-        OutputError::Render(err) => return logged(NOT_RENDERED, err),
+        OutputError::Render(err) => return logged(text!("store_error.render"), err),
     };
-    format!("Die letzte Änderung ist nicht gespeichert ({unsaved})")
+    text!("unsaved", cause = unsaved)
 }
 
-const UNKNOWN_IO_ERROR: &str = "Unerwarteter Fehler beim Dateizugriff";
+fn unknown_io_error() -> String {
+    text!("io_error.unknown")
+}
 
-/// Häufige Ursachen auf Deutsch, `None` bei seltenen.
-fn known_io_error(err: &io::Error) -> Option<&'static str> {
+/// Häufige Ursachen übersetzt, `None` bei seltenen.
+fn known_io_error(err: &io::Error) -> Option<String> {
     Some(match err.kind() {
-        io::ErrorKind::NotFound => "Datei oder Ordner nicht gefunden",
-        io::ErrorKind::PermissionDenied => "Zugriff verweigert",
-        io::ErrorKind::StorageFull => "Kein Speicherplatz mehr frei",
-        io::ErrorKind::ReadOnlyFilesystem => "Das Volume ist schreibgeschützt",
-        io::ErrorKind::IsADirectory => "Statt einer Datei liegt dort ein Ordner",
-        io::ErrorKind::NotADirectory => "Statt eines Ordners liegt dort etwas anderes",
+        io::ErrorKind::NotFound => text!("io_error.not_found"),
+        io::ErrorKind::PermissionDenied => text!("io_error.permission_denied"),
+        io::ErrorKind::StorageFull => text!("io_error.storage_full"),
+        io::ErrorKind::ReadOnlyFilesystem => text!("io_error.read_only"),
+        io::ErrorKind::IsADirectory => text!("io_error.is_a_directory"),
+        io::ErrorKind::NotADirectory => text!("io_error.not_a_directory"),
         _ => return None,
     })
 }
 
 fn io_error(err: &io::Error) -> String {
-    match known_io_error(err) {
-        Some(text) => text.to_string(),
-        None => logged(UNKNOWN_IO_ERROR, err),
-    }
+    known_io_error(err).unwrap_or_else(|| logged(unknown_io_error(), err))
 }
 
 /// `text` für das Fenster. Die technische Ursache, oft englisch, steht nur im
 /// Protokoll. Deshalb nicht beim Zeichnen aufrufen.
-fn logged(text: &str, cause: impl Display) -> String {
+fn logged(text: String, cause: impl Display) -> String {
     eprintln!("{text}: {cause}");
-    text.to_string()
+    text
 }
 
 fn trash_error(err: &trash::Error) -> String {
     match err {
-        trash::Error::CouldNotAccess { target } => format!("Kein Zugriff auf {target}"),
+        trash::Error::CouldNotAccess { target } => text!("trash_error.no_access", path = target),
         trash::Error::CanonicalizePath { original } => {
-            format!("Ordner nicht gefunden ({})", original.display())
+            text!("trash_error.not_found", path = original.display())
         }
-        err => logged("Der Papierkorb hat die Aufnahme nicht angenommen", err),
+        err => logged(text!("trash_error.rejected"), err),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
 
     use super::*;
+    use crate::ui::language::{Language, with_language};
 
     #[test]
     fn editor_hints_name_value_and_key() {
-        assert_eq!(tool(ARROW, "P"), "Pfeil (P)");
+        assert_eq!(tool(&arrow(), "A"), "Pfeil (A)");
         assert_eq!(color_hint(Color::Green), "Farbe: Grün");
         assert_eq!(line_hint(1.), "Linie: 1 Punkt");
         assert_eq!(line_hint(12.), "Linie: 12 Punkte");
@@ -625,7 +617,7 @@ mod tests {
             ),
             (
                 capture_failed(&CaptureError::Overlay("window not found".into())),
-                OVERLAY_NOT_OPENED,
+                "Aufnahme fehlgeschlagen: Die Auswahl konnte nicht geöffnet werden",
             ),
             (
                 capture_failed(&CaptureError::Store(image().into())),
@@ -697,7 +689,7 @@ mod tests {
         assert!(text(1).contains("an „a“ und einer weiteren Aufnahme nicht"));
         assert!(text(2).contains("an „a“ und 2 weiteren Aufnahmen nicht"));
         // Manche Gründe enden schon mit einem Punkt.
-        let refused = quit_unsaved("a", 0, EDITS_WHILE_QUITTING);
+        let refused = quit_unsaved("a", 0, &edits_while_quitting());
         assert!(!refused.contains(".."), "{refused}");
     }
 
@@ -708,5 +700,97 @@ mod tests {
             selection_status(3, 7),
             "3 von 7 ausgewählt, ⌘C kopiert nur das erste Bild"
         );
+    }
+
+    #[test]
+    fn english_texts() {
+        with_language(Language::English, || {
+            assert_eq!(tool(&arrow(), "A"), "Arrow (A)");
+            assert_eq!(line_hint(1.), "Line: 1 point");
+            assert_eq!(line_hint(12.), "Line: 12 points");
+            assert_eq!(entries(0), "0 entries");
+            assert_eq!(entries(1), "1 entry");
+            assert_eq!(entries(2), "2 entries");
+            assert_eq!(broken_entries(1), "1 entry couldn’t be read");
+            assert_eq!(broken_entries(2), "2 entries couldn’t be read");
+            assert_eq!(
+                selection_status(3, 7),
+                "3 of 7 selected, ⌘C copies only the first image"
+            );
+            assert_eq!(file_size(512), "512 bytes");
+            assert_eq!(file_size(1_800_000), "1.8 MB");
+            assert_eq!(no_hits("x"), "No results for “x”.");
+            assert_eq!(
+                copy_failed(&OutputError::Unsaved(None)),
+                "Copy failed: The last change isn’t saved (Saving was cancelled)"
+            );
+            let unsaved = quit_unsaved("a", 1, "Save failed: Access denied");
+            assert!(unsaved.contains("“a” and one other capture"), "{unsaved}");
+        });
+    }
+
+    #[test]
+    fn names_are_inserted_literally() {
+        for language in Language::ALL {
+            with_language(language, || {
+                for text in [crop_dropped("%{error}"), quit_unsaved("%{error}", 0, "x")] {
+                    assert!(text.contains("%{error}"), "{text}");
+                }
+            });
+        }
+    }
+
+    fn texts_of(language: Language) -> BTreeMap<String, String> {
+        crate::_rust_i18n_backend()
+            .messages_for_locale(language.code())
+            .expect("keine Texte")
+            .into_iter()
+            .map(|(key, text)| (key.into_owned(), text.into_owned()))
+            .collect()
+    }
+
+    fn placeholders(text: &str) -> BTreeSet<&str> {
+        text.split("%{")
+            .skip(1)
+            .map(|rest| rest.split_once('}').expect("Platzhalter ohne Ende").0)
+            .collect()
+    }
+
+    #[test]
+    fn languages_have_the_same_texts() {
+        let english = texts_of(Language::English);
+        for language in Language::ALL {
+            let texts = texts_of(language);
+            let code = language.code();
+            let missing: Vec<_> = english.keys().filter(|k| !texts.contains_key(*k)).collect();
+            let extra: Vec<_> = texts.keys().filter(|k| !english.contains_key(*k)).collect();
+            assert!(
+                missing.is_empty() && extra.is_empty(),
+                "{code}: es fehlen {missing:?}, zu viel sind {extra:?}"
+            );
+            for (key, text) in &texts {
+                assert!(!text.trim().is_empty(), "{code}: {key} ist leer");
+                assert_eq!(
+                    placeholders(text),
+                    placeholders(&english[key]),
+                    "{code}: {key}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn used_texts_exist() {
+        let source = include_str!("strings.rs");
+        let code = source.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let used: BTreeSet<String> = code
+            .split("text!(")
+            .skip(1)
+            .filter_map(|rest| rest.trim_start().strip_prefix('"')?.split('"').next())
+            .chain(PLAIN.iter().copied())
+            .map(str::to_string)
+            .collect();
+        let existing: BTreeSet<String> = texts_of(Language::English).into_keys().collect();
+        assert_eq!(used, existing);
     }
 }

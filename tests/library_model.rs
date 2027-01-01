@@ -9,6 +9,7 @@ use rustndrag::edit::{Edits, PixelRect};
 use rustndrag::library::{
     CaptureMode, EDITED_FILE, EDITS_FILE, Entry, Meta, NewEntry, Store, StoreError,
 };
+use rustndrag::ui::language::{Language, set_language};
 use rustndrag::ui::{Direction, LibraryEvent, LibraryModel};
 use tempfile::TempDir;
 
@@ -58,6 +59,7 @@ fn library_with_delete(
     cx: &mut TestAppContext,
     delete: impl Fn(&Entry) -> Result<(), StoreError> + Send + Sync + 'static,
 ) -> Fixture {
+    set_language(Language::German);
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().to_path_buf()).unwrap();
     for (index, name) in names.iter().enumerate() {

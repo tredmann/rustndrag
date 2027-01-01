@@ -188,20 +188,20 @@ impl SettingsWindow {
 
     fn capture_section(&self, settings: &Settings, quitting: bool, cx: &App) -> AnyElement {
         let toggle = |id: &'static str,
-                      label: &'static str,
-                      hint: Option<&'static str>,
+                      label: SharedString,
+                      hint: Option<SharedString>,
                       checked: bool,
                       set: fn(&mut Settings, bool)| {
             let switch = Switch::new(id)
                 .checked(checked)
                 .disabled(quitting)
-                .accessibility_label(label)
+                .accessibility_label(label.clone())
                 .on_click(move |on, _, cx| {
                     AppState::change_settings(Duration::ZERO, |s| set(s, *on), cx)
                 });
             row(label, hint, marked(id, switch), cx)
         };
-        let after = |id: &'static str, label: &'static str, value: AfterCapture| {
+        let after = |id: &'static str, label: SharedString, value: AfterCapture| {
             choice(
                 Button::new(id)
                     .debug_selector(move || id.to_string())
@@ -212,34 +212,38 @@ impl SettingsWindow {
                 AppState::change_settings(Duration::ZERO, |s| s.after_capture = value, cx)
             })
         };
-        section(strings::SETTINGS_CAPTURE, cx)
+        section(strings::settings_capture(), cx)
             .child(toggle(
                 "show-cursor",
-                strings::SHOW_CURSOR,
-                Some(strings::SHOW_CURSOR_HINT),
+                strings::show_cursor(),
+                Some(strings::show_cursor_hint()),
                 settings.show_cursor,
                 |s, on| s.show_cursor = on,
             ))
             .child(toggle(
                 "window-shadow",
-                strings::WINDOW_SHADOW,
-                Some(strings::WINDOW_SHADOW_HINT),
+                strings::window_shadow(),
+                Some(strings::window_shadow_hint()),
                 settings.window_shadow,
                 |s, on| s.window_shadow = on,
             ))
             .child(toggle(
                 "all-displays",
-                strings::ALL_DISPLAYS,
-                Some(strings::ALL_DISPLAYS_HINT),
+                strings::all_displays(),
+                Some(strings::all_displays_hint()),
                 settings.all_displays,
                 |s, on| s.all_displays = on,
             ))
-            .child(toggle("dim", strings::DIM, None, settings.dim, |s, on| {
-                s.dim = on
-            }))
+            .child(toggle(
+                "dim",
+                strings::dim(),
+                None,
+                settings.dim,
+                |s, on| s.dim = on,
+            ))
             .child(toggle(
                 "crosshair",
-                strings::CROSSHAIR,
+                strings::crosshair(),
                 None,
                 settings.crosshair,
                 |s, on| s.crosshair = on,
@@ -253,7 +257,7 @@ impl SettingsWindow {
                     .justify_between()
                     .gap_x_4()
                     .gap_y_1()
-                    .child(strings::AFTER_CAPTURE)
+                    .child(strings::after_capture())
                     .child(
                         ButtonGroup::new("after-capture")
                             .outline()
@@ -261,17 +265,17 @@ impl SettingsWindow {
                             .disabled(quitting)
                             .child(after(
                                 "after-show",
-                                strings::AFTER_CAPTURE_SHOW,
+                                strings::after_capture_show(),
                                 AfterCapture::ShowLibrary,
                             ))
                             .child(after(
                                 "after-edit",
-                                strings::AFTER_CAPTURE_EDIT,
+                                strings::after_capture_edit(),
                                 AfterCapture::OpenEditor,
                             ))
                             .child(after(
                                 "after-stay",
-                                strings::AFTER_CAPTURE_STAY,
+                                strings::after_capture_stay(),
                                 AfterCapture::StayInBackground,
                             )),
                     ),
@@ -288,24 +292,24 @@ impl SettingsWindow {
             })
         });
         let empty = !is_valid_prefix(&self.prefix.read(cx).value());
-        section(strings::SETTINGS_NAMES, cx)
+        section(strings::settings_names(), cx)
             .child(row(
-                strings::NAME_PREFIX,
+                strings::name_prefix(),
                 None,
                 marked(
                     "prefix",
                     Input::new(&self.prefix)
                         .small()
-                        .aria_label(strings::NAME_PREFIX)
+                        .aria_label(strings::name_prefix())
                         .disabled(quitting)
                         .context_menu(text_menu),
                 )
                 .w(px(240.)),
                 cx,
             ))
-            .children(empty.then(|| error_line(strings::NAME_PREFIX_EMPTY, cx)))
+            .children(empty.then(|| error_line(strings::name_prefix_empty(), cx)))
             .child(row(
-                strings::NAME_DIGITS,
+                strings::name_digits(),
                 None,
                 ButtonGroup::new("name-digits")
                     .outline()
@@ -325,7 +329,7 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut section =
-            section(strings::SETTINGS_HOTKEYS, cx).child(hint_line(strings::HOTKEYS_HINT, cx));
+            section(strings::settings_hotkeys(), cx).child(hint_line(strings::hotkeys_hint(), cx));
         for (mode, focus) in &self.fields {
             section = section.child(self.hotkey_row(*mode, focus, settings, quitting, cx));
         }
@@ -344,8 +348,8 @@ impl SettingsWindow {
         let recording = self.recording == Some(mode);
         let current = settings.hotkey(mode);
         let label = match current {
-            _ if recording => strings::HOTKEY_RECORDING.to_string(),
-            None => strings::HOTKEY_NONE.to_string(),
+            _ if recording => strings::hotkey_recording().to_string(),
+            None => strings::hotkey_none().to_string(),
             Some(text) => match hotkeys::parse_hotkey(text) {
                 Ok(hotkey) => {
                     let label = hotkeys::key_code(&hotkey).and_then(platform::key_label);
@@ -377,24 +381,26 @@ impl SettingsWindow {
                 }
             }));
         let clear = Button::new(("hotkey-clear", mode as usize))
-            .label(strings::HOTKEY_CLEAR)
-            .accessibility_label(format!("{name}: {}", strings::HOTKEY_CLEAR))
+            .label(strings::hotkey_clear())
+            .accessibility_label(format!("{name}: {}", strings::hotkey_clear()))
             .small()
             .ghost()
             .disabled(quitting || current.is_none())
             .on_click(move |_, _, cx| {
                 AppState::change_settings(Duration::ZERO, |s| s.set_hotkey(mode, None), cx)
             });
+        let field_name = name.clone();
         let field = div()
-            .debug_selector(move || format!("hotkey-{name}"))
+            .debug_selector(move || format!("hotkey-{field_name}"))
             .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
                 if this.recording == Some(mode) {
                     this.stop_recording(cx);
                 }
             }))
             .child(field);
+        let clear_name = name.clone();
         let clear = div()
-            .debug_selector(move || format!("hotkey-clear-{name}"))
+            .debug_selector(move || format!("hotkey-clear-{clear_name}"))
             .child(clear);
         let controls = div()
             .flex()
@@ -411,7 +417,7 @@ impl SettingsWindow {
     }
 }
 
-fn section(title: &'static str, cx: &App) -> gpui::Div {
+fn section(title: SharedString, cx: &App) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -432,8 +438,8 @@ fn choice(button: Button, chosen: bool) -> Button {
 
 /// Eine Zeile mit Name und Erklärung links und dem Bedienelement rechts.
 fn row(
-    label: &'static str,
-    hint: Option<&'static str>,
+    label: SharedString,
+    hint: Option<SharedString>,
     control: impl IntoElement,
     cx: &App,
 ) -> gpui::Div {

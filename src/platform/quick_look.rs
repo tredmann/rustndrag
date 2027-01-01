@@ -204,7 +204,7 @@ impl Viewer for QuickLook {
 
     fn show(&self, path: &Path, title: &str) -> Result<(), String> {
         let mtm = self.controller.mtm();
-        let failed = || strings::PREVIEW_NOT_OPENED.to_string();
+        let failed = || strings::preview_not_opened().to_string();
         let url = NSURL::from_file_path(path).ok_or_else(failed)?;
         let item = Item::alloc(mtm).set_ivars(ItemIvars {
             url: url.clone(),

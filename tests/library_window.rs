@@ -23,6 +23,7 @@ use rustndrag::geometry::RectF;
 use rustndrag::hotkeys::{HotKey, HotkeyError, Hotkeys, Registrar};
 use rustndrag::library::{CaptureMode, EDITS_FILE, Entry, Meta, NewEntry, Store, StoreError};
 use rustndrag::settings::{AfterCapture, Settings};
+use rustndrag::ui::language::{Language, set_language};
 use rustndrag::ui::{AppState, Direction, EditorWindow, Job, Paths, Viewer, strings};
 use tempfile::TempDir;
 
@@ -95,6 +96,7 @@ fn start_with(names: &[&str], settings: Settings, cx: &mut TestAppContext) -> Ap
 }
 
 fn start_in(dir: TempDir, names: &[&str], settings: Settings, cx: &mut TestAppContext) -> App {
+    set_language(Language::German);
     let paths = Paths::resolve(Some(dir.path().into())).unwrap();
     let store = Store::open(paths.library.clone()).unwrap();
     for (index, name) in names.iter().enumerate() {
@@ -433,10 +435,10 @@ fn missing_permission_explains_and_opens_the_settings(cx: &mut TestAppContext) {
     app.backend.permission.store(false, Ordering::SeqCst);
     capture(CaptureMode::Region, cx);
     let (title, _) = cx.pending_prompt().expect("kein Hinweis");
-    assert_eq!(title, strings::PERMISSION_TITLE);
+    assert_eq!(title, strings::permission_title());
     assert_eq!(app.backend.requested.load(Ordering::SeqCst), 0);
 
-    cx.simulate_prompt_answer(strings::OPEN_SYSTEM_SETTINGS);
+    cx.simulate_prompt_answer(&strings::open_system_settings());
     cx.run_until_parked();
     assert_eq!(app.backend.requested.load(Ordering::SeqCst), 1);
     assert_eq!(
@@ -762,7 +764,7 @@ fn failed_job_prevents_the_first_quit(cx: &mut TestAppContext) {
         errors[0].starts_with("„a“ konnte nicht gelöscht werden"),
         "{errors:?}"
     );
-    assert_eq!(errors[1], strings::QUIT_AFTER_FAILURE);
+    assert_eq!(errors[1], strings::quit_after_failure());
     assert_eq!(errors.len(), 2);
 
     quit(cx);
@@ -1392,7 +1394,7 @@ fn dropped_crop_after_closing_keeps_the_app_open_once(cx: &mut TestAppContext) {
     cx.run_until_parked();
     only_window(cx);
     assert!(exits.borrow().is_empty());
-    assert_eq!(errors(cx), [CROP_DROPPED, strings::QUIT_AFTER_FAILURE]);
+    assert_eq!(errors(cx), [CROP_DROPPED, &strings::quit_after_failure()]);
     quit(cx);
     assert_eq!(exits.borrow().len(), 1);
 }
@@ -1673,7 +1675,10 @@ fn edits_refused_while_quitting_are_not_forgotten(cx: &mut TestAppContext) {
             model.read(cx).edits_error(&id).map(|e| e.to_string())
         })
     };
-    assert_eq!(error(cx).as_deref(), Some(strings::EDITS_WHILE_QUITTING));
+    assert_eq!(
+        error(cx).as_deref(),
+        Some(&*strings::edits_while_quitting())
+    );
     cx.executor().advance_clock(Duration::from_secs(11));
     cx.run_until_parked();
     drop(stuck);

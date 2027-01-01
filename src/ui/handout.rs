@@ -369,7 +369,7 @@ pub(super) fn drag_payload<S: DragSource>(
         None => {
             drag_out.timed_out.insert(drag_out.number);
             cx.stop_active_drag(window);
-            source.show_message(strings::DRAG_TIMEOUT.into(), cx);
+            source.show_message(strings::drag_timeout(), cx);
             None
         }
     }

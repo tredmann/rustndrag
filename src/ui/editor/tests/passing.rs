@@ -12,7 +12,7 @@ use super::tools::{Bench, LEFT, bench};
 use super::*;
 use crate::library::{OutputError, Ticket};
 use crate::ui::handout;
-use crate::ui::strings::{QUIT_AFTER_FAILURE, copy_failed, crop_dropped, drag_failed};
+use crate::ui::strings::{copy_failed, crop_dropped, drag_failed, quit_after_failure};
 
 const UNSAVED: &str =
     "Die letzte Änderung ist nicht gespeichert (edits.json ist ungültig (Zeile 1, Spalte 1))";
@@ -548,7 +548,7 @@ fn dropped_crop_after_the_last_editor_opens_the_library(cx: &mut TestAppContext)
         finish_saving(waiting, &bench, cx);
         let reason = crop_dropped("a");
         // Ohne Hotkey wollte die App schon enden.
-        let all = [reason.as_str(), QUIT_AFTER_FAILURE];
+        let all = [reason.as_str(), &quit_after_failure()];
         let shown = if hotkey { &all[..1] } else { &all[..] };
         assert_library_shows(shown, 0, &bench, cx);
         close_library(cx);
@@ -570,7 +570,7 @@ fn failure_after_the_last_editor_opens_the_library(cx: &mut TestAppContext) {
         cx.run_until_parked();
         let reason = unsaved(by_drag);
         // Ohne Hotkey wollte die App schon enden.
-        let all = [reason.as_str(), QUIT_AFTER_FAILURE];
+        let all = [reason.as_str(), &quit_after_failure()];
         let shown = if hotkey { &all[..1] } else { &all[..] };
         assert_library_shows(shown, 0, &bench, cx);
         close_library(cx);
@@ -616,7 +616,7 @@ fn quitting_stays_open_once_for_a_message_of_a_closed_editor(cx: &mut TestAppCon
             finish_saving(waiting, &bench, cx);
             crop_dropped("a")
         };
-        assert_library_shows(&[&reason, QUIT_AFTER_FAILURE], 0, &bench, cx);
+        assert_library_shows(&[&reason, &quit_after_failure()], 0, &bench, cx);
         quit(cx);
         assert_eq!(bench.library.exits.get(), 1);
         close_all(cx);
@@ -640,7 +640,7 @@ fn quitting_names_the_reason_in_library_and_editor(cx: &mut TestAppContext) {
             crop_dropped("a")
         };
         assert_eq!(bench.messages(), [reason.as_str()]);
-        assert_eq!(library_errors(cx), [reason.as_str(), QUIT_AFTER_FAILURE]);
+        assert_eq!(library_errors(cx), [reason.as_str(), &quit_after_failure()]);
         assert_eq!((cx.windows().len(), bench.library.exits.get()), (2, 0));
         quit(cx);
         assert_eq!(bench.library.exits.get(), 1);

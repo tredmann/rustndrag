@@ -14,16 +14,19 @@ use crate::ui::strings;
 impl EditorWindow {
     pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tools = Tool::ALL.map(|tool| {
-            let (id, label, name) = match tool {
-                Tool::Select => ("tool-select", strings::SELECT, strings::SELECT),
-                Tool::Crop => ("tool-crop", strings::CROP, strings::CROP),
-                Tool::Rect => ("tool-rect", "▭", strings::RECT),
-                Tool::Arrow => ("tool-arrow", "→", strings::ARROW),
-                Tool::Text => ("tool-text", "T", strings::TEXT),
+            // Ohne Zeichen steht der Name auf dem Knopf.
+            let (id, symbol, name) = match tool {
+                Tool::Select => ("tool-select", None, strings::select()),
+                Tool::Crop => ("tool-crop", None, strings::crop()),
+                Tool::Rect => ("tool-rect", Some("▭"), strings::rect()),
+                Tool::Arrow => ("tool-arrow", Some("→"), strings::arrow()),
+                Tool::Text => ("tool-text", Some("T"), strings::text_tool()),
             };
+            let hint = strings::tool(&name, &tool.key().to_uppercase());
+            let label = symbol.map_or_else(|| name.clone(), SharedString::from);
             choice(id, label, self.tool == tool)
                 .accessibility_label(name)
-                .tooltip(strings::tool(name, &tool.key().to_uppercase()))
+                .tooltip(hint)
                 .disabled(!self.can_use(tool))
                 .on_click(cx.listener(move |this, _, _, cx| this.use_tool(tool, cx)))
         });
@@ -47,8 +50,8 @@ impl EditorWindow {
                                 Button::new("original")
                                     .debug_selector(|| "original".to_string())
                                     .outline()
-                                    .label(strings::ORIGINAL)
-                                    .tooltip(strings::ORIGINAL_HINT)
+                                    .label(strings::original())
+                                    .tooltip(strings::original_hint())
                                     // Offenes allein ließe sich nicht zurückholen.
                                     .disabled(self.edits.is_empty())
                                     .on_click(
@@ -60,8 +63,8 @@ impl EditorWindow {
                                 Button::new("copy")
                                     .debug_selector(|| "copy".to_string())
                                     .outline()
-                                    .label(strings::COPY)
-                                    .tooltip(strings::tool(strings::COPY, "⌘C"))
+                                    .label(strings::copy())
+                                    .tooltip(strings::tool(&strings::copy(), "⌘C"))
                                     .on_click(cx.listener(|this, _, _, cx| this.copy_image(cx))),
                             ),
                     ),
@@ -73,7 +76,7 @@ impl EditorWindow {
                     .h_6()
                     .items_center()
                     .gap_3()
-                    .child(strings::COLOR)
+                    .child(strings::color_label())
                     .child(self.colors(cx))
                     .children(self.measures(cx)),
             )
@@ -106,7 +109,7 @@ impl EditorWindow {
                         .border_color(theme.border)
                         .bg(rgb(r << 16 | g << 8 | b)),
                 );
-            Button::new(SharedString::from(format!("color-{name}")))
+            Button::new(SharedString::from(format!("color-{color:?}")))
                 .debug_selector(move || format!("color-{color:?}").to_lowercase())
                 .ghost()
                 .small()
@@ -136,14 +139,17 @@ impl EditorWindow {
                     .tooltip(strings::line_hint(points))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_line(points, cx)))
             });
-            (strings::LINE, ButtonGroup::new("line").children(lines))
+            (strings::line(), ButtonGroup::new("line").children(lines))
         } else {
             let sizes = TEXT_SIZES.map(|points| {
                 choice(format!("size-{points}"), points.to_string(), points == size)
                     .tooltip(strings::text_size_hint(points))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_text_size(points, cx)))
             });
-            (strings::TEXT_SIZE, ButtonGroup::new("size").children(sizes))
+            (
+                strings::text_size(),
+                ButtonGroup::new("size").children(sizes),
+            )
         };
         [
             name.into_any_element(),

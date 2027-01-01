@@ -415,7 +415,7 @@ impl EditorWindow {
             let waiting = strip()
                 .debug_selector(|| "closing".to_string())
                 .bg(cx.theme().muted)
-                .child(strings::CLOSING_AFTER_SAVE);
+                .child(strings::closing_after_save());
             return Some(waiting.into_any_element());
         }
         if self.hidden_error.is_some() {
@@ -431,7 +431,7 @@ impl EditorWindow {
                     .flex_1()
                     .min_w_0()
                     .child(error)
-                    .children(warned.then_some(strings::CLOSE_DISCARDS)),
+                    .children(warned.then_some(strings::close_discards())),
             )
             .child(
                 hide_button("hide-error")
@@ -458,7 +458,7 @@ impl EditorWindow {
                     .child(canvas::surface(cx.entity()))
                     .into_any_element();
             }
-            Picture::Loading => strings::EDITOR_LOADING.into(),
+            Picture::Loading => strings::editor_loading(),
             Picture::Failed(cause) => cause.clone(),
         };
         div()
@@ -481,8 +481,8 @@ fn hide_button(id: &'static str) -> Button {
         .ghost()
         .xsmall()
         .label("✕")
-        .accessibility_label(strings::HIDE_MESSAGE)
-        .tooltip(strings::HIDE_MESSAGE)
+        .accessibility_label(strings::hide_message())
+        .tooltip(strings::hide_message())
 }
 
 impl Render for EditorWindow {

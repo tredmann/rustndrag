@@ -93,7 +93,7 @@ impl AppState {
         if !settled {
             messages.push(strings::quit_timeout(&jobs.pending()));
         } else if unsaved.is_none() {
-            messages.push(strings::QUIT_AFTER_FAILURE.to_string());
+            messages.push(strings::quit_after_failure().to_string());
         }
         messages.extend(unsaved);
         jobs.reopen();

@@ -60,7 +60,7 @@ impl LibraryModel {
             // Ohne Ticket gibt `output` diese Aufnahme nicht mehr heraus.
             waiting.replace(None);
             saves.refused = true;
-            saves.error = Some(strings::EDITS_WHILE_QUITTING.into());
+            saves.error = Some(strings::edits_while_quitting());
             cx.emit(LibraryEvent::EditsChanged(id.to_string()));
             cx.notify();
             return;

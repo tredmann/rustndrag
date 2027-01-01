@@ -65,7 +65,7 @@ impl LibraryWindow {
         let query = model.read(cx).query().to_string();
         let search = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(strings::SEARCH)
+                .placeholder(strings::search())
                 .default_value(query)
                 .clean_on_escape()
         });
@@ -296,11 +296,11 @@ impl LibraryWindow {
         }
         let answer = window.prompt(
             PromptLevel::Warning,
-            strings::PERMISSION_TITLE,
-            Some(strings::PERMISSION_DETAIL),
+            &strings::permission_title(),
+            Some(&strings::permission_detail()),
             &[
-                PromptButton::ok(strings::OPEN_SYSTEM_SETTINGS),
-                PromptButton::cancel(strings::CANCEL),
+                PromptButton::ok(strings::open_system_settings()),
+                PromptButton::cancel(strings::cancel()),
             ],
             cx,
         );
@@ -319,7 +319,7 @@ impl LibraryWindow {
     }
 
     fn toolbar(&self) -> impl IntoElement {
-        let capture = |id: &'static str, label: &'static str, mode: CaptureMode| {
+        let capture = |id: &'static str, label: SharedString, mode: CaptureMode| {
             Button::new(id)
                 .label(label)
                 .on_click(move |_, _, cx| AppState::start_capture(mode, cx))
@@ -334,14 +334,14 @@ impl LibraryWindow {
             .child(
                 ButtonGroup::new("capture")
                     .outline()
-                    .child(capture("region", strings::REGION, CaptureMode::Region))
-                    .child(capture("window", strings::WINDOW, CaptureMode::Window))
-                    .child(capture("screen", strings::SCREEN, CaptureMode::Screen)),
+                    .child(capture("region", strings::region(), CaptureMode::Region))
+                    .child(capture("window", strings::window(), CaptureMode::Window))
+                    .child(capture("screen", strings::screen(), CaptureMode::Screen)),
             )
             .child(
                 div().w(px(240.)).child(
                     Input::new(&self.search)
-                        .aria_label(strings::SEARCH)
+                        .aria_label(strings::search())
                         .context_menu(text_menu),
                 ),
             )
@@ -372,7 +372,7 @@ impl LibraryWindow {
             )
             .child(
                 Button::new("reveal-broken")
-                    .label(strings::SHOW_IN_FINDER)
+                    .label(strings::show_in_finder())
                     .small()
                     .on_click(move |_, _, cx| cx.reveal_path(&first)),
             );
@@ -387,9 +387,9 @@ impl LibraryWindow {
         } else if !model.entries().is_empty() {
             strings::no_hits(model.query()).into()
         } else if model.is_loading() {
-            strings::LOADING.into()
+            strings::loading()
         } else {
-            strings::EMPTY.into()
+            strings::empty()
         };
         // Der Fokus des Rasters braucht auch ohne Raster einen Platz, sonst
         // kämen die Tasten des Fensters nicht mehr an.
@@ -410,7 +410,7 @@ impl LibraryWindow {
         let model = self.model.read(cx);
         let quitting = model.jobs().is_closed();
         let status = if quitting {
-            strings::QUITTING.to_string()
+            strings::quitting().to_string()
         } else {
             strings::selection_status(model.selected().len(), model.visible().len())
         };
@@ -424,7 +424,7 @@ impl LibraryWindow {
             .border_t_1()
             .border_color(theme.border)
             .text_sm()
-            .child(strings::NAME)
+            .child(strings::name())
             .child(
                 div()
                     .w(px(240.))
@@ -432,7 +432,7 @@ impl LibraryWindow {
                     .child(
                         Input::new(&self.name)
                             .small()
-                            .aria_label(strings::NAME)
+                            .aria_label(strings::name())
                             .disabled(quitting || self.name_target.is_none())
                             .context_menu(text_menu),
                     ),
@@ -448,10 +448,10 @@ impl LibraryWindow {
                 div().w(px(140.)).child(
                     Slider::new(&self.zoom)
                         .horizontal()
-                        .accessibility_label(strings::ZOOM),
+                        .accessibility_label(strings::zoom()),
                 ),
             )
-            .child(strings::ZOOM)
+            .child(strings::zoom())
     }
 }
 
@@ -479,7 +479,7 @@ pub(super) fn error_strip(model: &Entity<LibraryModel>, cx: &App) -> Option<AnyE
         )
         .child(
             Button::new("dismiss")
-                .label(strings::DISMISS)
+                .label(strings::dismiss())
                 .small()
                 .on_click(move |_, _, cx| model.update(cx, |model, cx| model.clear_errors(cx))),
         );
@@ -500,11 +500,11 @@ pub(super) fn strip() -> gpui::Div {
 
 /// Das Kontextmenü der Textfelder; `gpui-component` hat es nicht auf Deutsch.
 pub(super) fn text_menu(menu: NativeMenu, _: &mut Window, _: &mut App) -> NativeMenu {
-    menu.menu(strings::CUT, Box::new(input::Cut))
-        .menu(strings::COPY, Box::new(input::Copy))
-        .menu(strings::PASTE, Box::new(input::Paste))
+    menu.menu(strings::cut(), Box::new(input::Cut))
+        .menu(strings::copy(), Box::new(input::Copy))
+        .menu(strings::paste(), Box::new(input::Paste))
         .separator()
-        .menu(strings::SELECT_ALL, Box::new(input::SelectAll))
+        .menu(strings::select_all(), Box::new(input::SelectAll))
 }
 
 impl Render for LibraryWindow {

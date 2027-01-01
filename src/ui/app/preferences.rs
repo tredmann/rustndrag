@@ -21,7 +21,7 @@ const SETTINGS_WINDOW: WindowKind = WindowKind {
     options: window_options,
     build: |window, cx| cx.new(|cx| SettingsWindow::new(window, cx)).into(),
     failed: |cx| {
-        AppState::report(strings::SETTINGS_NOT_OPENED, cx);
+        AppState::report(strings::settings_not_opened(), cx);
         AppState::show_library(cx);
     },
 };
@@ -174,7 +174,7 @@ fn window_options(cx: &App) -> WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, size(px(560.), px(810.)), cx)),
         window_min_size: Some(size(px(480.), px(320.))),
         titlebar: Some(TitlebarOptions {
-            title: Some(strings::SETTINGS.into()),
+            title: Some(strings::settings()),
             ..Default::default()
         }),
         ..Default::default()

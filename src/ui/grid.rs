@@ -367,7 +367,7 @@ impl Grid {
                     .text_xs()
                     .text_color(muted)
                     .tooltip(move |window, cx| Tooltip::new(cause.clone()).build(window, cx))
-                    .child(strings::NO_THUMBNAIL)
+                    .child(strings::no_thumbnail())
                     .into_any_element()
             }
             Some(Slot::Loading) | None => div().size_full().into_any_element(),

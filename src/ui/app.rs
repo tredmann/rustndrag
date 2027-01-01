@@ -70,7 +70,7 @@ impl Paths {
             // Leer ist fast immer ein Versehen im Skript. Die echte Library wäre
             // dann genau das, was nicht gemeint war.
             if library.is_empty() {
-                return Err(strings::EMPTY_LIBRARY_VARIABLE.to_string());
+                return Err(strings::empty_library_variable().to_string());
             }
             // Das Herausziehen braucht absolute Pfade.
             let library = std::path::absolute(library).map_err(|err| err.to_string())?;
@@ -84,7 +84,7 @@ impl Paths {
         let (Some(home), Some(cache), Some(settings)) =
             (home, output::default_cache_dir(), settings::default_path())
         else {
-            return Err(strings::NO_HOME.to_string());
+            return Err(strings::no_home().to_string());
         };
         Ok(Paths {
             library: Path::new(&home).join("Pictures").join("Rustndrag Library"),
@@ -124,7 +124,7 @@ const LIBRARY_WINDOW: WindowKind = WindowKind {
         cx.global_mut::<AppState>().view = view.downgrade();
         view.into()
     },
-    failed: |cx| AppState::report(strings::WINDOW_NOT_OPENED, cx),
+    failed: |cx| AppState::report(strings::window_not_opened(), cx),
 };
 
 pub struct AppState {

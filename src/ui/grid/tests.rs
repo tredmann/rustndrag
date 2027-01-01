@@ -160,13 +160,13 @@ fn files_that_are_too_late_end_the_drag_and_are_reported_once(cx: &mut TestAppCo
     });
     leave_window(cx);
     assert!(!cx.update(|_, cx| cx.has_active_drag()));
-    assert_eq!(errors(cx), [strings::DRAG_TIMEOUT]);
+    assert_eq!(errors(cx), [strings::drag_timeout()]);
 
     let late = OutputError::Io(io::ErrorKind::NotFound.into());
     grid.update_in(cx, |grid, window, cx| {
         handout::drag_failed(grid, drag, "a", &late, window, cx)
     });
-    assert_eq!(errors(cx), [strings::DRAG_TIMEOUT]);
+    assert_eq!(errors(cx), [strings::drag_timeout()]);
 }
 
 #[gpui::test]
@@ -213,7 +213,7 @@ fn every_drag_that_was_too_late_is_reported_once(cx: &mut TestAppContext) {
             handout::drag_failed(grid, drag, "a", &late, window, cx)
         });
     }
-    assert_eq!(errors(cx), [strings::DRAG_TIMEOUT; 2]);
+    assert_eq!(errors(cx), vec![strings::drag_timeout(); 2]);
 }
 
 /// Der UI-Thread wartete, das Loslassen ist noch nicht angekommen.
@@ -236,7 +236,7 @@ fn files_ready_after_the_release_start_no_drag(cx: &mut TestAppContext) {
         late.join().unwrap();
         assert_eq!(payload.is_some(), pressed);
         assert_eq!(cx.update(|_, cx| cx.has_active_drag()), pressed);
-        assert_eq!(errors(cx), vec![strings::DRAG_TIMEOUT; messages]);
+        assert_eq!(errors(cx), vec![strings::drag_timeout(); messages]);
         end_drag(cx);
     }
 }
