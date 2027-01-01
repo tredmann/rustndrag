@@ -78,6 +78,7 @@ fn grid<'a>(
             Hotkeys::new(Box::new(NoRegistrar)),
             cx,
         );
+        AppState::set_mouse_pressed(|| true, cx);
         AppState::load_library(cx);
     });
     cx.run_until_parked();
@@ -236,6 +237,25 @@ fn files_ready_after_the_release_start_no_drag(cx: &mut TestAppContext) {
         assert_eq!(payload.is_some(), pressed);
         assert_eq!(cx.update(|_, cx| cx.has_active_drag()), pressed);
         assert_eq!(errors(cx), vec![strings::DRAG_TIMEOUT; messages]);
+        end_drag(cx);
+    }
+}
+
+/// Die Bewegung stand noch in der Warteschlange, als schon losgelassen war.
+#[gpui::test]
+fn released_button_starts_no_drag_with_files_at_hand(cx: &mut TestAppContext) {
+    let (_dir, grid, cx) = grid(&["a"], cx);
+    for pressed in [true, false] {
+        let is_pressed: fn() -> bool = if pressed { || true } else { || false };
+        cx.update(|_, cx| AppState::set_mouse_pressed(is_pressed, cx));
+        start_drag("cell-a", cx);
+        let payload = grid.update_in(cx, |grid, window, cx| {
+            handout::drag_payload(grid, window, cx)
+        });
+        assert_eq!(payload.is_some(), pressed);
+        assert_eq!(cx.update(|_, cx| cx.has_active_drag()), pressed);
+        // Die Dateien waren bereit, und losgelassen hat der Nutzer selbst.
+        assert_eq!(errors(cx), [""; 0]);
         end_drag(cx);
     }
 }

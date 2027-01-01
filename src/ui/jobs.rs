@@ -12,6 +12,8 @@ pub enum Job {
     Delete,
     Edit,
     Copy,
+    /// Die Dateien zu einem Herausziehen.
+    Drag,
     Settings,
 }
 
@@ -84,6 +86,12 @@ impl Jobs {
         self.0.borrow().closed
     }
 
+    /// Hält ein laufendes Beenden auf, damit eine Meldung noch zu sehen ist. Ohne
+    /// eines hat es keine Wirkung.
+    pub(super) fn fail(&self) {
+        self.0.borrow_mut().failed = true;
+    }
+
     pub(super) fn has_failed(&self) -> bool {
         self.0.borrow().failed
     }
@@ -142,7 +150,7 @@ impl JobGuard {
 
     /// Vermerkt, dass der Auftrag gescheitert ist.
     pub fn fail(&self) {
-        self.jobs.0.borrow_mut().failed = true;
+        self.jobs.fail();
     }
 }
 

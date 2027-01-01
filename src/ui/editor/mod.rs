@@ -97,6 +97,8 @@ pub struct EditorWindow {
     view: View,
     layers: Layers,
     closing: Closing,
+    /// Das Fenster geht gerade zu. Die Ansicht kann es kurz überleben.
+    closed: bool,
     /// Die Meldung des Fehlers ist ausgeblendet, solange `LibraryModel::edits_asked`
     /// diesen Wert hat oder noch gespeichert wird.
     hidden_error: Option<u64>,
@@ -168,6 +170,7 @@ impl EditorWindow {
             view: View::new(),
             layers: Layers::default(),
             closing: Closing::No,
+            closed: false,
             hidden_error: None,
             messages: Vec::new(),
             drag_file: DragFile::default(),
@@ -303,7 +306,8 @@ impl EditorWindow {
     }
 
     /// Nicht sofort, denn das Fenster ist gerade selbst an der Reihe.
-    fn close(&self, window: &mut Window, cx: &mut App) {
+    fn close(&mut self, window: &mut Window, cx: &mut App) {
+        self.closed = true;
         self.stop_drag_out(window, cx);
         let handle = window.window_handle();
         cx.defer(move |cx| {
@@ -318,6 +322,11 @@ impl EditorWindow {
     /// von selbst oder zeigt, warum es offen bleibt.
     fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.stop_drag_out(window, cx);
+        self.closed = self.can_close(cx);
+        self.closed
+    }
+
+    fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
         self.commit(cx);
         let model = self.model.read(cx);
         if model.entry(&self.id).is_none() {

@@ -42,10 +42,23 @@ impl DragSource for EditorWindow {
     }
 
     fn show_message(&mut self, message: SharedString, cx: &mut Context<Self>) {
+        if self.closed {
+            self.report(message, cx);
+            return AppState::show_reported(cx);
+        }
+        if AppState::jobs(cx).is_closed() {
+            // Das Beenden holt die Library nach vorn, vielleicht vor dieses Fenster.
+            self.report(message.clone(), cx);
+            AppState::show_reported(cx);
+        }
         if !self.messages.contains(&message) {
             self.messages.push(message);
             cx.notify();
         }
+    }
+
+    fn is_closed(&self) -> bool {
+        self.closed
     }
 }
 
@@ -57,25 +70,26 @@ impl EditorWindow {
             return;
         }
         self.finish_input(cx);
-        let editor = cx.weak_entity();
-        let report = move |message: SharedString, cx: &mut App| {
-            let shown = editor.update(cx, |this, cx| this.show_message(message.clone(), cx));
-            if shown.is_err() {
-                // Das Fenster ist zu, die Library zeigt es.
-                AppState::report(message, cx);
-            }
-        };
-        handout::copy(&self.id, report, cx);
+        handout::copy(cx.weak_entity(), &self.id, cx);
     }
 
-    /// Gibt noch nicht ausgeblendete Meldungen an die Library weiter, weil sich das
-    /// Fenster gleich von selbst schließt.
+    /// Gibt noch nicht ausgeblendete Meldungen an die Library weiter und zeigt sie,
+    /// weil sich das Fenster gleich von selbst schließt.
     pub(super) fn pass_on_messages(&mut self, cx: &mut Context<Self>) {
-        for message in std::mem::take(&mut self.messages) {
-            // Einen entfallenen Zuschnitt hat die Library schon selbst gemeldet.
-            if !self.model.read(cx).errors().contains(&message) {
-                AppState::report(message, cx);
-            }
+        let messages = std::mem::take(&mut self.messages);
+        if messages.is_empty() {
+            return;
+        }
+        for message in messages {
+            self.report(message, cx);
+        }
+        AppState::show_reported(cx);
+    }
+
+    fn report(&self, message: SharedString, cx: &mut Context<Self>) {
+        // Einen entfallenen Zuschnitt hat die Library schon selbst gemeldet.
+        if !self.model.read(cx).errors().contains(&message) {
+            AppState::report(message, cx);
         }
     }
 
@@ -102,7 +116,7 @@ impl EditorWindow {
             return;
         }
         self.drag_file.state = FileState::Preparing;
-        let prepared = handout::prepare_ahead(entry, cx);
+        let prepared = handout::prepare_ahead(cx.weak_entity(), entry, cx);
         cx.spawn(async move |this, cx| {
             let failure = prepared.await;
             // Scheitert nur, wenn das Fenster inzwischen geschlossen ist.

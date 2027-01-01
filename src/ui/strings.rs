@@ -372,6 +372,7 @@ fn job_name(job: Job) -> &'static str {
         Job::Delete => "Löschen",
         Job::Edit => "Bearbeitung speichern",
         Job::Copy => "Kopieren",
+        Job::Drag => "Herausziehen",
         Job::Settings => "Einstellungen speichern",
     }
 }

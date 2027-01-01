@@ -158,11 +158,13 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
   - Dafür entsteht die Datei zum Herausziehen schon beim Öffnen und nach jedem Speichern oder Umbenennen. Das Ziehen bereitet sie trotzdem neu vor, damit es auch eine fremde Änderung am Original bemerkt [E].
   - Hat eine andere App die Datei schon bekommen, bleibt sie bis zum nächsten Ziehen, wie sie ist. Der Griff ist dann trotzdem frei [E].
   - War beim Drücken noch etwas offen, wartet auch das Ziehen aus dem Editor bis zu 2 Sekunden auf das Speichern [E].
-  - Wird die Maustaste während dieses Wartens losgelassen, beginnt in Editor und Library kein Ziehen, und dieselbe Meldung erscheint. Schließt sich der Editor, endet sein Ziehen ebenfalls [E].
+  - Ist die Maustaste schon losgelassen, wenn das Ziehen an macOS gehen soll, beginnt in Editor und Library keines. Eine Meldung erscheint nur, wenn vorher auf die Dateien gewartet wurde [E]. Schließt sich der Editor, endet sein Ziehen ebenfalls [E].
 - Solange sich ein Stand nicht speichern lässt, wird diese Aufnahme nirgends ausgegeben, auch nicht aus der Library. Eine Meldung nennt den Grund [E].
   - Vorschaubild und Schnellvorschau geben nichts weiter. Sie zeigen dann das letzte gespeicherte Bild [E].
 - Wird mehrmals kurz nacheinander kopiert, gilt das letzte Kopieren, auch wenn ein früheres länger auf das Speichern wartet [E]. Das gilt über Library und alle Editoren hinweg, und auch ein im Editor kopierter Text löst ein noch wartendes Bild ab [E].
 - Scheitert das Kopieren, bleibt die Zwischenablage, wie sie war. Meldungen zum Kopieren und Herausziehen stehen dort, wo es begonnen hat, im Editor bis zum Ausblenden mit ✕. Ist er schon zu oder schließt er sich von selbst, zeigt sie die Library [E].
+  - Die Library öffnet sich dafür oder kommt nach vorn, auch wenn kein anderes Fenster mehr offen ist. Die App endet nicht, bevor das entschieden ist: Auch das Vorbereiten einer Ziehdatei zählt als offener Auftrag. Dasselbe gilt für ein Kopieren oder Ziehen aus einer Library, die inzwischen zu ist [E].
+  - Kommt eine solche Meldung während des Beendens, bleibt die App einmal offen. Die Library zeigt den Grund zusammen mit dem Hinweis, dass noch einmal beendet werden kann, auch wenn er schon im offenen Editor steht. Das nächste Beenden oder das Schließen des letzten Fensters beendet sie [E].
 - Bis ein neues Vorschaubild fertig ist, bleibt das alte stehen. In der Schnellvorschau löst jeder neue Wunsch den vorigen ab, und Schließen geht immer vor [E].
 - Ausgegebene Dateien enthalten weder Weggeschnittenes noch Objektdaten.
 

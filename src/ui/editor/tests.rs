@@ -18,7 +18,7 @@ use tempfile::TempDir;
 use super::canvas::Area;
 use super::*;
 use crate::edit::{self, Color, Object, PixelRect, Rect, Shape};
-use crate::hotkeys::{Hotkeys, NoRegistrar};
+use crate::hotkeys::{HotKey, HotkeyError, Hotkeys, Registrar};
 use crate::library::{CaptureMode, EDITS_FILE, Entry, Meta, NewEntry, Store, StoreError};
 use crate::platform::draw;
 use crate::settings::Settings;
@@ -29,6 +29,18 @@ mod cropping;
 mod passing;
 mod tools;
 mod typing;
+
+/// Nimmt jedes Kürzel an, ohne macOS zu fragen.
+struct Accepting;
+
+impl Registrar for Accepting {
+    fn register(&mut self, _: HotKey) -> Result<(), HotkeyError> {
+        Ok(())
+    }
+    fn unregister(&mut self, _: HotKey) -> Result<(), HotkeyError> {
+        Ok(())
+    }
+}
 
 struct Library {
     _dir: TempDir,
@@ -63,9 +75,10 @@ fn start(captures: &[(&str, u32, u32)], cx: &mut TestAppContext) -> Library {
     let exits = Rc::new(Cell::new(0));
     cx.update(|cx| {
         gpui_component::init(cx);
-        let hotkeys = Hotkeys::new(Box::new(NoRegistrar));
+        let hotkeys = Hotkeys::new(Box::new(Accepting));
         let (settings, backend) = (Settings::default(), Arc::new(NoCapture));
         AppState::init(paths, Ok(store.clone()), settings, backend, hotkeys, cx);
+        AppState::set_mouse_pressed(|| true, cx);
         let seen = exits.clone();
         AppState::set_exit(move |_| seen.set(seen.get() + 1), cx);
         AppState::model(cx).update(cx, |model, _| {

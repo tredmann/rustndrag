@@ -105,6 +105,8 @@ impl DragSource for Grid {
 
     fn show_message(&mut self, message: SharedString, cx: &mut Context<Self>) {
         AppState::report(message, cx);
+        // Ohne Beenden hat das keine Wirkung.
+        AppState::jobs(cx).fail();
     }
 }
 
@@ -263,7 +265,7 @@ impl Grid {
     fn copy(&mut self, _: &CopyImage, _: &mut Window, cx: &mut Context<Self>) {
         let first = self.model.read(cx).selected().first().map(|e| e.id.clone());
         if let Some(id) = first {
-            handout::copy(&id, AppState::report, cx);
+            handout::copy(cx.weak_entity(), &id, cx);
         }
     }
 

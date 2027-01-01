@@ -137,6 +137,7 @@ fn start_in(dir: TempDir, names: &[&str], settings: Settings, cx: &mut TestAppCo
                 })
             });
         });
+        AppState::set_mouse_pressed(|| true, cx);
         AppState::load_library(cx);
     });
     cx.run_until_parked();
@@ -1344,6 +1345,29 @@ fn dropped_crop_is_reported_once_by_whoever_notices(cx: &mut TestAppContext) {
     assert_eq!(copied_width(cx), Some(4));
     // Größe und Bearbeitung in der Library stimmen wieder mit der Platte überein.
     assert_eq!(app.store.load().unwrap().entries, [entry("a", cx)]);
+}
+
+/// Kopiert hat die Library, und sie ist schon wieder zu.
+#[gpui::test]
+fn dropped_crop_after_closing_keeps_the_app_open_once(cx: &mut TestAppContext) {
+    let app = start(&["a"], cx);
+    let exits = watch_exit(&app, cx);
+    let mut window = open_library(cx);
+    lose_the_crop(cx);
+    let a = entry("a", cx);
+    let waiting = app.store.announce(&a.id);
+    window.simulate_keystrokes("right cmd-c");
+    window.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    assert_eq!((cx.windows().len(), exits.borrow().len()), (0, 0));
+    let edits = a.edits.clone().unwrap();
+    app.store.save_edits(&a, &edits, waiting).unwrap();
+    cx.run_until_parked();
+    only_window(cx);
+    assert!(exits.borrow().is_empty());
+    assert_eq!(errors(cx), [CROP_DROPPED, strings::QUIT_AFTER_FAILURE]);
+    quit(cx);
+    assert_eq!(exits.borrow().len(), 1);
 }
 
 #[gpui::test]

@@ -280,7 +280,7 @@ impl AppState {
         cx.global::<AppState>().model.clone()
     }
 
-    fn jobs(cx: &App) -> Jobs {
+    pub(super) fn jobs(cx: &App) -> Jobs {
         cx.global::<AppState>().model.read(cx).jobs().clone()
     }
 
@@ -297,8 +297,8 @@ impl AppState {
         (cx.global::<AppState>().mouse_pressed)()
     }
 
-    #[cfg(test)]
-    pub(super) fn set_mouse_pressed(pressed: fn() -> bool, cx: &mut App) {
+    /// Ersetzt die Abfrage der Maustaste, für Tests.
+    pub fn set_mouse_pressed(pressed: fn() -> bool, cx: &mut App) {
         cx.global_mut::<AppState>().mouse_pressed = pressed;
     }
 
@@ -406,6 +406,17 @@ impl AppState {
 
     pub fn report(message: impl Into<SharedString>, cx: &mut App) {
         AppState::model(cx).update(cx, |model, cx| model.report(message, cx));
+    }
+
+    /// Sorgt dafür, dass gerade Gemeldetes zu sehen ist, obwohl das Fenster dazu fehlt.
+    /// Ein laufendes Beenden zeigt es selbst und bleibt dafür einmal offen.
+    pub(super) fn show_reported(cx: &mut App) {
+        let jobs = AppState::jobs(cx);
+        if jobs.is_closed() {
+            jobs.fail();
+        } else {
+            AppState::show_library(cx);
+        }
     }
 
     /// Holt das Library-Fenster nach vorn und öffnet es, falls es zu ist.

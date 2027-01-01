@@ -15,7 +15,7 @@ use gpui::{
 use super::app::AppState;
 use super::jobs::Job;
 use super::strings;
-use crate::library::{Entry, OutputError};
+use crate::library::{Entry, Output, OutputError};
 use crate::output;
 
 /// Grund der Beschriftung am Mauszeiger und Markierung der Auswahl im Raster. Weiße
@@ -26,9 +26,9 @@ pub(super) const SELECTED: u32 = 0x0a5fd8;
 const DRAG_WAIT: Duration = Duration::from_secs(2);
 
 /// Legt das Bild dieser Aufnahme in die Zwischenablage, sobald ihr neuester Stand
-/// gespeichert ist. Klappt das nicht, bleibt sie, wie sie war, und `report` bekommt
+/// gespeichert ist. Klappt das nicht, bleibt sie, wie sie war, und `source` zeigt
 /// den Grund.
-pub(super) fn copy(id: &str, report: impl FnOnce(SharedString, &mut App) + 'static, cx: &mut App) {
+pub(super) fn copy<S: DragSource>(source: WeakEntity<S>, id: &str, cx: &mut App) {
     let model = AppState::model(cx);
     let (entry, store, job, applied) = {
         let model = model.read(cx);
@@ -55,9 +55,7 @@ pub(super) fn copy(id: &str, report: impl FnOnce(SharedString, &mut App) + 'stat
             })
             .await;
         let item = copied.and_then(|(output, item)| {
-            model.update(cx, |model, cx| {
-                model.output_ready(&entry, applied, &output, cx)
-            });
+            cx.update(|cx| output_ready(&source, &entry, applied, &output, cx));
             Ok(item?)
         });
         cx.update(|cx| match item {
@@ -66,12 +64,44 @@ pub(super) fn copy(id: &str, report: impl FnOnce(SharedString, &mut App) + 'stat
             Ok(item) => cx.write_to_clipboard(item),
             Err(err) => {
                 job.fail();
-                report(strings::copy_failed(&err).into(), cx);
+                show_message(&source, strings::copy_failed(&err).into(), cx);
             }
         });
         drop(job);
     })
     .detach();
+}
+
+/// Übergibt das Bild dem Modell. Einen entfallenen Zuschnitt meldet es selbst, zu
+/// sehen sein muss das auch, wenn `source` schon zu ist oder die App gerade endet.
+fn output_ready<S: DragSource>(
+    source: &WeakEntity<S>,
+    entry: &Entry,
+    applied: u64,
+    output: &Output,
+    cx: &mut App,
+) {
+    AppState::model(cx).update(cx, |model, cx| {
+        model.output_ready(entry, applied, output, cx)
+    });
+    if output.crop_dropped && (is_closed(source, cx) || AppState::jobs(cx).is_closed()) {
+        AppState::show_reported(cx);
+    }
+}
+
+fn is_closed<S: DragSource>(source: &WeakEntity<S>, cx: &App) -> bool {
+    source
+        .read_with(cx, |source, _| source.is_closed())
+        .unwrap_or(true)
+}
+
+/// Zeigt die Meldung in `source`, oder in der Library, wenn es das nicht mehr gibt.
+fn show_message<S: DragSource>(source: &WeakEntity<S>, message: SharedString, cx: &mut App) {
+    let shown = source.update(cx, |source, cx| source.show_message(message.clone(), cx));
+    if shown.is_err() {
+        AppState::report(message, cx);
+        AppState::show_reported(cx);
+    }
 }
 
 /// Pfade oder die schon gemeldete Ablehnung.
@@ -102,14 +132,19 @@ impl Preparations {
 
 /// Bereitet die Datei vor, bevor jemand zieht. Beginnt inzwischen ein Ziehen oder eine
 /// neuere Vorbereitung, schreibt diese hier nichts mehr.
-pub(super) fn prepare_ahead(entry: Entry, cx: &mut App) -> Task<Option<(String, OutputError)>> {
-    prepare(vec![entry], true, |_| (), cx)
+pub(super) fn prepare_ahead<S: DragSource>(
+    source: WeakEntity<S>,
+    entry: Entry,
+    cx: &mut App,
+) -> Task<Option<(String, OutputError)>> {
+    prepare(source, vec![entry], true, |_| (), cx)
 }
 
 /// Bereitet die Ziehdateien im Hintergrund vor. `done` läuft auch dort, denn der
 /// UI-Thread wartet vielleicht darauf. Zurück kommt ein Fehler mit dem Namen der
 /// Aufnahme.
-fn prepare(
+fn prepare<S: DragSource>(
+    source: WeakEntity<S>,
     entries: Vec<Entry>,
     ahead: bool,
     done: impl FnOnce(DragFiles) + Send + 'static,
@@ -127,6 +162,9 @@ fn prepare(
         let numbers: Vec<u64> = entries.iter().map(|e| preparations.begin(&e.id)).collect();
         (applied, numbers, preparations)
     };
+    // Ein entfallener Zuschnitt wird nur einmal gemeldet, vielleicht gerade hier. So
+    // lange darf die App nicht enden.
+    let job = AppState::jobs(cx).start(Job::Drag);
     cx.spawn(async move |cx| {
         let (outputs, failure) = cx
             .background_spawn(async move {
@@ -163,12 +201,13 @@ fn prepare(
                 (outputs, failure)
             })
             .await;
-        model.update(cx, |model, cx| {
+        cx.update(|cx| {
             // Bei einem Fehler fehlen die letzten.
             for ((entry, output), applied) in outputs.iter().zip(applied) {
-                model.output_ready(entry, applied, output, cx);
+                output_ready(&source, entry, applied, output, cx);
             }
         });
+        drop(job);
         failure
     })
 }
@@ -192,6 +231,10 @@ pub(super) trait DragSource: Sized + 'static {
     fn drag_out(&mut self) -> &mut DragOut;
     /// Zeigt eine Meldung dort, wo gezogen wurde.
     fn show_message(&mut self, message: SharedString, cx: &mut Context<Self>);
+    /// Ob das Fenster zugeht oder schon zu ist, auch wenn es die Ansicht noch gibt.
+    fn is_closed(&self) -> bool {
+        false
+    }
 }
 
 /// Macht `element` zum Anfasser. `begin` läuft beim Beginn des Ziehens, ruft
@@ -240,7 +283,9 @@ pub(super) fn begin_drag<S: DragSource>(
     let done = move |files| {
         sender.send(files).ok();
     };
-    let prepared = prepare(entries, false, done, cx);
+    // Bis ein Fehler gemeldet ist, darf die App auch ohne Fenster nicht enden.
+    let job = AppState::jobs(cx).start(Job::Drag);
+    let prepared = prepare(cx.weak_entity(), entries, false, done, cx);
     cx.spawn_in(window, async move |this, cx| {
         let Some((name, err)) = prepared.await else {
             return;
@@ -249,11 +294,14 @@ pub(super) fn begin_drag<S: DragSource>(
             drag_failed(this, drag, &name, &err, window, cx)
         });
         if handled.is_err() {
-            // Das Fenster ist zu, die Library zeigt es.
+            // Das Fenster ist zu.
+            let source = this.clone();
             AsyncApp::update(cx, |cx| {
-                AppState::report(strings::drag_failed(&name, &err), cx)
+                show_message(&source, strings::drag_failed(&name, &err).into(), cx);
+                AppState::show_reported(cx);
             });
         }
+        drop(job);
     })
     .detach();
 }
@@ -288,15 +336,19 @@ pub(super) fn drag_payload<S: DragSource>(
 ) -> Option<ExternalDragPayload> {
     let drag_out = source.drag_out();
     let receiver = drag_out.files.take()?;
-    let files = match receiver.try_recv() {
-        // Wer schon losgelassen hat, bekäme das Ziehen sonst ohne gedrückte Taste. Das
-        // Loslassen kommt als Ereignis erst nach dem Warten an.
-        Err(TryRecvError::Empty) => receiver
-            .recv_timeout(DRAG_WAIT)
-            .ok()
-            .filter(|files| files.is_err() || AppState::is_mouse_pressed(cx)),
-        files => files.ok(),
+    let (files, waited) = match receiver.try_recv() {
+        Err(TryRecvError::Empty) => (receiver.recv_timeout(DRAG_WAIT).ok(), true),
+        files => (files.ok(), false),
     };
+    // Wer schon losgelassen hat, bekäme das Ziehen sonst ohne gedrückte Taste. Das
+    // Loslassen wartet dann noch als Ereignis.
+    let released = matches!(files, Some(Ok(_))) && !AppState::is_mouse_pressed(cx);
+    if released && !waited {
+        // Alles war bereit, also gibt es nichts zu melden.
+        cx.stop_active_drag(window);
+        return None;
+    }
+    let files = files.filter(|_| !released);
     match files {
         Some(Ok(files)) => {
             AppState::model(cx).update(cx, |model, _| model.dragged_out());

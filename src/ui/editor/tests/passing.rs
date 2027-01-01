@@ -3,14 +3,16 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{ClipboardEntry, ExternalDragPayload, InputEvent as _};
 use image::GenericImageView as _;
 
 use super::tools::{Bench, LEFT, bench};
 use super::*;
+use crate::library::{OutputError, Ticket};
 use crate::ui::handout;
-use crate::ui::strings::{crop_dropped, drag_failed};
+use crate::ui::strings::{QUIT_AFTER_FAILURE, copy_failed, crop_dropped, drag_failed};
 
 const UNSAVED: &str =
     "Die letzte Änderung ist nicht gespeichert (edits.json ist ungültig (Zeile 1, Spalte 1))";
@@ -267,8 +269,6 @@ fn failure_after_closing_shows_up_in_the_library(cx: &mut TestAppContext) {
     bench.keys("cmd-c");
     bench.keys("cmd-w");
     assert_eq!(cx.windows().len(), 1);
-    // Sonst hielte der Test die Ansicht am Leben.
-    drop(bench.editor);
     drop(waiting);
     cx.run_until_parked();
     let errors = library_errors(cx);
@@ -286,8 +286,7 @@ fn dropped_crop_is_not_reported_twice_on_closing(cx: &mut TestAppContext) {
     });
     delete("a", cx);
     cx.run_until_parked();
-    assert_eq!(cx.windows().len(), 0);
-    assert_eq!(library_errors(cx), [crop_dropped("a")]);
+    assert_library_shows(&[&crop_dropped("a")], 0, &bench, cx);
 }
 
 /// Das Fenster wartet auf das Speichern und schließt sich gleich danach.
@@ -303,6 +302,202 @@ fn message_just_before_closing_moves_to_the_library(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cx.windows().len(), 1);
     assert_eq!(library_errors(cx), ["Hinweis"]);
+}
+
+// ---- Meldungen nach dem letzten Fenster
+
+/// Offen ist nur die Library, sie zeigt diese Meldungen, und die App ist `exits` mal
+/// zu Ende gegangen.
+#[track_caller]
+fn assert_library_shows(messages: &[&str], exits: usize, bench: &Bench, cx: &mut TestAppContext) {
+    assert_eq!(library_errors(cx), messages);
+    assert_eq!(bench.library.exits.get(), exits);
+    assert_eq!((cx.windows().len(), editors(cx).len()), (1, 0));
+}
+
+/// Schließt das einzige Fenster, das danach auch zu bleibt.
+#[track_caller]
+fn close_library(cx: &mut TestAppContext) {
+    let window = cx.windows()[0];
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 0);
+}
+
+/// Das Ende der App ist im Test nur gezählt, ihre Fenster bleiben sonst stehen.
+fn close_all(cx: &mut TestAppContext) {
+    for window in cx.windows() {
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .unwrap();
+    }
+    cx.run_until_parked();
+}
+
+fn activate_hotkey(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let hotkey = Some("cmd+KeyY".to_string());
+        AppState::change_settings(Duration::ZERO, |s| s.hotkey_region = hotkey, cx);
+        AppState::suspend_hotkeys(cx);
+        AppState::resume_hotkeys(cx);
+    });
+    cx.run_until_parked();
+}
+
+/// Der Zuschnitt passt nicht mehr, und jede Ausgabe wartet noch auf das Ticket.
+fn lose_the_crop(bench: &Bench, cx: &mut TestAppContext) -> Ticket {
+    save("a", crop(300, 200, 50, 50), cx);
+    cx.run_until_parked();
+    let a = entry("a", cx);
+    RgbaImage::new(100, 90).save(a.original_path()).unwrap();
+    bench.library.store.announce(&a.id)
+}
+
+fn finish_saving(waiting: Ticket, bench: &Bench, cx: &mut TestAppContext) {
+    let a = entry("a", cx);
+    let edits = a.edits.clone().unwrap();
+    bench.library.store.save_edits(&a, &edits, waiting).unwrap();
+    cx.run_until_parked();
+}
+
+/// Kopiert oder zieht, während die Ausgabe noch wartet.
+fn pass_on(by_drag: bool, bench: &mut Bench) {
+    if by_drag {
+        bench.pull_grip();
+    } else {
+        bench.keys("cmd-c");
+    }
+}
+
+fn unsaved(by_drag: bool) -> String {
+    let err = OutputError::Unsaved(None);
+    if by_drag {
+        drag_failed("a", &err)
+    } else {
+        copy_failed(&err)
+    }
+}
+
+/// Jede Verbindung aus Kopieren oder Ziehen, ohne und mit Hotkey.
+const CASES: [(bool, bool); 4] = [(false, false), (false, true), (true, false), (true, true)];
+
+#[gpui::test]
+fn dropped_crop_after_the_last_editor_opens_the_library(cx: &mut TestAppContext) {
+    for (by_drag, hotkey) in CASES {
+        let mut bench = bench(vec![], cx);
+        if hotkey {
+            activate_hotkey(cx);
+        }
+        // Der Griff muss vorher frei sein, sein Ziehen wartet erst danach.
+        let waiting = lose_the_crop(&bench, cx);
+        pass_on(by_drag, &mut bench);
+        bench.keys("cmd-w");
+        assert_eq!((cx.windows().len(), bench.library.exits.get()), (0, 0));
+        finish_saving(waiting, &bench, cx);
+        let reason = crop_dropped("a");
+        // Ohne Hotkey wollte die App schon enden.
+        let all = [reason.as_str(), QUIT_AFTER_FAILURE];
+        let shown = if hotkey { &all[..1] } else { &all[..] };
+        assert_library_shows(shown, 0, &bench, cx);
+        close_library(cx);
+        assert_eq!(bench.library.exits.get(), usize::from(!hotkey));
+    }
+}
+
+#[gpui::test]
+fn failure_after_the_last_editor_opens_the_library(cx: &mut TestAppContext) {
+    for (by_drag, hotkey) in CASES {
+        let mut bench = bench(vec![], cx);
+        if hotkey {
+            activate_hotkey(cx);
+        }
+        let waiting = bench.library.store.announce(&entry("a", cx).id);
+        pass_on(by_drag, &mut bench);
+        bench.keys("cmd-w");
+        drop(waiting);
+        cx.run_until_parked();
+        let reason = unsaved(by_drag);
+        // Ohne Hotkey wollte die App schon enden.
+        let all = [reason.as_str(), QUIT_AFTER_FAILURE];
+        let shown = if hotkey { &all[..1] } else { &all[..] };
+        assert_library_shows(shown, 0, &bench, cx);
+        close_library(cx);
+        assert_eq!(bench.library.exits.get(), usize::from(!hotkey));
+    }
+}
+
+#[gpui::test]
+fn message_of_the_last_closing_editor_opens_the_library(cx: &mut TestAppContext) {
+    for hotkey in [false, true] {
+        let mut bench = bench(vec![], cx);
+        if hotkey {
+            activate_hotkey(cx);
+        }
+        save("a", crop(0, 0, 12, 12), cx);
+        assert!(!bench.window.simulate_close());
+        bench.editor.update(cx, |editor, cx| {
+            editor.show_message("Hinweis".into(), cx);
+        });
+        cx.run_until_parked();
+        assert_library_shows(&["Hinweis"], 0, &bench, cx);
+        close_library(cx);
+        assert_eq!(bench.library.exits.get(), usize::from(!hotkey));
+    }
+}
+
+/// Beendet wird, während das Weitergeben aus einem schon geschlossenen Editor wartet.
+#[gpui::test]
+fn quitting_stays_open_once_for_a_message_of_a_closed_editor(cx: &mut TestAppContext) {
+    for (by_drag, fails) in CASES {
+        let mut bench = bench(vec![], cx);
+        activate_hotkey(cx);
+        let waiting = lose_the_crop(&bench, cx);
+        pass_on(by_drag, &mut bench);
+        bench.keys("cmd-w");
+        quit(cx);
+        assert_eq!(bench.library.exits.get(), 0, "die Ausgabe wartet noch");
+        let reason = if fails {
+            drop(waiting);
+            cx.run_until_parked();
+            unsaved(by_drag)
+        } else {
+            finish_saving(waiting, &bench, cx);
+            crop_dropped("a")
+        };
+        assert_library_shows(&[&reason, QUIT_AFTER_FAILURE], 0, &bench, cx);
+        quit(cx);
+        assert_eq!(bench.library.exits.get(), 1);
+        close_all(cx);
+    }
+}
+
+/// Der Editor ist noch offen, liegt aber vielleicht hinter der Library.
+#[gpui::test]
+fn quitting_names_the_reason_in_library_and_editor(cx: &mut TestAppContext) {
+    for (by_drag, fails) in CASES {
+        let mut bench = bench(vec![], cx);
+        let waiting = lose_the_crop(&bench, cx);
+        pass_on(by_drag, &mut bench);
+        quit(cx);
+        let reason = if fails {
+            drop(waiting);
+            cx.run_until_parked();
+            unsaved(by_drag)
+        } else {
+            finish_saving(waiting, &bench, cx);
+            crop_dropped("a")
+        };
+        assert_eq!(bench.messages(), [reason.as_str()]);
+        assert_eq!(library_errors(cx), [reason.as_str(), QUIT_AFTER_FAILURE]);
+        assert_eq!((cx.windows().len(), bench.library.exits.get()), (2, 0));
+        quit(cx);
+        assert_eq!(bench.library.exits.get(), 1);
+        // Ein Ziehen liefe sonst in die nächste Runde hinein.
+        bench.let_go();
+        close_all(cx);
+    }
 }
 
 // ---- Griff
@@ -571,6 +766,6 @@ fn failed_drag_after_closing_shows_up_in_the_library(cx: &mut TestAppContext) {
     bench.keys("cmd-w");
     drop(waiting);
     cx.run_until_parked();
-    let unsaved = drag_failed("a", &crate::library::OutputError::Unsaved(None));
+    let unsaved = drag_failed("a", &OutputError::Unsaved(None));
     assert_eq!(library_errors(cx), [unsaved]);
 }
