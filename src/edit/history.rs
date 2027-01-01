@@ -30,6 +30,11 @@ impl History {
         true
     }
 
+    /// Setzt den aktuellen Stand neu, ohne dass ein Schritt entsteht.
+    pub fn replace(&mut self, edits: Edits) {
+        self.steps[self.at] = edits;
+    }
+
     pub fn undo(&mut self) -> bool {
         if self.at == 0 {
             return false;
@@ -91,6 +96,21 @@ mod tests {
         assert_eq!(h.current(), &state(3));
         h.undo();
         assert_eq!(h.current(), &state(1));
+    }
+
+    #[test]
+    fn replacing_is_no_step_and_keeps_redo() {
+        let mut h = History::new(Edits::default());
+        h.push(state(1));
+        h.push(state(2));
+        h.undo();
+        h.replace(state(4));
+        assert_eq!(h.current(), &state(4));
+        assert!(h.redo());
+        assert_eq!(h.current(), &state(2));
+        h.undo();
+        h.undo();
+        assert_eq!(h.current(), &Edits::default());
     }
 
     #[test]

@@ -30,6 +30,8 @@ pub(super) struct EditSaves {
     open: usize,
     /// Warum der neueste Stand nicht gespeichert ist.
     error: Option<SharedString>,
+    /// Siehe `edits_asked`.
+    asked: u64,
     /// Siehe `edits_applied`.
     applied: u64,
     /// Der neueste Stand kam beim Beenden und wurde nicht mehr angenommen. Ältere
@@ -47,6 +49,7 @@ impl LibraryModel {
         };
         self.edits_revision += 1;
         let saves = self.saves.entry(id.to_string()).or_default();
+        saves.asked += 1;
         let waiting = saves.waiting.clone();
         // Das Ticket des abgelösten Standes zählt nicht mehr, sobald es ein neueres gibt.
         let state = (edits, store.announce(id));
@@ -118,6 +121,11 @@ impl LibraryModel {
         }
         unsaved.sort_by_key(|(entry, _)| Reverse(entry.meta.captured_at));
         unsaved
+    }
+
+    /// Wie oft für diese Aufnahme gespeichert werden sollte, auch vergeblich.
+    pub(in crate::ui) fn edits_asked(&self, id: &str) -> u64 {
+        self.saves.get(id).map_or(0, |saves| saves.asked)
     }
 
     /// Wie oft `Entry::edits` seit dem Start ersetzt wurde. Vor `Store::output` zu

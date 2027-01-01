@@ -1,0 +1,135 @@
+//! Die Leiste des Editors: Werkzeuge und darunter die Eigenschaften.
+
+use gpui::{Context, SharedString, div, prelude::*, rgb};
+use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _};
+
+use super::EditorWindow;
+use super::tools::Tool;
+use crate::edit::{Color, LINES, Shape, TEXT_SIZES};
+use crate::platform::draw;
+use crate::ui::app::AppState;
+use crate::ui::strings;
+
+impl EditorWindow {
+    pub(super) fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let tools = Tool::ALL.map(|tool| {
+            let (id, label, name, key) = match tool {
+                Tool::Select => ("tool-select", strings::SELECT, strings::SELECT, "A"),
+                Tool::Crop => ("tool-crop", strings::CROP, strings::CROP, "Z"),
+                Tool::Rect => ("tool-rect", "▭", strings::RECT, "R"),
+                Tool::Arrow => ("tool-arrow", "→", strings::ARROW, "P"),
+                Tool::Text => ("tool-text", "T", strings::TEXT, "T"),
+            };
+            choice(id, label, self.tool == tool)
+                .accessibility_label(name)
+                .tooltip(strings::tool(name, key))
+                .disabled(!tool.is_ready())
+                .on_click(cx.listener(move |this, _, _, cx| this.use_tool(tool, cx)))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap_2()
+            .p_3()
+            .text_sm()
+            .child(
+                div()
+                    .flex()
+                    .child(ButtonGroup::new("tools").outline().children(tools)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(strings::COLOR)
+                    .child(self.colors(cx))
+                    .children(self.measures(cx)),
+            )
+    }
+
+    fn colors(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let remembered = AppState::settings(cx).edit_color;
+        let current = self.marked_object().map_or(remembered, |o| o.color);
+        let swatches = Color::ALL.map(|color| {
+            let name = strings::color(color);
+            let [r, g, b] = draw::srgb(color).map(u32::from);
+            let chosen = color == current;
+            let theme = cx.theme();
+            let ring = if chosen {
+                theme.foreground
+            } else {
+                theme.transparent
+            };
+            let swatch = div()
+                .size_5()
+                .p_0p5()
+                .rounded_full()
+                .border_2()
+                .border_color(ring)
+                .child(
+                    div()
+                        .size_full()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(rgb(r << 16 | g << 8 | b)),
+                );
+            Button::new(SharedString::from(format!("color-{name}")))
+                .debug_selector(move || format!("color-{color:?}").to_lowercase())
+                .ghost()
+                .small()
+                .compact()
+                .toggled(chosen)
+                .accessibility_label(name)
+                .tooltip(strings::color_hint(color))
+                .child(swatch)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_color(color, cx)))
+        });
+        div().flex().children(swatches)
+    }
+
+    /// Linie oder, bei einem markierten Text, Schriftgröße.
+    fn measures(&self, cx: &mut Context<Self>) -> [gpui::AnyElement; 2] {
+        let settings = AppState::settings(cx);
+        let (line, size) = match self.marked_object().map(|object| &object.shape) {
+            Some(Shape::Text { size, .. }) => (None, *size),
+            Some(Shape::Rect { line, .. } | Shape::Arrow { line, .. }) => (Some(*line), 0.),
+            None => (Some(settings.edit_line), 0.),
+        };
+        let (name, group) = if let Some(line) = line {
+            let lines = LINES.map(|points| {
+                choice(format!("line-{points}"), points.to_string(), points == line)
+                    .tooltip(strings::line_hint(points))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_line(points, cx)))
+            });
+            (strings::LINE, ButtonGroup::new("line").children(lines))
+        } else {
+            let sizes = TEXT_SIZES.map(|points| {
+                choice(format!("size-{points}"), points.to_string(), points == size)
+                    .tooltip(strings::text_size_hint(points))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_text_size(points, cx)))
+            });
+            (strings::TEXT_SIZE, ButtonGroup::new("size").children(sizes))
+        };
+        [
+            name.into_any_element(),
+            group.outline().small().into_any_element(),
+        ]
+    }
+}
+
+/// Ein Knopf einer Gruppe, in der genau einer gilt.
+fn choice(id: impl Into<SharedString>, label: impl Into<SharedString>, chosen: bool) -> Button {
+    let id = id.into();
+    let selector = id.to_string();
+    // `selected` allein hebt sich im dunklen Modus kaum ab.
+    Button::new(id)
+        .debug_selector(move || selector)
+        .label(label)
+        .selected(chosen)
+        .when(chosen, |button| button.primary())
+}

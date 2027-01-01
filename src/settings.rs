@@ -4,7 +4,9 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
+use crate::edit::{Color, LINES, TEXT_SIZES};
 use crate::library::CaptureMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +37,13 @@ pub struct Settings {
     pub hotkey_region: Option<String>,
     pub hotkey_window: Option<String>,
     pub hotkey_screen: Option<String>,
+    /// Zuletzt im Editor benutzt, Linie und Schrift in Punkten.
+    #[serde(deserialize_with = "known_color")]
+    pub edit_color: Color,
+    #[serde(deserialize_with = "any_value")]
+    pub edit_line: f64,
+    #[serde(deserialize_with = "any_value")]
+    pub edit_text_size: f64,
 }
 
 impl Default for Settings {
@@ -52,6 +61,9 @@ impl Default for Settings {
             hotkey_region: None,
             hotkey_window: None,
             hotkey_screen: None,
+            edit_color: Color::Red,
+            edit_line: 3.,
+            edit_text_size: 20.,
         }
     }
 }
@@ -83,6 +95,17 @@ pub fn is_valid_prefix(prefix: &str) -> bool {
 /// machen. Die Umwandlung mit `as` begrenzt sie auf `usize`.
 fn any_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
     f64::deserialize(deserializer).map(|number| number as usize)
+}
+
+/// Eine unbekannte Farbe soll nicht die ganze Datei ungültig machen.
+fn known_color<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Color, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(Color::deserialize(value).unwrap_or_default())
+}
+
+/// Nimmt alles an. Was keine Zahl ist, wird zu einer, die `corrected` ersetzt.
+fn any_value<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+    Value::deserialize(deserializer).map(|value| value.as_f64().unwrap_or_default())
 }
 
 /// `~/Library/Application Support/Rustndrag/settings.json`; `None`, wenn `$HOME` fehlt.
@@ -133,6 +156,12 @@ impl Settings {
         self.thumb_size = self
             .thumb_size
             .clamp(*THUMB_SIZES.start(), *THUMB_SIZES.end());
+        if !LINES.contains(&self.edit_line) {
+            self.edit_line = Settings::default().edit_line;
+        }
+        if !TEXT_SIZES.contains(&self.edit_text_size) {
+            self.edit_text_size = Settings::default().edit_text_size;
+        }
         self
     }
 
@@ -235,6 +264,35 @@ mod tests {
         assert_eq!(s.hotkey_region, None);
         assert_eq!(s.hotkey_window, None);
         assert_eq!(s.hotkey_screen, None);
+        assert_eq!(s.edit_color, Color::Red);
+        assert_eq!((s.edit_line, s.edit_text_size), (3., 20.));
+    }
+
+    /// Jeder unbekannte Wert fällt für sich zurück, der Rest der Datei gilt.
+    #[test]
+    fn unknown_editor_values_fall_back_one_by_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let load = |color: &str, line: &str, size: &str| {
+            let json = format!(
+                r#"{{"dim": false, "edit_color": {color}, "edit_line": {line}, "edit_text_size": {size}}}"#
+            );
+            fs::write(&path, &json).unwrap();
+            let (settings, problem) = Settings::load(&path);
+            assert!(problem.is_none(), "{json}: {problem:?}");
+            assert!(!settings.dim, "{json}");
+            (
+                settings.edit_color,
+                settings.edit_line,
+                settings.edit_text_size,
+            )
+        };
+        assert_eq!(load("\"blue\"", "8", "40.0"), (Color::Blue, 8., 40.));
+        assert_eq!(load("\"pink\"", "8", "40"), (Color::Red, 8., 40.));
+        assert_eq!(load("\"blue\"", "4", "40"), (Color::Blue, 3., 40.));
+        assert_eq!(load("\"blue\"", "8", "-1e30"), (Color::Blue, 8., 20.));
+        assert_eq!(load("7", "\"8\"", "null"), (Color::Red, 3., 20.));
+        assert_eq!(load("null", "[]", "{}"), (Color::Red, 3., 20.));
     }
 
     #[test]
@@ -367,6 +425,9 @@ mod tests {
             hotkey_region: Some("cmd+shift+4".to_string()),
             hotkey_window: Some("cmd+shift+5".to_string()),
             hotkey_screen: None,
+            edit_color: Color::Violet,
+            edit_line: 12.,
+            edit_text_size: 64.,
         };
         settings.save(&path).unwrap();
 

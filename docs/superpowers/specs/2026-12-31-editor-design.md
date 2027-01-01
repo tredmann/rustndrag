@@ -52,6 +52,8 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - Der Fenstertitel ist der Name der Aufnahme und folgt einem Umbenennen [E].
 - Das Bild wird in das Fenster eingepasst, aber nie über seine wirkliche Größe hinaus vergrößert. ⌘+ und ⌘− ändern die Ansicht zwischen 10 und 800 %, ⌘0 passt wieder ein. Ist das Bild größer als das Fenster, lässt es sich mit dem Trackpad oder Mausrad schieben [E].
   - Die Stufen sind 10, 25, 50, 75, 100, 150, 200, 400 und 800 %, gezoomt wird um die Fenstermitte. 100 % heißt ein Bildpixel je Gerätepixel. ⌘= vergrößert ebenfalls, weil ⌘+ sonst auf manchen Tastaturen ⇧ verlangt. Ein eingepasstes Bild bleibt es auch, wenn sich die Fenstergröße ändert [E].
+  - Rund um das Bild bleiben 16 Punkte frei, auch eingepasst und am Ende des Schiebens. Sonst wären Griffe am Bildrand nicht zu erreichen [E].
+- Weitere Editor-Fenster öffnen sich versetzt zum zuletzt geöffneten, nicht genau darüber [E].
 - ⌘W oder der rote Knopf schließt das Fenster. Esc schließt es nie [E].
 - Wird die Aufnahme in der Library gelöscht, schließt sich ihr Editor [E].
 - Für eine Aufnahme, die es nicht mehr gibt oder die gerade gelöscht wird, öffnet sich kein Editor, ebenso wenig während des Beendens [E].
@@ -70,6 +72,11 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 
 - Nach dem Zeichnen ist das neue Objekt markiert und das Werkzeug wieder „Auswahl“ [V].
 - Ein Klick ohne Ziehen erzeugt weder Rechteck noch Pfeil [E].
+- Als Ziehen zählt eine Bewegung ab 3 Punkten. Wer beim Auswählen weniger wackelt, verschiebt nichts [E].
+- Griffe gehen vor Objekten und haben ebenfalls 6 Punkte Spielraum [E].
+- Wird ein Rechteck mit der Maus gezeichnet, verschoben oder in der Größe geändert, rastet es so ein, dass seine Linie ganze Bildpixel bedeckt. Dasselbe gilt beim Ändern der Linienstärke. Sonst wären ungerade Linien unscharf. Pfeile rasten nicht ein [E].
+- Ein Ziehen endet auch, wenn die Maus außerhalb des Fensters losgelassen wird. Schließen und Beenden übernehmen es, andere Tasten als Esc und ⇧ wirken so lange nicht auf die Objekte [E].
+- Ein anderes Werkzeug lässt die Markierung stehen, damit Esc sie erst danach aufhebt [E].
 - Bei überlappenden Objekten trifft der Klick das oberste, neuere liegen oben. Ein Rechteck wird nur an seiner Linie getroffen, mit 6 Punkten Spielraum, damit Objekte darin erreichbar bleiben [E].
 - Das Rechteck hat acht Griffe, der Pfeil je einen an Anfang und Spitze. Text hat keine Griffe, seine Größe ändert die Schriftgröße [E].
 - Löschtaste entfernt das markierte Objekt, Pfeiltasten verschieben es um 1 Pixel, mit ⇧ um 10. Esc bricht ein laufendes Ziehen ab, wechselt sonst zurück zur „Auswahl“ und hebt danach die Markierung auf [E].
@@ -90,6 +97,7 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - **Schriftgröße:** 12, 16, 20, 28, 40 oder 64 Punkte, Start 20 [E].
 - Punkte beziehen sich auf den Retina-Faktor der Aufnahme: 3 Punkte sind bei Faktor 2 im Bild 6 Pixel breit. So wirken Linien auf jedem Monitor gleich stark [E].
 - Ist ein Objekt markiert, ändert die Auswahl dieses Objekt. Die zuletzt benutzten Werte bleiben für das nächste Mal erhalten, auch nach einem Neustart [V].
+- Bei einem markierten Text zeigt die Leiste die Schriftgröße, sonst die Linie [E].
 
 **Zuschneiden**
 
@@ -99,7 +107,9 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 
 **Rückgängig**
 
-- ⌘Z und ⇧⌘Z für jede Änderung an Objekten, ihren Eigenschaften und am Zuschnitt. Ein Ziehen oder eine Texteingabe ist ein Schritt. Der Verlauf gilt, bis das Fenster geschlossen wird [E].
+- ⌘Z und ⇧⌘Z für jede Änderung an Objekten, ihren Eigenschaften und am Zuschnitt. Ein Ziehen, eine gehaltene Pfeiltaste oder eine Texteingabe ist ein Schritt. Der Verlauf beginnt mit dem Stand beim Öffnen und gilt, bis das Fenster geschlossen wird [E].
+  - Übernimmt der Editor einen Stand, den eine andere App verändert hat, ist das kein eigener Schritt [E].
+  - Eine gehaltene Pfeiltaste speichert schon währenddessen, denn macOS meldet das Loslassen nicht in jedem Fall [E].
 - **„Original“** entfernt alle Objekte und den Zuschnitt, ohne Rückfrage, weil auch das rücknehmbar ist [E].
 
 ## Weitergeben
@@ -140,7 +150,7 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 ## Technik
 
 - Der Zeichencode kennt kein Fenster: hinein gehen Objekte, Ausschnitt und Maßstab, heraus kommt ein Bild. Welche Bibliothek zeichnet und wie Text gesetzt wird, entscheidet der Umsetzer nach dem Wegwerf-Test.
-- Im Fenster ist jedes Objekt ein eigenes Bild. Es wird nur neu gezeichnet, wenn sich Objekt oder Zoom ändern, und reicht höchstens 512 Gerätepixel über den sichtbaren Bereich hinaus. Erst wenn Schieben darüber hinausführt, entsteht es neu [E].
+- Im Fenster ist jedes Objekt ein eigenes Bild. Verschieben behält dieses Bild, während des Ziehens bis auf ein halbes Gerätepixel genau. Es wird nur neu gezeichnet, wenn sich Objekt oder Zoom ändern, und reicht höchstens 512 Gerätepixel über den sichtbaren Bereich hinaus. Erst wenn Schieben darüber hinausführt, entsteht es neu [E].
 - Die Grafikkarte nimmt Bilder bis 16384 Pixel Kantenlänge. Größere Originale werden im Fenster aus Kacheln zusammengesetzt [E].
 - Natives nur in `src/platform.rs` und `src/platform/`, deutsche Texte nur in `src/ui/strings.rs`.
 

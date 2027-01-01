@@ -1,22 +1,25 @@
 //! Das Editor-Fenster einer Aufnahme.
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, KeyBinding, ScrollEvent,
-    SharedString, Subscription, Window, actions, div, prelude::*,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, KeyBinding, MouseButton,
+    ScrollEvent, SharedString, Subscription, Window, actions, div, prelude::*,
 };
 use gpui_component::{ActiveTheme as _, Theme};
 use image::ImageResult;
 
 use self::canvas::{Layers, Original, View};
+use self::tools::{Cancel, DeleteObject, Drag, Redo, Tool, Undo, UseTool};
 use super::app::AppState;
 use super::library_window::strip;
 use super::model::LibraryModel;
 use super::strings;
-use crate::edit::{Edits, PixelRect};
+use crate::edit::{Edits, History, PixelRect};
 
 mod canvas;
 #[cfg(test)]
 mod tests;
+mod toolbar;
+mod tools;
 
 const CONTEXT: &str = "Editor";
 
@@ -32,6 +35,7 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-0", ZoomToFit, context),
         KeyBinding::new("cmd-w", CloseWindow, context),
     ]);
+    tools::bind_keys(cx);
 }
 
 enum Picture {
@@ -47,8 +51,9 @@ enum Closing {
     No,
     /// Es schließt sich, sobald alles gespeichert ist.
     Waiting,
-    /// Der letzte Stand ist nicht gespeichert. Das nächste Schließen verwirft ihn.
-    Warned,
+    /// Der letzte Stand ist nicht gespeichert. Das nächste Schließen verwirft ihn,
+    /// solange `LibraryModel::edits_asked` noch diesen Wert hat.
+    Warned(u64),
 }
 
 pub struct EditorWindow {
@@ -58,8 +63,16 @@ pub struct EditorWindow {
     /// Retina-Faktor der Aufnahme.
     factor: f64,
     picture: Picture,
-    /// Der gezeigte Stand.
+    /// Der gezeigte Stand, ohne ein laufendes Ziehen.
     edits: Edits,
+    /// Seit dem Öffnen, der aktuelle Stand ist immer `edits`.
+    history: History,
+    tool: Tool,
+    /// Das markierte Objekt.
+    selected: Option<usize>,
+    drag: Option<Drag>,
+    /// Der letzte Schritt kam von einer Pfeiltaste. Wird sie gehalten, wächst er.
+    nudging: bool,
     view: View,
     layers: Layers,
     closing: Closing,
@@ -67,7 +80,7 @@ pub struct EditorWindow {
     /// Ob beim jeweiligen `commit` schon keine Aufträge mehr angenommen wurden.
     #[cfg(test)]
     commits: Vec<bool>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl EditorWindow {
@@ -83,6 +96,8 @@ impl EditorWindow {
             cx.observe_window_appearance(window, |_, window, cx| {
                 Theme::sync_system_appearance(Some(window), cx);
             }),
+            // Farbe und Linie gelten für alle Editoren.
+            cx.observe_global::<AppState>(|_, cx| cx.notify()),
             cx.on_release(|this, cx| {
                 let original = this.original().into_iter().flat_map(Original::images);
                 let layers = this.layers.sprites().map(|(_, image)| image);
@@ -92,6 +107,10 @@ impl EditorWindow {
             }),
         ];
         let entry = model.read(cx).entry(id).cloned();
+        let edits = entry
+            .as_ref()
+            .and_then(|entry| entry.edits.clone())
+            .unwrap_or_default();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let mut this = EditorWindow {
@@ -100,10 +119,12 @@ impl EditorWindow {
             name: SharedString::default(),
             factor: entry.as_ref().map_or(1., |entry| entry.meta.scale.into()),
             picture: Picture::Loading,
-            edits: entry
-                .as_ref()
-                .and_then(|e| e.edits.clone())
-                .unwrap_or_default(),
+            history: History::new(edits.clone()),
+            edits,
+            tool: Tool::Select,
+            selected: None,
+            drag: None,
+            nudging: false,
             view: View::new(),
             layers: Layers::default(),
             closing: Closing::No,
@@ -156,6 +177,9 @@ impl EditorWindow {
     /// Zeigt diesen Stand. Der Zuschnitt kann außerhalb liegen, wenn eine andere App
     /// das Original verändert hat.
     fn show(&mut self, edits: Edits) {
+        if edits.objects.len() != self.edits.objects.len() {
+            self.selected = None;
+        }
         self.edits = edits;
         let Some(original) = self.original() else {
             return;
@@ -166,6 +190,23 @@ impl EditorWindow {
         self.view.show(self.edits.crop.unwrap_or(whole));
     }
 
+    /// Der einzige Weg für einen Schritt: Er kommt in den Verlauf und wird gespeichert.
+    pub(super) fn apply(&mut self, edits: Edits, cx: &mut Context<Self>) {
+        if self.history.push(edits) {
+            self.save_step(cx);
+        }
+    }
+
+    /// Zeigt und speichert den aktuellen Stand des Verlaufs.
+    fn save_step(&mut self, cx: &mut Context<Self>) {
+        self.nudging = false;
+        self.show(self.history.current().clone());
+        let edits = self.edits.clone();
+        self.model
+            .update(cx, |model, cx| model.save_edits(&self.id, edits, cx));
+        cx.notify();
+    }
+
     fn model_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let model = self.model.read(cx);
         let Some(entry) = model.entry(&self.id) else {
@@ -174,6 +215,7 @@ impl EditorWindow {
         let name = SharedString::from(entry.meta.name.clone());
         let pending = model.edits_pending(&self.id);
         let failed = model.edits_error(&self.id).is_some();
+        let asked = model.edits_asked(&self.id);
         // Sonst ist der gezeigte Stand neuer als der gespeicherte.
         let saved = (!pending && !failed).then(|| entry.edits.clone().unwrap_or_default());
         if name != self.name {
@@ -181,17 +223,21 @@ impl EditorWindow {
             self.name = name;
         }
         if let Some(saved) = saved {
+            if saved != self.edits {
+                // Eine andere App hat das Original oder die Bearbeitung verändert.
+                self.history.replace(saved.clone());
+            }
             self.show(saved);
         }
         self.closing = match self.closing {
             Closing::Waiting if pending => Closing::Waiting,
-            Closing::Waiting if failed => Closing::Warned,
+            Closing::Waiting if failed => Closing::Warned(asked),
             Closing::Waiting => {
                 close(window, cx);
                 Closing::Waiting
             }
             // Ein neuerer Stand ist unterwegs, er zählt von vorn.
-            Closing::Warned if pending || !failed => Closing::No,
+            Closing::Warned(at) if !failed || at != asked => Closing::No,
             closing => closing,
         };
         cx.notify();
@@ -205,26 +251,28 @@ impl EditorWindow {
         if model.entry(&self.id).is_none() {
             return true;
         }
+        let asked = model.edits_asked(&self.id);
         self.closing = if model.edits_pending(&self.id) {
             Closing::Waiting
         } else if model.edits_error(&self.id).is_none() {
             return true;
-        } else if self.closing == Closing::Warned {
+        } else if self.closing == Closing::Warned(asked) {
             let id = self.id.clone();
             self.model
                 .update(cx, |model, cx| model.discard_edits(&id, cx));
             return true;
         } else {
-            Closing::Warned
+            Closing::Warned(asked)
         };
         cx.notify();
         false
     }
 
-    /// Übernimmt eine offene Eingabe, vor dem Schließen und dem Beenden.
-    pub fn commit(&mut self, _: &mut Window, _cx: &mut Context<Self>) {
+    /// Übernimmt ein laufendes Ziehen, vor dem Schließen und dem Beenden.
+    pub fn commit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         #[cfg(test)]
-        self.commits.push(self.model.read(_cx).jobs().is_closed());
+        self.commits.push(self.model.read(cx).jobs().is_closed());
+        self.finish_drag(cx);
     }
 
     fn close_window(&mut self, _: &CloseWindow, window: &mut Window, cx: &mut Context<Self>) {
@@ -244,6 +292,7 @@ impl EditorWindow {
     fn change_view(&mut self, change: impl FnOnce(&mut View), cx: &mut Context<Self>) {
         if self.original().is_some() {
             change(&mut self.view);
+            self.follow_mouse(cx);
             cx.notify();
         }
     }
@@ -259,7 +308,7 @@ impl EditorWindow {
             return Some(waiting.into_any_element());
         }
         let error = self.model.read(cx).edits_error(&self.id)?.clone();
-        let warned = self.closing == Closing::Warned;
+        let warned = matches!(self.closing, Closing::Warned(_));
         let failed = strip()
             .debug_selector(|| "edits-error".to_string())
             .bg(theme.danger.opacity(0.12))
@@ -280,6 +329,10 @@ impl EditorWindow {
                     .debug_selector(|| "canvas".to_string())
                     .size_full()
                     .bg(cx.theme().muted)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event, _, cx| this.mouse_down(event, cx)),
+                    )
                     .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                         let delta = event.delta.pixel_delta(window.line_height());
                         this.change_view(|view| view.scroll(delta), cx);
@@ -329,11 +382,21 @@ impl Render for EditorWindow {
                 this.change_view(View::fit, cx);
             }))
             .on_action(cx.listener(Self::close_window))
+            .on_action(cx.listener(|this, UseTool(tool), _, cx| this.use_tool(*tool, cx)))
+            .on_action(cx.listener(|this, _: &Undo, _, cx| this.undo(cx)))
+            .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
+            .on_action(cx.listener(|this, _: &DeleteObject, _, cx| this.delete_object(cx)))
+            .on_action(cx.listener(|this, _: &Cancel, _, cx| this.cancel(cx)))
+            .on_key_down(cx.listener(|this, event, _, cx| this.key_down(event, cx)))
+            .on_modifiers_changed(
+                cx.listener(|this, event, _, cx| this.modifiers_changed(event, cx)),
+            )
             .size_full()
             .flex()
             .flex_col()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .child(self.toolbar(cx))
             .children(self.notice(cx))
             .child(div().flex_1().min_h_0().child(self.content(cx)))
     }

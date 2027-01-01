@@ -193,6 +193,79 @@ pub fn snapped(from: Point, to: Point) -> Point {
     }
 }
 
+/// Nächste Lage einer Rechteckkante, deren Linie `width` Bildpixel breit ist, ohne
+/// angebrochene Pixel: ganze Koordinaten bei gerader, halbe bei ungerader Breite.
+/// Eine gebrochene Breite zählt wie die nächste ganze.
+pub fn sharp(at: f64, width: f64) -> f64 {
+    // Genau dazwischen geht es einmal auf und einmal ab. So wandert nichts, wenn
+    // die Linie mehrmals wechselt.
+    if width.round() % 2. == 0. {
+        (at + 0.5).floor()
+    } else {
+        at.ceil() - 0.5
+    }
+}
+
+/// Das Rechteck mit scharfer Linie, anderes bleibt, wie es ist.
+pub fn sharpened(shape: &Shape, factor: f64) -> Shape {
+    let Shape::Rect { rect: r, line } = shape else {
+        return shape.clone();
+    };
+    let snap = |x, y| Point {
+        x: sharp(x, line * factor),
+        y: sharp(y, line * factor),
+    };
+    Shape::Rect {
+        rect: drawn_rect(snap(r.x, r.y), snap(r.x + r.w, r.y + r.h), false),
+        line: *line,
+    }
+}
+
+/// Um wie viel `to` gegenüber `from` verschoben ist. `None`, wenn sich noch etwas
+/// anderes unterscheidet.
+pub fn shift(from: &Object, to: &Object) -> Option<Point> {
+    let start = |shape: &Shape| match shape {
+        Shape::Rect { rect, .. } => Point {
+            x: rect.x,
+            y: rect.y,
+        },
+        Shape::Arrow { from, .. } => *from,
+        Shape::Text { at, .. } => *at,
+    };
+    let (a, b) = (start(&from.shape), start(&to.shape));
+    let by = Point {
+        x: b.x - a.x,
+        y: b.y - a.y,
+    };
+    // Verschieben rundet, deshalb nicht ganz genau.
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let same = match (&from.shape, &to.shape) {
+        (
+            Shape::Rect { rect: a, line },
+            Shape::Rect {
+                rect: b,
+                line: other,
+            },
+        ) => line == other && near(a.w, b.w) && near(a.h, b.h),
+        (
+            Shape::Arrow { to: a, line, .. },
+            Shape::Arrow {
+                to: b, line: other, ..
+            },
+        ) => line == other && near(a.x + by.x, b.x) && near(a.y + by.y, b.y),
+        (
+            Shape::Text { text: a, size, .. },
+            Shape::Text {
+                text: b,
+                size: other,
+                ..
+            },
+        ) => size == other && a == b,
+        _ => false,
+    };
+    (same && from.color == to.color).then_some(by)
+}
+
 /// Zieht einen Griff des Zuschnitts. Der Rahmen bleibt im Bild und ist
 /// mindestens `MIN_CROP` groß, bei kleinerem Bild so groß wie das Bild.
 pub fn dragged_crop(
@@ -605,6 +678,97 @@ mod tests {
         assert_close(t.x, 10.);
         assert_close(t.y, -90.);
         assert_eq!(snapped(from, from), from);
+    }
+
+    // --- Scharfe Linien ---
+
+    #[test]
+    fn edges_lie_on_whole_or_half_pixels_depending_on_the_line() {
+        for (at, width, expected) in [
+            (10.2, 6., 10.),
+            (10.7, 6., 11.),
+            (-3.4, 2., -3.),
+            (10.2, 3., 10.5),
+            (10.9, 1., 10.5),
+            (-0.2, 5., -0.5),
+            (10.5, 3., 10.5),
+            (10., 4., 10.),
+            // Keine ganzen Pixel: wie die nächste ganze Breite.
+            (10.2, 1.1, 10.5),
+            (10.2, 2.2, 10.),
+        ] {
+            assert_eq!(sharp(at, width), expected, "{at} bei {width}");
+        }
+    }
+
+    #[test]
+    fn sharpened_rect_covers_whole_pixels_for_every_line() {
+        for factor in [1., 2.] {
+            for line in crate::edit::LINES {
+                let shape = rect_obj(10.3, 20.6, 49.9, 30.2, line).shape;
+                let r = rect_of(&sharpened(&shape, factor));
+                let half = line * factor / 2.;
+                for edge in [r.x, r.y, r.x + r.w, r.y + r.h] {
+                    assert_eq!((edge - half).fract(), 0., "{r:?}, {line} mal {factor}");
+                    assert_eq!((edge + half).fract(), 0., "{r:?}, {line} mal {factor}");
+                }
+                assert!((r.x - 10.3).abs() <= 0.5 && (r.y - 20.6).abs() <= 0.5);
+            }
+        }
+    }
+
+    #[test]
+    fn changing_the_line_back_and_forth_does_not_move_the_rect() {
+        let start = rect_obj(10.5, 20.5, 50., 30., 1.).shape;
+        let mut shape = start.clone();
+        for line in [2., 1., 8., 3., 12., 1.] {
+            shape = Shape::Rect {
+                rect: rect_of(&shape),
+                line,
+            };
+            shape = sharpened(&shape, 1.);
+            assert_eq!((rect_of(&shape).w, rect_of(&shape).h), (50., 30.));
+        }
+        assert_eq!(shape, start);
+    }
+
+    #[test]
+    fn only_rects_are_sharpened() {
+        for object in [
+            arrow_obj(p(1.2, 3.4), p(5.6, 7.8), 3.),
+            text_obj(p(1.2, 3.4), "x", 20.),
+        ] {
+            assert_eq!(sharpened(&object.shape, 1.), object.shape);
+        }
+    }
+
+    #[test]
+    fn shift_is_found_only_between_otherwise_equal_objects() {
+        let objects = [
+            rect_obj(1., 2., 30., 40., 3.),
+            arrow_obj(p(0.1, 0.2), p(50.3, 7.), 3.),
+            text_obj(p(3., 4.), "hi", 20.),
+        ];
+        for object in &objects {
+            let to = Object {
+                shape: moved(&object.shape, 10.7, -3.1),
+                ..object.clone()
+            };
+            let found = shift(object, &to).expect("nicht erkannt");
+            assert_close(found.x, 10.7);
+            assert_close(found.y, -3.1);
+            let other = Object {
+                color: Color::Blue,
+                ..to
+            };
+            assert_eq!(shift(object, &other), None);
+        }
+        assert_eq!(shift(&objects[0], &objects[1]), None);
+        assert_eq!(shift(&objects[0], &rect_obj(1., 2., 31., 40., 3.)), None);
+        assert_eq!(shift(&objects[0], &rect_obj(1., 2., 30., 40., 5.)), None);
+        assert_eq!(shift(&objects[2], &text_obj(p(3., 4.), "ho", 20.)), None);
+        let bent = arrow_obj(p(0.1, 0.2), p(50.3, 8.), 3.);
+        assert_eq!(shift(&objects[1], &bent), None);
     }
 
     // --- Zuschnitt ---

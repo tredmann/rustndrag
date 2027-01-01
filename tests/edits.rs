@@ -463,7 +463,6 @@ fn failed_save_blocks_the_output_until_one_succeeds() {
     assert_shows(&output(&store, &saved).unwrap(), &entry, &second);
 }
 
-/// JSON kennt kein NaN; geschrieben machte es den Eintrag unlesbar.
 #[test]
 fn giving_up_a_failed_state_puts_out_the_saved_one_again() {
     let (_tmp, store, entry) = library();
@@ -490,6 +489,7 @@ fn giving_up_a_failed_state_puts_out_the_saved_one_again() {
     );
 }
 
+/// JSON kennt kein NaN; geschrieben machte es den Eintrag unlesbar.
 #[test]
 fn unreadable_numbers_are_not_saved() {
     let (_tmp, store, entry) = library();

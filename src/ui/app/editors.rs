@@ -1,8 +1,8 @@
 //! Editor-Fenster: höchstens eines je Aufnahme.
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, TitlebarOptions, WeakEntity, WindowBounds, WindowId,
-    WindowOptions, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, DisplayId, Pixels, TitlebarOptions, WeakEntity,
+    WindowBounds, WindowId, WindowOptions, point, px, size,
 };
 use gpui_component::Root;
 
@@ -10,11 +10,16 @@ use super::{AppState, WindowSlot};
 use crate::ui::editor::EditorWindow;
 use crate::ui::strings;
 
+/// So viele Punkte liegt ein weiterer Editor rechts unter dem vorigen.
+const CASCADE: Pixels = px(24.);
+
 pub(super) struct Editor {
     /// Die Aufnahme.
     id: String,
     window: WindowSlot,
     view: WeakEntity<EditorWindow>,
+    /// Monitor und Lage beim Öffnen.
+    opened_at: (Option<DisplayId>, Bounds<Pixels>),
 }
 
 impl AppState {
@@ -33,7 +38,7 @@ impl AppState {
             let Some(entry) = model.entry(&id) else {
                 return;
             };
-            let options = window_options(&entry.meta.name, cx);
+            let name = entry.meta.name.clone();
             match AppState::editor(&id, cx).map(|editor| &editor.window) {
                 Some(WindowSlot::Opening) => return,
                 Some(WindowSlot::Open(handle)) => {
@@ -46,11 +51,14 @@ impl AppState {
                 }
                 Some(WindowSlot::Closed) | None => {}
             }
+            let opened_at = AppState::next_editor_place(cx);
             cx.global_mut::<AppState>().editors.push(Editor {
                 id: id.clone(),
                 window: WindowSlot::Opening,
                 view: WeakEntity::new_invalid(),
+                opened_at,
             });
+            let options = window_options(name, opened_at);
             let opening = cx.open_window(options, {
                 let id = id.clone();
                 move |window, cx| {
@@ -67,6 +75,48 @@ impl AppState {
             })
             .detach();
         });
+    }
+
+    /// In der Mitte oder versetzt zum zuletzt geöffneten Editor, auf dessen Monitor.
+    fn next_editor_place(cx: &mut App) -> (Option<DisplayId>, Bounds<Pixels>) {
+        let last = cx.global::<AppState>().editors.last().map(|editor| {
+            let handle = match editor.window {
+                WindowSlot::Open(handle) => Some(handle),
+                WindowSlot::Opening | WindowSlot::Closed => None,
+            };
+            (handle, editor.opened_at)
+        });
+        let previous = last.map(|(handle, opened_at)| {
+            let now = handle.and_then(|handle| {
+                let place = handle.update(cx, |_, window, cx| {
+                    let display = window.display(cx).map(|display| display.id());
+                    (display, window.window_bounds().get_bounds())
+                });
+                // Scheitert nur, wenn es gerade zugeht.
+                place.ok()
+            });
+            now.unwrap_or(opened_at)
+        });
+        let display = previous.and_then(|(display, _)| display);
+        let centered = Bounds::centered(display, size(px(1100.), px(760.)), cx);
+        let Some((_, previous)) = previous else {
+            return (None, centered);
+        };
+        let origin = previous.origin + point(CASCADE, CASCADE);
+        let mut place = Bounds { origin, ..centered };
+        let screen = display
+            .and_then(|id| cx.find_display(id))
+            .or_else(|| cx.primary_display());
+        // Am Rand geht es an der gegenüberliegenden Seite weiter.
+        if let Some(screen) = screen.map(|screen| screen.visible_bounds()) {
+            if place.right() > screen.right() {
+                place.origin.x = screen.left();
+            }
+            if place.bottom() > screen.bottom() {
+                place.origin.y = screen.top();
+            }
+        }
+        (display, place)
     }
 
     fn editor_opened(id: &str, opened: anyhow::Result<AnyWindowHandle>, cx: &mut App) {
@@ -127,12 +177,16 @@ impl AppState {
     }
 }
 
-fn window_options(name: &str, cx: &App) -> WindowOptions {
+fn window_options(
+    name: String,
+    (display_id, bounds): (Option<DisplayId>, Bounds<Pixels>),
+) -> WindowOptions {
     WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(760.)), cx)),
+        display_id,
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(640.), px(420.))),
         titlebar: Some(TitlebarOptions {
-            title: Some(name.to_string().into()),
+            title: Some(name.into()),
             ..Default::default()
         }),
         ..Default::default()

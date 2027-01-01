@@ -5,14 +5,16 @@ use std::slice;
 use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, ContentMask, Corners, Entity, IntoElement, Pixels, Point, RenderImage,
-    Styled as _, Window, canvas, point, px, size,
+    App, BorderStyle, Bounds, ContentMask, Corners, DispatchPhase, Entity, IntoElement,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, RenderImage, Styled as _, WeakEntity,
+    Window, canvas, outline, point, px, quad, size, white,
 };
+use gpui_component::ActiveTheme as _;
 use image::imageops::crop_imm;
 use image::{Frame, RgbaImage};
 
 use super::EditorWindow;
-use crate::edit::{self, Object, PixelRect, Rect};
+use crate::edit::{self, Object, PixelRect, Rect, Shape};
 use crate::platform::draw::{self, MAX_TEXTURE};
 use crate::ui::thumb_cache::to_render;
 
@@ -21,6 +23,11 @@ const ZOOMS: [f64; 9] = [0.1, 0.25, 0.5, 0.75, 1., 1.5, 2., 4., 8.];
 /// So viele Gerätepixel reicht das Bild eines Objekts über den sichtbaren Bereich
 /// hinaus. Erst danach zeichnet Scrollen es neu.
 const MARGIN: i64 = 512;
+/// So viele Fensterpunkte bleiben rund um das Bild frei, damit Griffe an seinem Rand
+/// erreichbar sind.
+const PADDING: f64 = 16.;
+/// Kantenlänge eines Griffs.
+const HANDLE: Pixels = px(8.);
 
 /// Rechteck in Gerätepixeln, `x1` und `y1` gehören nicht mehr dazu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +75,15 @@ impl Area {
             y0: self.y0.max(other.y0),
             x1: self.x1.min(other.x1),
             y1: self.y1.min(other.y1),
+        }
+    }
+
+    fn moved(&self, (x, y): (i64, i64)) -> Area {
+        Area {
+            x0: self.x0.saturating_add(x),
+            y0: self.y0.saturating_add(y),
+            x1: self.x1.saturating_add(x),
+            y1: self.y1.saturating_add(y),
         }
     }
 
@@ -132,8 +148,9 @@ impl View {
             if width <= 0. || height <= 0. || self.shown.w == 0 || self.shown.h == 0 {
                 return 1.;
             }
-            let fitting = width / f64::from(self.shown.w);
-            fitting.min(height / f64::from(self.shown.h)).min(1.)
+            let free = |space: f64| (space - 2. * PADDING * self.device).max(1.);
+            let fitting = free(width) / f64::from(self.shown.w);
+            fitting.min(free(height) / f64::from(self.shown.h)).min(1.)
         })
     }
 
@@ -167,15 +184,16 @@ impl View {
         self.settle();
     }
 
-    /// Lässt neben dem Bild nur Platz, wenn es ganz hineinpasst; dann liegt es in
-    /// der Mitte.
+    /// Lässt neben dem Bild nur dann mehr Platz als den Rand, wenn es ganz
+    /// hineinpasst; dann liegt es in der Mitte.
     fn settle(&mut self) {
         let zoom = self.zoom();
         let (width, height) = self.surface();
         let limited = |center: f64, start: u32, length: u32, space: f64| {
-            let (start, length) = (f64::from(start), f64::from(length));
-            let half = (space / zoom / 2.).min(length / 2.);
-            center.clamp(start + half, start + length - half)
+            let half = f64::from(length) / 2.;
+            let middle = f64::from(start) + half;
+            let reach = half + (PADDING * self.device - space / 2.) / zoom;
+            center.clamp(middle - reach.max(0.), middle + reach.max(0.))
         };
         let shown = self.shown;
         self.center = edit::Point {
@@ -203,8 +221,6 @@ impl View {
         (at(middle.x, self.center.x), at(middle.y, self.center.y))
     }
 
-    // Die Werkzeuge brauchen beides.
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(super) fn to_image(&self, at: Point<Pixels>) -> edit::Point {
         let ((x, y), zoom) = (self.origin(), self.zoom());
         edit::Point {
@@ -213,7 +229,11 @@ impl View {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
+    /// So viele Bildpixel sind `points` Fensterpunkte.
+    pub(super) fn image_pixels(&self, points: f64) -> f64 {
+        points * self.device / self.zoom()
+    }
+
     pub(super) fn to_window(&self, at: edit::Point) -> Point<Pixels> {
         let ((x, y), zoom) = (self.origin(), self.zoom());
         point(
@@ -307,60 +327,107 @@ impl Original {
 pub(super) struct Layers(Vec<Layer>);
 
 pub(super) struct Layer {
+    /// So, wie es gezeichnet ist.
     object: Object,
     zoom: f64,
     /// Der ganze Kasten des Objekts.
     full: Area,
     /// Der gezeichnete Teil davon.
     drawn: Option<Sprite>,
+    /// Um wie viele Gerätepixel das Objekt seither verschoben ist.
+    offset: (i64, i64),
+}
+
+impl Layer {
+    fn new(object: &Object, factor: f64, zoom: f64) -> Layer {
+        Layer {
+            object: object.clone(),
+            zoom,
+            full: Area::touched(draw::bounds(object, factor), zoom),
+            drawn: None,
+            offset: (0, 0),
+        }
+    }
+
+    /// Um wie viele Gerätepixel dieses Bild zu verschieben ist, damit es `object`
+    /// zeigt. Ohne `rough` nur, wenn das genau aufgeht.
+    fn offset_to(&self, object: &Object, zoom: f64, rough: bool) -> Option<(i64, i64)> {
+        if self.zoom != zoom {
+            return None;
+        }
+        if self.object == *object {
+            return Some((0, 0));
+        }
+        let by = edit::shift(&self.object, object)?;
+        let pixels = |by: f64| {
+            let (exact, whole) = (by * zoom, (by * zoom).round());
+            let close = rough || (exact - whole).abs() < 1e-3;
+            (close && whole.abs() < 1e9).then_some(whole as i64)
+        };
+        Some((pixels(by.x)?, pixels(by.y)?))
+    }
+
+    fn sprite(&self) -> Option<Sprite> {
+        let (area, image) = self.drawn.as_ref()?;
+        Some((area.moved(self.offset), image.clone()))
+    }
 }
 
 impl Layers {
-    /// Zeichnet, was sich geändert hat oder erst jetzt zu sehen ist. Zurück kommen
-    /// die abgelösten Bilder, der Aufrufer gibt sie frei.
+    /// Zeichnet, was sich geändert hat oder erst jetzt zu sehen ist. Verschobenes
+    /// behält sein Bild. Das Objekt `moving` wird gerade gezogen und liegt dabei bis
+    /// zu ein halbes Gerätepixel daneben, statt jedes Mal neu zu entstehen. Zurück
+    /// kommen die abgelösten Bilder, der Aufrufer gibt sie frei.
     pub(super) fn update(
         &mut self,
         objects: &[Object],
         factor: f64,
         view: &View,
+        moving: Option<usize>,
     ) -> Vec<Arc<RenderImage>> {
         let (zoom, visible) = (view.zoom(), view.visible(0));
-        let mut old = std::mem::take(&mut self.0);
+        let mut old: Vec<_> = std::mem::take(&mut self.0).into_iter().map(Some).collect();
         let mut replaced = Vec::new();
-        for object in objects {
-            let known = old
+        for (index, object) in objects.iter().enumerate() {
+            let rough = moving == Some(index);
+            // Ist ein Objekt davor weggefallen, liegt das eigene Bild woanders.
+            let same = old
                 .iter()
-                .position(|layer| layer.zoom == zoom && layer.object == *object);
-            let mut layer = match known {
-                Some(index) => old.swap_remove(index),
-                None => Layer {
-                    object: object.clone(),
-                    zoom,
-                    full: Area::touched(draw::bounds(object, factor), zoom),
-                    drawn: None,
-                },
-            };
-            let needed = layer.full.intersect(&visible);
-            let covered = match &layer.drawn {
-                _ if needed.is_empty() => true,
-                Some((area, _)) => area.contains(&needed),
-                None => false,
-            };
+                .position(|layer| layer.as_ref().is_some_and(|l| l.object == *object));
+            let known = [Some(index), same]
+                .into_iter()
+                .flatten()
+                .chain(0..old.len())
+                .find_map(|at| {
+                    let layer = old.get(at)?.as_ref()?;
+                    Some((at, layer.offset_to(object, zoom, rough)?))
+                })
+                .and_then(|(at, offset)| {
+                    let layer = old[at].take()?;
+                    Some(Layer { offset, ..layer })
+                });
+            let mut layer = known.unwrap_or_else(|| Layer::new(object, factor, zoom));
+            let needed = layer.full.moved(layer.offset).intersect(&visible);
+            let covered = needed.is_empty()
+                || layer
+                    .sprite()
+                    .is_some_and(|(area, _)| area.contains(&needed));
             if !covered {
+                replaced.extend(layer.drawn.take().map(|(_, image)| image));
+                layer = Layer::new(object, factor, zoom);
                 let area = layer.full.intersect(&view.visible(MARGIN));
-                let drawn = draw_layer(object, factor, area, zoom);
-                let previous = std::mem::replace(&mut layer.drawn, drawn);
-                replaced.extend(previous.map(|(_, image)| image));
+                layer.drawn = draw_layer(object, factor, area, zoom);
             }
             self.0.push(layer);
         }
-        replaced.extend(old.into_iter().filter_map(|layer| Some(layer.drawn?.1)));
+        let left = old.into_iter().flatten();
+        replaced.extend(left.filter_map(|layer| Some(layer.drawn?.1)));
         replaced
     }
 
     /// Von unten nach oben.
     pub(super) fn sprites(&self) -> impl Iterator<Item = Sprite> {
-        self.0.iter().filter_map(|layer| layer.drawn.clone())
+        self.0.iter().filter_map(Layer::sprite)
     }
 }
 
@@ -385,6 +452,9 @@ struct Scene {
     /// Darüber hinaus bleibt Weggeschnittenes verborgen.
     mask: Bounds<Pixels>,
     sprites: Vec<(Bounds<Pixels>, Arc<RenderImage>)>,
+    /// Die Fläche selbst, so weit dürfen Griffe über das Bild hinausragen.
+    surface: Bounds<Pixels>,
+    marks: Vec<PaintQuad>,
 }
 
 impl EditorWindow {
@@ -398,9 +468,10 @@ impl EditorWindow {
         let original = self.original()?;
         let visible = self.view.visible(0);
         let mut sprites: Vec<Sprite> = original.sprites(self.view.zoom(), visible).collect();
+        let (objects, moving) = (self.shown_objects(), self.moving());
         let replaced = self
             .layers
-            .update(&self.edits.objects, self.factor, &self.view);
+            .update(&objects, self.factor, &self.view, moving);
         for image in replaced {
             cx.drop_image(image, Some(window));
         }
@@ -411,17 +482,54 @@ impl EditorWindow {
                 .into_iter()
                 .map(|(area, image)| (self.view.area_in_window(area), image))
                 .collect(),
+            surface: bounds,
+            marks: self.marks(cx),
         })
+    }
+
+    /// Rahmen und Griffe des markierten Objekts. Sie gibt es nur im Fenster, nie in
+    /// einer Datei.
+    pub(super) fn marks(&self, cx: &App) -> Vec<PaintQuad> {
+        let Some(Object { shape, .. }) = self.marked_object() else {
+            return Vec::new();
+        };
+        let accent = cx.theme().blue;
+        let corners = |x: f64, y: f64, (w, h): (f64, f64)| {
+            let corner = |x, y| self.view.to_window(edit::Point { x, y });
+            Bounds::from_corners(corner(x, y), corner(x + w, y + h))
+        };
+        let frame = match shape {
+            Shape::Rect { rect, .. } => Some(corners(rect.x, rect.y, (rect.w, rect.h))),
+            Shape::Arrow { .. } => None,
+            Shape::Text { at, text, size } => {
+                let size = draw::text_size(text, *size, self.factor);
+                Some(corners(at.x, at.y, size))
+            }
+        };
+        let frame = frame.map(|frame| outline(frame, accent, BorderStyle::Solid));
+        let handles = edit::handles(shape).into_iter().map(|(_, center)| {
+            let center = self.view.to_window(center);
+            let bounds = Bounds::centered_at(center, size(HANDLE, HANDLE));
+            quad(bounds, px(1.), white(), px(1.), accent, BorderStyle::Solid)
+        });
+        frame.into_iter().chain(handles).collect()
     }
 }
 
 pub(super) fn surface(editor: Entity<EditorWindow>) -> impl IntoElement {
+    let dragged = editor.downgrade();
     canvas(
         move |bounds, window, cx| editor.update(cx, |editor, cx| editor.scene(bounds, window, cx)),
-        |_, scene, window, _| {
-            let Some(Scene { mask, sprites }) = scene else {
+        move |_, scene, window, _| {
+            let Some(scene) = scene else {
                 return;
             };
+            let Scene {
+                mask,
+                sprites,
+                surface,
+                marks,
+            } = scene;
             window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
                 for (bounds, image) in sprites {
                     let painted =
@@ -431,7 +539,33 @@ pub(super) fn surface(editor: Entity<EditorWindow>) -> impl IntoElement {
                     }
                 }
             });
+            window.with_content_mask(Some(ContentMask { bounds: surface }), |window| {
+                marks.into_iter().for_each(|mark| window.paint_quad(mark));
+            });
+            follow_drag(dragged, window);
         },
     )
     .size_full()
+}
+
+/// Meldet Bewegen und Loslassen aus dem ganzen Fenster und darüber hinaus, denn ein
+/// Ziehen endet nicht am Rand der Bildfläche. Zuerst hier, damit es kein Knopf
+/// abfangen kann.
+fn follow_drag(editor: WeakEntity<EditorWindow>, window: &mut Window) {
+    let moved = editor.clone();
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        if phase == DispatchPhase::Capture {
+            // Scheitert nur, wenn die Ansicht schon weg ist.
+            moved
+                .update(cx, |editor, cx| editor.mouse_moved(event, cx))
+                .ok();
+        }
+    });
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        if phase == DispatchPhase::Capture {
+            editor
+                .update(cx, |editor, cx| editor.mouse_up(event, cx))
+                .ok();
+        }
+    });
 }

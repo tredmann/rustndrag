@@ -64,12 +64,11 @@ pub fn bounds(object: &Object, factor: f64) -> Rect {
 }
 
 /// Breite und Höhe des Textkastens in Bildpixeln; leere Zeilen zählen mit.
-// Das braucht erst die Auswahl im Editor, `caret` und `index_at` die Texteingabe.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn text_size(text: &str, points: f64, factor: f64) -> (f64, f64) {
     Layout::new(text, points * factor).size()
 }
 
+// `caret` und `index_at` braucht erst die Texteingabe.
 /// Einfügemarke vor Byte `index`: linke obere Ecke relativ zu `at`, und ihre Höhe.
 #[cfg_attr(not(test), expect(dead_code))]
 pub fn caret(text: &str, points: f64, factor: f64, index: usize) -> (Point, f64) {
@@ -278,7 +277,7 @@ fn draw(context: &CGContext, object: &Object, factor: f64) {
     }
 }
 
-fn srgb(color: Color) -> [u8; 3] {
+pub fn srgb(color: Color) -> [u8; 3] {
     match color {
         Color::Red => [0xe5, 0x26, 0x1f],
         Color::Orange => [0xf2, 0x8c, 0x1a],

@@ -7,6 +7,7 @@ use std::path::Path;
 use image::ImageError;
 
 use crate::capture::CaptureError;
+use crate::edit::Color;
 use crate::hotkeys::{Code, HotKey, HotkeyError, Modifiers};
 use crate::library::{BrokenReason, CaptureMode, OutputError, StoreError};
 use crate::settings::SettingsProblem;
@@ -59,6 +60,15 @@ pub const PREVIEW_NOT_OPENED: &str = "Das Fenster ließ sich nicht öffnen";
 /// Eine Änderung kam, während die App schon beendet wurde.
 pub const EDITS_WHILE_QUITTING: &str = "Speichern fehlgeschlagen: Rustndrag wurde gerade beendet. Die nächste Änderung wird wieder gespeichert.";
 
+pub const SELECT: &str = "Auswahl";
+pub const CROP: &str = "Zuschneiden";
+pub const RECT: &str = "Rechteck";
+pub const ARROW: &str = "Pfeil";
+pub const TEXT: &str = "Text";
+pub const COLOR: &str = "Farbe";
+pub const LINE: &str = "Linie";
+pub const TEXT_SIZE: &str = "Schriftgröße";
+
 pub const EDITOR_LOADING: &str = "Wird geladen …";
 pub const CLOSING_AFTER_SAVE: &str = "Wird gespeichert … Danach schließt sich das Fenster.";
 pub const CLOSE_DISCARDS: &str = "Noch einmal schließen verwirft die letzte Änderung.";
@@ -94,6 +104,37 @@ pub const HOTKEY_CLEAR: &str = "Löschen";
 
 pub const NO_HOME: &str = "Der Benutzerordner ist unbekannt, $HOME ist nicht gesetzt.";
 pub const EMPTY_LIBRARY_VARIABLE: &str = "RUSTNDRAG_LIBRARY ist gesetzt, aber leer.";
+
+/// Name und Taste eines Werkzeugs, „Pfeil (P)“.
+pub fn tool(name: &str, key: &str) -> String {
+    format!("{name} ({key})")
+}
+
+pub fn color(color: Color) -> &'static str {
+    match color {
+        Color::Red => "Rot",
+        Color::Orange => "Orange",
+        Color::Yellow => "Gelb",
+        Color::Green => "Grün",
+        Color::Blue => "Blau",
+        Color::Violet => "Violett",
+        Color::Black => "Schwarz",
+        Color::White => "Weiß",
+    }
+}
+
+pub fn color_hint(chosen: Color) -> String {
+    format!("{COLOR}: {}", color(chosen))
+}
+
+pub fn line_hint(points: f64) -> String {
+    let unit = if points == 1. { "Punkt" } else { "Punkte" };
+    format!("{LINE}: {points} {unit}")
+}
+
+pub fn text_size_hint(points: f64) -> String {
+    format!("{TEXT_SIZE}: {points} Punkte")
+}
 
 /// „1 Eintrag“, „2 Einträge“.
 pub fn entries(count: usize) -> String {
@@ -483,6 +524,15 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+
+    #[test]
+    fn editor_hints_name_value_and_key() {
+        assert_eq!(tool(ARROW, "P"), "Pfeil (P)");
+        assert_eq!(color_hint(Color::Green), "Farbe: Grün");
+        assert_eq!(line_hint(1.), "Linie: 1 Punkt");
+        assert_eq!(line_hint(12.), "Linie: 12 Punkte");
+        assert_eq!(text_size_hint(20.), "Schriftgröße: 20 Punkte");
+    }
 
     #[test]
     fn plural_forms() {

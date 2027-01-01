@@ -51,6 +51,19 @@ pub enum Color {
     White,
 }
 
+impl Color {
+    pub const ALL: [Color; 8] = [
+        Color::Red,
+        Color::Orange,
+        Color::Yellow,
+        Color::Green,
+        Color::Blue,
+        Color::Violet,
+        Color::Black,
+        Color::White,
+    ];
+}
+
 /// `line` und `size` sind Punkte, im Bild zählen sie mal dem Retina-Faktor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
