@@ -13,7 +13,7 @@ use futures::future::{FutureExt, Shared};
 use image::{ImageFormat, RgbaImage};
 use serde::{Deserialize, Serialize};
 
-use super::entry::{BrokenReason, EDITED_FILE, EDITS_FILE, Entry, ORIGINAL_FILE};
+use super::entry::{BrokenReason, EDITED_FILE, EDITS_FILE, Entry, ORIGINAL_FILE, version_of};
 use super::store::{Store, StoreError, io_err, replace_file};
 use crate::cache_dir::ignore_missing;
 use crate::edit::{Edits, Object, PixelRect};
@@ -350,18 +350,12 @@ pub(super) fn read_saved(dir: &Path) -> Result<Saved, BrokenReason> {
 
 /// `None` heißt unbearbeitet.
 fn read_edits(dir: &Path) -> Result<Option<(Edits, Stamps)>, BrokenReason> {
-    #[derive(Deserialize)]
-    struct Version {
-        version: u64,
-    }
     let bytes = match fs::read(dir.join(EDITS_FILE)) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(BrokenReason::unreadable(EDITS_FILE)(err)),
     };
-    // Zuerst nur die Version: Der Rest darf später anders aussehen.
-    let Version { version } = serde_json::from_slice(&bytes).map_err(BrokenReason::InvalidEdits)?;
-    if version > VERSION {
+    if version_of(&bytes).map_err(BrokenReason::InvalidEdits)? > VERSION {
         return Err(BrokenReason::NewerEdits);
     }
     let file: EditsFile = serde_json::from_slice(&bytes).map_err(BrokenReason::InvalidEdits)?;

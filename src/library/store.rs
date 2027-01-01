@@ -10,7 +10,10 @@ use chrono::{DateTime, Local};
 use image::ImageFormat;
 
 use super::edits::{Saved, Stamp, Writes, read_saved};
-use super::entry::{BrokenReason, Entry, LoadResult, META_FILE, Meta, NewEntry, ORIGINAL_FILE};
+use super::entry::{
+    BrokenReason, Entry, LoadResult, META_FILE, META_VERSION, Meta, NewEntry, ORIGINAL_FILE,
+    version_of,
+};
 use crate::cache_dir::ignore_missing;
 
 /// Beginn des Ordnernamens, solange ein Eintrag noch geschrieben wird.
@@ -202,6 +205,9 @@ impl Store {
 fn read_entry(id: String, dir: PathBuf) -> Result<Entry, BrokenReason> {
     let meta_path = dir.join(META_FILE);
     let bytes = fs::read(&meta_path).map_err(BrokenReason::unreadable(META_FILE))?;
+    if version_of(&bytes).map_err(BrokenReason::InvalidMeta)? > u64::from(META_VERSION) {
+        return Err(BrokenReason::NewerMeta);
+    }
     let meta: Meta = serde_json::from_slice(&bytes).map_err(BrokenReason::InvalidMeta)?;
     let Saved { edits, stamp } = read_saved(&dir)?;
     Ok(Entry {

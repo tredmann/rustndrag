@@ -86,6 +86,7 @@ On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.jso
 - `original.png` is never written after the capture. (The user accepted that the Preview app can change it when opened through Quick Look.)
 - Files are written to a temporary file first and then renamed.
 - Broken entries are shown, never deleted. An unreadable `edits.json`, or one from a newer version, is never overwritten; a broken settings file is backed up first.
+- `meta.json` and `edits.json` carry a version. Raise it only if an older app would misread the file; an added field does not count and survives rewriting in `meta.json`. Entries from a newer version are shown as broken and left alone.
 - `edits.json` is the truth; `edited.png` can always be regenerated. Stamps tie it to the original and the result.
 - Errors are never swallowed: they reach the user in German, and a message must not get lost because a window closes or the app quits.
 

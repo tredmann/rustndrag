@@ -10,6 +10,9 @@ use super::edits::Stamp;
 use crate::edit::Edits;
 
 pub const ORIGINAL_FILE: &str = "original.png";
+/// Steigt nur, wenn eine ältere App die Datei falsch verstehen würde. Ein bloß
+/// zusätzliches Feld zählt nicht, es bleibt in `Meta::extra` erhalten.
+pub const META_VERSION: u32 = 1;
 pub const META_FILE: &str = "meta.json";
 pub const EDITS_FILE: &str = "edits.json";
 pub const EDITED_FILE: &str = "edited.png";
@@ -90,12 +93,23 @@ pub enum BrokenReason {
     },
     #[error("meta.json ist ungültig: {0}")]
     InvalidMeta(serde_json::Error),
+    #[error("meta.json stammt von einer neueren Version")]
+    NewerMeta,
     #[error("edits.json ist ungültig: {0}")]
     InvalidEdits(serde_json::Error),
     #[error("edits.json stammt von einer neueren Version")]
     NewerEdits,
     #[error("das Speichern wurde nicht beendet")]
     Unfinished,
+}
+
+/// Die Version einer JSON-Datei. Der Rest darf anders aussehen als erwartet.
+pub(super) fn version_of(bytes: &[u8]) -> Result<u64, serde_json::Error> {
+    #[derive(Deserialize)]
+    struct Version {
+        version: u64,
+    }
+    serde_json::from_slice(bytes).map(|Version { version }| version)
 }
 
 impl BrokenReason {

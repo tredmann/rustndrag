@@ -185,6 +185,7 @@ fn broken_cause(reason: &BrokenReason) -> String {
             let (line, column) = (err.line(), err.column());
             format!("meta.json ist ungültig (Zeile {line}, Spalte {column})")
         }
+        BrokenReason::NewerMeta => "Stammt aus einer neueren Version von Rustndrag".to_string(),
         BrokenReason::InvalidEdits(err) => {
             let (line, column) = (err.line(), err.column());
             format!("edits.json ist ungültig (Zeile {line}, Spalte {column})")

@@ -206,26 +206,55 @@ fn rename_keeps_original_and_unknown_fields() {
     let added = store.add(new_entry("Alt")).unwrap();
     let before = fs::read(added.original_path()).unwrap();
 
-    // Eine spätere Programmversion hat ein Feld ergänzt und die Version erhöht.
+    // Ein bloß zusätzliches Feld einer späteren Programmversion, ohne neue Nummer.
     let meta_path = added.dir.join("meta.json");
     let mut json: Map<String, Value> =
         serde_json::from_slice(&fs::read(&meta_path).unwrap()).unwrap();
     json.insert("folder".into(), "Arbeit".into());
-    json.insert("version".into(), 7.into());
     fs::write(&meta_path, serde_json::to_vec_pretty(&json).unwrap()).unwrap();
 
     let mut entry = store.load().unwrap().entries.remove(0);
-    assert_eq!(entry.meta.version, 7);
     store.rename(&mut entry, "Neu").unwrap();
     assert_eq!(entry.meta.name, "Neu");
 
     assert_eq!(fs::read(entry.original_path()).unwrap(), before);
     let after: Map<String, Value> = serde_json::from_slice(&fs::read(&meta_path).unwrap()).unwrap();
     assert_eq!(after["folder"], "Arbeit");
-    assert_eq!(after["version"], 7);
+    assert_eq!(after["version"], 1);
     assert_eq!(after["name"], "Neu");
     assert!(!added.dir.join("meta.json.tmp").exists());
     assert_eq!(store.load().unwrap().entries[0].meta.name, "Neu");
+}
+
+/// Der Rest einer neueren Datei darf anders aussehen, auch unlesbar für diese Version.
+#[test]
+fn newer_metadata_is_reported_and_left_alone() {
+    for other_layout in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(tmp.path().to_path_buf()).unwrap();
+        let entry = store.add(new_entry("a")).unwrap();
+        let path = entry.dir.join("meta.json");
+        let mut json: Map<String, Value> =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        if other_layout {
+            json.clear();
+            json.insert("name".into(), vec!["a"].into());
+        }
+        json.insert("version".into(), 2.into());
+        let content = serde_json::to_vec(&json).unwrap();
+        fs::write(&path, &content).unwrap();
+
+        let loaded = store.load().unwrap();
+        assert!(loaded.entries.is_empty());
+        let [(dir, reason)] = &loaded.broken[..] else {
+            panic!("{:?}", loaded.broken);
+        };
+        let text = strings::broken_reason(dir, reason);
+        let expected = ": Stammt aus einer neueren Version von Rustndrag";
+        assert!(text.ends_with(expected), "{text}");
+        assert_eq!(fs::read(&path).unwrap(), content);
+        assert!(entry.original_path().exists());
+    }
 }
 
 #[test]
