@@ -83,6 +83,17 @@ impl LibraryWindow {
     /// Links Auswahl oder Treffer, rechts der Zoom. Eine gemeinsame Zeile, damit sie
     /// sich nie überlappen; zwischen ihnen gehen Klicks an das Raster.
     pub(super) fn bottom_bars(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        // Zuerst hier, bevor Namensfeld oder Symbole den Druck bekommen.
+        let left = self.render_left_bar(window, cx).map(|bar| {
+            bar.capture_any_mouse_down(cx.listener(|this, event, _, cx| {
+                if this
+                    .grid
+                    .update(cx, |grid, cx| grid.press_over_bar(event, cx))
+                {
+                    cx.stop_propagation();
+                }
+            }))
+        });
         let zoom = bar("zoom-bar", SMALL_HEIGHT, cx).flex_none().child(
             div().w(px(140.)).child(
                 Slider::new(&self.zoom)
@@ -100,12 +111,7 @@ impl LibraryWindow {
             .items_center()
             .justify_between()
             .gap_2()
-            .child(
-                div()
-                    .min_w_0()
-                    .flex()
-                    .children(self.render_left_bar(window, cx)),
-            )
+            .child(div().min_w_0().flex().children(left))
             .child(zoom)
     }
 

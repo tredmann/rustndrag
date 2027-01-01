@@ -75,6 +75,7 @@ Sie schwebt 16 Punkt vom linken und unteren Rand, ist 44 Punkt hoch und hat rund
 - Nach einem Klick auf ein Symbol hat wieder das Raster die Tastatur, damit Pfeiltasten und Leertaste weitergehen [E].
 - **Namensfeld:** Enter im Raster springt hinein, Enter und Verlassen übernehmen, Esc verwirft. Alles wie heute.
 - Die Leiste erscheint und verschwindet ohne Animation [E].
+- **Doppelklick auf ein Bild, über dem dabei die Leiste erscheint:** Der zweite Klick gehört weiter dem Bild und öffnet den Editor, in der Leiste löst er nichts aus. Beginnt ein Doppelklick auf der Leiste, gilt er der Leiste. Herausziehen mit dem zweiten Druck geht an dieser Stelle nicht, es passiert dann nichts [E].
 - **Treffer:** Die Kapsel ist 36 Punkt hoch wie der Zoom und steht auf derselben Höhe [E]. Sie erscheint, solange im Suchfeld etwas steht, und weicht der Auswahlleiste, sobald ein Bild ausgewählt ist. Ohne Treffer gibt es keine Kapsel, das sagt schon der Text in der Mitte [E].
 - **Folge der Wahl:** Ohne Auswahl und ohne Suche steht nirgends mehr, wie viele Bilder da sind. Heute steht dort „0 von 16 ausgewählt“.
 

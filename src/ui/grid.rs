@@ -7,10 +7,11 @@ use std::slice;
 
 use futures::StreamExt as _;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, Hsla,
-    KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point,
-    ScrollStrategy, SharedString, Size, Subscription, UniformListScrollHandle, Window, actions,
-    div, img, prelude::*, px, rgb, uniform_list, white,
+    AnyElement, App, Bounds, ClickEvent, Context, DispatchPhase, Div, Entity, FocusHandle,
+    Focusable, Hsla, KeyBinding, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Size,
+    Subscription, UniformListScrollHandle, WeakEntity, Window, actions, canvas, div, img,
+    prelude::*, px, rgb, uniform_list, white,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::scroll::{ScrollableElement as _, ScrollbarHandle};
@@ -44,6 +45,8 @@ const BORDER: f32 = 2.;
 const LABEL_HEIGHT: f32 = 46.;
 /// So viele Zeilen ober- und unterhalb der sichtbaren werden vorgeladen.
 const MARGIN_ROWS: usize = 2;
+/// Ab hier wird aus einem Druck ein Ziehen, wie bei GPUI.
+const DRAG_THRESHOLD: f64 = 2.;
 
 // Im freien Platz unten beginnt höchstens eine Zeile, `render_rows` zeichnet nur eine mehr.
 const _: () = assert!(BOTTOM_INSET < row_height(*THUMB_SIZES.start()));
@@ -91,6 +94,13 @@ impl Layout {
     }
 }
 
+/// Ein Druck auf ein Bild. Er gilt, bis eine neue Folge von Klicks beginnt.
+struct Press {
+    id: String,
+    /// Wo die Maus gerade auf einer Leiste statt auf dem Bild gedrückt ist.
+    over_bar: Option<Point<Pixels>>,
+}
+
 /// Sicht des Rollbalkens auf die Liste: nur der Teil unter `top_inset`. Der Weg vom
 /// Anfang bis zum Ende bleibt gleich, deshalb fehlt der Inhaltshöhe dasselbe Stück.
 #[derive(Clone)]
@@ -132,6 +142,7 @@ pub struct Grid {
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     drag_out: DragOut,
+    press: Option<Press>,
     /// Was die Vorschau zeigt, wenn sie offen ist.
     target: Option<Target>,
     _subscriptions: [Subscription; 3],
@@ -190,6 +201,7 @@ impl Grid {
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle().tab_stop(true),
             drag_out: DragOut::default(),
+            press: None,
             target,
             _subscriptions,
         };
@@ -307,6 +319,85 @@ impl Grid {
             "space" if !event.keystroke.modifiers.modified() => self.toggle_preview(cx),
             "escape" => self.close_preview(cx),
             _ => {}
+        }
+    }
+
+    fn press_picture(&mut self, id: &str, modifiers: Modifiers, cx: &mut Context<Self>) {
+        self.press = Some(Press {
+            id: id.to_string(),
+            over_bar: None,
+        });
+        let extend = modifiers.platform || modifiers.shift;
+        self.model.update(cx, |model, cx| {
+            // Ein Bild aus einer Auswahl von mehreren könnte gezogen werden.
+            // Ob es allein gemeint war, zeigt erst der Klick.
+            if extend || !model.is_selected(id) {
+                model.select(id, extend, cx);
+            }
+        });
+    }
+
+    fn click_picture(
+        &mut self,
+        id: &str,
+        modifiers: Modifiers,
+        click_count: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if !modifiers.platform && !modifiers.shift {
+            self.model
+                .update(cx, |model, cx| model.select(id, false, cx));
+            if click_count == 2 {
+                AppState::show_editor(id, cx);
+            }
+        }
+    }
+
+    /// Der erste Klick auf ein Bild kann eine Leiste unter die Maus holen. Die
+    /// weiteren Klicks derselben Folge gehören trotzdem dem Bild. `false`, wenn der
+    /// Druck der Leiste gilt.
+    pub(super) fn press_over_bar(
+        &mut self,
+        event: &MouseDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if event.button != MouseButton::Left || event.click_count < 2 {
+            return false;
+        }
+        let Some(Press { id, .. }) = self.press.take() else {
+            return false;
+        };
+        self.press_picture(&id, event.modifiers, cx);
+        self.press = Some(Press {
+            id,
+            over_bar: Some(event.position),
+        });
+        true
+    }
+
+    /// Jeder Druck im Fenster, bevor ihn ein Element bekommt.
+    fn any_mouse_down(&mut self, event: &MouseDownEvent) {
+        if event.button != MouseButton::Left || event.click_count < 2 {
+            self.press = None;
+        }
+    }
+
+    fn any_mouse_move(&mut self, event: &MouseMoveEvent) {
+        if let Some(press) = &mut self.press
+            && let Some(start) = press.over_bar
+            && (event.position - start).magnitude() > DRAG_THRESHOLD
+        {
+            press.over_bar = None;
+        }
+    }
+
+    fn any_mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Left
+            && let Some(press) = &mut self.press
+            && press.over_bar.take().is_some()
+        {
+            let id = press.id.clone();
+            self.click_picture(&id, event.modifiers, event.click_count, cx);
         }
     }
 
@@ -441,27 +532,13 @@ impl Grid {
         let on_mouse_down = {
             let id = entry.id.clone();
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                let extend = event.modifiers.platform || event.modifiers.shift;
-                this.model.update(cx, |model, cx| {
-                    // Ein Bild aus einer Auswahl von mehreren könnte gezogen werden.
-                    // Ob es allein gemeint war, zeigt erst der Klick.
-                    if extend || !model.is_selected(&id) {
-                        model.select(&id, extend, cx);
-                    }
-                });
+                this.press_picture(&id, event.modifiers, cx);
             })
         };
         let on_click = {
             let id = entry.id.clone();
             cx.listener(move |this, event: &ClickEvent, _, cx| {
-                let modifiers = event.modifiers();
-                if !modifiers.platform && !modifiers.shift {
-                    this.model
-                        .update(cx, |model, cx| model.select(&id, false, cx));
-                    if event.click_count() == 2 {
-                        AppState::show_editor(&id, cx);
-                    }
-                }
+                this.click_picture(&id, event.modifiers(), event.click_count(), cx);
             })
         };
         let begin = {
@@ -513,6 +590,35 @@ impl Grid {
     }
 }
 
+/// Meldet dem Raster die Maus aus dem ganzen Fenster, auch wenn sie über einer
+/// Leiste ist.
+fn watch_mouse(grid: WeakEntity<Grid>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            // Die Aufrufe scheitern nur, wenn die Ansicht schon weg ist.
+            let (down, moved, up) = (grid.clone(), grid.clone(), grid);
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    down.update(cx, |grid, _| grid.any_mouse_down(event)).ok();
+                }
+            });
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    moved.update(cx, |grid, _| grid.any_mouse_move(event)).ok();
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    up.update(cx, |grid, cx| grid.any_mouse_up(event, cx)).ok();
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
 impl Render for Grid {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_layout(window);
@@ -549,6 +655,7 @@ impl Render for Grid {
             )
             .size_full()
             .relative()
+            .child(watch_mouse(cx.weak_entity()))
             .child(
                 uniform_list("rows", rows, cx.processor(Self::render_rows))
                     .track_scroll(&self.scroll)

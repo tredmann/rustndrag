@@ -3,8 +3,9 @@
 use std::time::Duration;
 
 use gpui::{
-    Background, Bounds, ClipboardItem, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels,
-    Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, size,
+    Background, Bounds, ClipboardItem, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, size,
 };
 use gpui_component::ThemeMode;
 use image::RgbaImage;
@@ -552,6 +553,208 @@ fn clicks_on_the_bars_do_not_reach_pictures(cx: &mut TestAppContext) {
         cx.simulate_click(position, Modifiers::none());
         assert_eq!(selected(&mut cx), ["01"], "über {number}");
     }
+}
+
+/// Die Klicks einer schnellen Folge an derselben Stelle, der erste ist Nummer `first`.
+fn clicks(
+    position: Point<Pixels>,
+    numbers: std::ops::RangeInclusive<usize>,
+    modifiers: Modifiers,
+    cx: &mut VisualTestContext,
+) {
+    for click_count in numbers {
+        press(position, click_count, modifiers, cx);
+        release(position, click_count, modifiers, cx);
+    }
+}
+
+fn press(
+    position: Point<Pixels>,
+    click_count: usize,
+    modifiers: Modifiers,
+    cx: &mut VisualTestContext,
+) {
+    cx.simulate_event(MouseDownEvent {
+        position,
+        modifiers,
+        button: MouseButton::Left,
+        click_count,
+        first_mouse: false,
+    });
+}
+
+fn release(
+    position: Point<Pixels>,
+    click_count: usize,
+    modifiers: Modifiers,
+    cx: &mut VisualTestContext,
+) {
+    cx.simulate_event(MouseUpEvent {
+        position,
+        modifiers,
+        button: MouseButton::Left,
+        click_count,
+    });
+}
+
+/// Stellen, an denen nach dem ersten Klick etwas aus der Auswahlleiste liegt. Keine
+/// davon verdeckt die Kapsel mit den Treffern.
+fn places_under_the_bar(cx: &mut VisualTestContext) -> [(&'static str, Point<Pixels>); 4] {
+    cx.simulate_keystrokes("right");
+    let bar = cx.debug_bounds("selection-bar").expect("selection-bar");
+    let field = cx.debug_bounds("name-field").expect("name-field");
+    let y = bar.center().y;
+    let places = [
+        ("name-field", point(field.right() - px(20.), y)),
+        ("edit-icon", cx.debug_bounds("edit-icon").unwrap().center()),
+        ("copy-icon", cx.debug_bounds("copy-icon").unwrap().center()),
+        ("selection-bar", point(bar.right() - px(4.), y)),
+    ];
+    deselect(cx);
+    places
+}
+
+fn deselect(cx: &mut VisualTestContext) {
+    with_model(cx, |model, cx| {
+        let ids: Vec<String> = model.selected().iter().map(|e| e.id.clone()).collect();
+        ids.iter().for_each(|id| model.select(id, true, cx));
+    });
+    assert!(selected(cx).is_empty());
+}
+
+/// Das Bild an dieser Stelle.
+fn picture_at(position: Point<Pixels>, cx: &mut VisualTestContext) -> String {
+    let number = (1..=MANY).find(|&n| cell(n, cx).is_some_and(|b| b.contains(&position)));
+    format!("{:02}", number.expect("kein Bild"))
+}
+
+/// Genug Bilder, um auch mit der Suche nach „1“ alle Zeilen zu füllen.
+const MANY: usize = 120;
+
+fn editors(cx: &mut VisualTestContext) -> Vec<VisualTestContext> {
+    cx.run_until_parked();
+    let library = cx.update(|window, _| window.window_handle());
+    let windows = cx.windows().into_iter().filter(|w| *w != library);
+    windows
+        .map(|window| VisualTestContext::from_window(window, &cx.cx))
+        .collect()
+}
+
+/// Die Namen der Bilder mit offenem Editor.
+fn edited(cx: &mut VisualTestContext) -> Vec<String> {
+    let titles = editors(cx).into_iter().map(|mut e| e.window_title());
+    titles.map(Option::unwrap_or_default).collect()
+}
+
+fn close_editors(cx: &mut VisualTestContext) {
+    for mut editor in editors(cx) {
+        editor.update(|window, _| window.remove_window());
+    }
+    assert_eq!(edited(cx), [""; 0]);
+}
+
+fn text_on_clipboard() -> ClipboardItem {
+    ClipboardItem::new_string("alt".into())
+}
+
+/// Der erste Klick holt die Auswahlleiste unter die Maus, der zweite gehört trotzdem
+/// dem Bild.
+#[gpui::test]
+fn a_double_click_opens_the_picture_under_the_new_bar(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = numbered_library(MANY, cx);
+    for query in ["", "1"] {
+        with_model(&mut cx, |model, cx| model.set_query(query.into(), cx));
+        for (part, position) in places_under_the_bar(&mut cx) {
+            cx.write_to_clipboard(text_on_clipboard());
+            let picture = picture_at(position, &mut cx);
+            clicks(position, 1..=1, Modifiers::none(), &mut cx);
+            assert!(cx.debug_bounds(part).unwrap().contains(&position));
+            press(position, 2, Modifiers::none(), &mut cx);
+            assert_eq!(edited(&mut cx), [""; 0], "{part}: erst beim Loslassen");
+            release(position, 2, Modifiers::none(), &mut cx);
+            assert_eq!(edited(&mut cx), [picture.as_str()], "{part}, „{query}“");
+            // Ein dritter Klick ändert nichts mehr.
+            clicks(position, 3..=3, Modifiers::none(), &mut cx);
+            assert_eq!(edited(&mut cx), [picture.as_str()], "{part}, „{query}“");
+            assert_eq!(selected(&mut cx), [picture.as_str()]);
+            assert_eq!(cx.read_from_clipboard(), Some(text_on_clipboard()));
+            // Im Namensfeld bewegte der Pfeil nur die Einfügemarke.
+            cx.simulate_keystrokes("right");
+            assert_ne!(selected(&mut cx), [picture], "{part}: Tastatur im Raster");
+            close_editors(&mut cx);
+            deselect(&mut cx);
+        }
+    }
+}
+
+/// Wie im Raster selbst: Mit ⌘ oder ⇧ nimmt der zweite Klick das Bild wieder heraus.
+#[gpui::test]
+fn a_double_click_with_modifiers_does_not_trigger_the_bar(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = numbered_library(MANY, cx);
+    for modifiers in [Modifiers::command(), Modifiers::shift()] {
+        for (part, position) in places_under_the_bar(&mut cx) {
+            cx.write_to_clipboard(text_on_clipboard());
+            clicks(position, 1..=2, modifiers, &mut cx);
+            assert_eq!(edited(&mut cx), [""; 0], "{part}");
+            assert_eq!(selected(&mut cx), [""; 0], "{part}");
+            assert_eq!(cx.read_from_clipboard(), Some(text_on_clipboard()));
+        }
+    }
+}
+
+/// Auch im Raster ist Drücken und Ziehen kein Doppelklick.
+#[gpui::test]
+fn a_drag_with_the_second_press_opens_nothing(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = numbered_library(MANY, cx);
+    let none = Modifiers::none();
+    for (part, position) in places_under_the_bar(&mut cx) {
+        cx.write_to_clipboard(text_on_clipboard());
+        clicks(position, 1..=1, none, &mut cx);
+        press(position, 2, none, &mut cx);
+        let beside = position - point(px(3.), px(0.));
+        cx.simulate_mouse_move(beside, MouseButton::Left, none);
+        cx.simulate_mouse_move(position, MouseButton::Left, none);
+        release(position, 2, none, &mut cx);
+        assert_eq!(edited(&mut cx), [""; 0], "{part}");
+        assert_eq!(cx.read_from_clipboard(), Some(text_on_clipboard()));
+        deselect(&mut cx);
+    }
+}
+
+#[gpui::test]
+fn separate_clicks_after_selecting_work_on_the_bar(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = numbered_library(MANY, cx);
+    let [_, (_, edit), (_, copy), _] = places_under_the_bar(&mut cx);
+    cx.write_to_clipboard(text_on_clipboard());
+    clicks(copy, 1..=1, Modifiers::none(), &mut cx);
+    assert_eq!(cx.read_from_clipboard(), Some(text_on_clipboard()));
+    clicks(copy, 1..=1, Modifiers::none(), &mut cx);
+    cx.run_until_parked();
+    let copied = cx.read_from_clipboard().expect("Kopie");
+    assert_ne!(copied, text_on_clipboard());
+    // Auch ein Doppelklick, der auf dem Symbol beginnt, gehört dem Symbol.
+    let picture = selected(&mut cx);
+    cx.write_to_clipboard(text_on_clipboard());
+    clicks(copy, 1..=2, Modifiers::none(), &mut cx);
+    cx.run_until_parked();
+    assert_eq!(cx.read_from_clipboard(), Some(copied));
+    assert_eq!(edited(&mut cx), [""; 0]);
+    clicks(edit, 1..=2, Modifiers::none(), &mut cx);
+    assert_eq!(edited(&mut cx), picture);
+}
+
+#[gpui::test]
+fn a_double_click_in_the_name_field_selects_the_word(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["alt neu"], cx);
+    click("cell-alt neu", &mut cx);
+    let field = cx.debug_bounds("name-field").expect("name-field");
+    let word = point(field.left() + px(20.), field.center().y);
+    clicks(word, 1..=2, Modifiers::none(), &mut cx);
+    assert_eq!(edited(&mut cx), [""; 0]);
+    cx.simulate_input("ganz");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(selected(&mut cx), ["ganz neu"]);
 }
 
 #[gpui::test]
