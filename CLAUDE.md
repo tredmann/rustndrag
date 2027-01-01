@@ -12,6 +12,15 @@ This covers new features, changed behaviour, bug fixes and refactorings, even if
 
 For a bug, the cause may be investigated first. The fix itself needs a spec; for small bugs a few sentences are enough.
 
+## Design changes start in FigCraft
+
+`design/rustndrag.figcraft` holds the current UI as editable layers: views, components and colour variables named as in the code (`2027-01-01-figcraft-design.md`).
+
+- Discuss changes to the look there first, then write the spec, then the code. Afterwards bring the file in line with what was built.
+- Change components and variables, not single copies in the views.
+- Drive it with `/Applications/FigCraft.app/Contents/MacOS/figcraft-cli mcp`, with `design/` as automation read and write root; use `--headless`. The open window refuses this folder until it is set as agent folder in FigCraft (Preferences › AI agents). Save or close the file there before editing it headless, and reload it afterwards. Port 7100 is not needed.
+- The file is public like the rest of the repository: placeholder images only, no real screenshots.
+
 ## Specs are committed
 
 The specs in `docs/superpowers/specs/` together are the complete list of all features and decisions.
