@@ -250,6 +250,20 @@ mod tests {
         assert_eq!(serde_json::from_str::<Edits>(&json).unwrap(), e);
     }
 
+    /// Der Editor erkennt ein Objekt daran wieder, dass es genau gleich ist.
+    #[test]
+    fn coordinates_survive_json_exactly() {
+        let lost: Vec<f64> = (0..10_000)
+            .map(|i| f64::from(i) / 7.)
+            .filter(|x| {
+                let at = Point { x: *x, y: 0. };
+                let json = serde_json::to_string(&at).unwrap();
+                serde_json::from_str::<Point>(&json).unwrap() != at
+            })
+            .collect();
+        assert_eq!(lost, [0.; 0]);
+    }
+
     #[test]
     fn json_uses_lowercase_names_and_type_field() {
         let o = Object {

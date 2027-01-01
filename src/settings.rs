@@ -37,6 +37,7 @@ pub struct Settings {
     pub name_prefix: String,
     #[serde(deserialize_with = "any_number")]
     pub name_digits: usize,
+    #[serde(deserialize_with = "any_size")]
     pub thumb_size: f32,
     pub hotkey_region: Option<String>,
     pub hotkey_window: Option<String>,
@@ -99,6 +100,12 @@ pub fn is_valid_prefix(prefix: &str) -> bool {
 /// machen. Die Umwandlung mit `as` begrenzt sie auf `usize`.
 fn any_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
     f64::deserialize(deserializer).map(|number| number as usize)
+}
+
+/// Auch Zahlen, die nicht in `f32` passen. Direkt gelesen gälte die ganze Datei dann
+/// als ungültig.
+fn any_size<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    f64::deserialize(deserializer).map(|number| number as f32)
 }
 
 /// Ein unbekannter Wert, etwa aus einer neueren Version, soll nicht die ganze Datei

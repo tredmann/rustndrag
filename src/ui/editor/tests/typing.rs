@@ -7,6 +7,7 @@ use gpui::{ClipboardItem, EntityInputHandler as _};
 
 use super::tools::{Bench, LEFT, bench, text};
 use super::*;
+use crate::ui::handout;
 
 impl Bench {
     fn input<R>(
@@ -971,4 +972,25 @@ fn text_tool_shows_the_font_size_and_the_row_still_fits(cx: &mut TestAppContext)
     assert_eq!(bench.canvas(), canvas);
     bench.keys("escape");
     assert!(bench.window.debug_bounds("size-64").is_some(), "markiert");
+}
+
+/// 640 / 7 ist ein Wert, der beim Lesen aus JSON um die letzte Stelle daneben lag. Der
+/// offene Text fand sein Objekt dann nicht wieder und kam ein zweites Mal dazu.
+#[gpui::test]
+fn text_finds_its_object_again_after_reading_the_file(cx: &mut TestAppContext) {
+    let x = 640. / 7.;
+    let mut bench = bench(vec![text(x, 90., "Hallo")], cx);
+    bench.double_click((x + 10., 110.));
+    assert!(bench.typed().is_some());
+    // Eine andere App ändert das Original. Die nächste Ausgabe liest `edits.json`.
+    let a = entry("a", cx);
+    RgbaImage::new(400, 301).save(a.original_path()).unwrap();
+    bench.editor.update(cx, |_, cx| {
+        handout::prepare_ahead(cx.weak_entity(), a, cx).detach();
+    });
+    cx.run_until_parked();
+    bench.keys("cmd-a");
+    bench.insert("Neu");
+    bench.keys("escape");
+    assert_eq!(bench.saved(), [text(x, 90., "Neu")]);
 }
