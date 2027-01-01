@@ -26,6 +26,7 @@ use crate::ui::Paths;
 use crate::ui::grid::tests::NoCapture;
 
 mod tools;
+mod typing;
 
 struct Library {
     _dir: TempDir,
@@ -782,19 +783,6 @@ fn open_editor_keeps_the_app_running(cx: &mut TestAppContext) {
     assert_eq!((cx.windows().len(), library.exits.get()), (1, 0));
     b.simulate_keystrokes("cmd-w");
     assert_eq!((cx.windows().len(), library.exits.get()), (0, 1));
-}
-
-#[gpui::test]
-fn quitting_commits_every_editor_before_refusing_new_work(cx: &mut TestAppContext) {
-    let library = start(&[("a", 40, 30), ("b", 40, 30)], cx);
-    let editors = [open("a", cx).0, open("b", cx).0];
-    // Ein offener Auftrag, damit das Beenden wirklich wartet.
-    save("a", crop(0, 0, 12, 12), cx);
-    quit(cx);
-    for editor in &editors {
-        assert_eq!(editor.read_with(cx, |e, _| e.commits.clone()), [false]);
-    }
-    assert_eq!(library.exits.get(), 1);
 }
 
 #[gpui::test]

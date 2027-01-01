@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use super::canvas::View;
-use super::{CONTEXT, EditorWindow};
+use super::{CONTEXT, EditorWindow, NOT_TYPING};
 use crate::edit::{self, Color, Handle, Object, Rect, Shape};
 use crate::platform::draw;
 use crate::ui::app::AppState;
@@ -14,7 +14,7 @@ use crate::ui::app::AppState;
 /// Fensterpunkte, ab denen ein Druck mit der Maus ein Ziehen ist.
 const DRAG_START: f64 = 3.;
 /// Fensterpunkte, die man neben Linie oder Griff treffen darf.
-const SLACK: f64 = 6.;
+pub(super) const SLACK: f64 = 6.;
 /// Kürzere Seiten haben keinen Griff in der Mitte, in Fensterpunkten.
 const ROOM_FOR_MIDDLE: f64 = 36.;
 /// Sind alle Seiten kürzer, rücken die Griffe nach außen, in Fensterpunkten. Sonst
@@ -39,9 +39,9 @@ impl Tool {
         Tool::Text,
     ];
 
-    /// Zuschneiden und Text gibt es noch nicht.
+    /// Zuschneiden gibt es noch nicht.
     pub(super) fn is_ready(self) -> bool {
-        !matches!(self, Tool::Crop | Tool::Text)
+        self != Tool::Crop
     }
 }
 
@@ -52,18 +52,18 @@ pub(super) struct UseTool(pub(super) Tool);
 actions!(editor, [Undo, Redo, DeleteObject, Cancel]);
 
 pub(super) fn bind_keys(cx: &mut App) {
-    let context = Some(CONTEXT);
+    let (context, always) = (Some(NOT_TYPING), Some(CONTEXT));
     cx.bind_keys([
         KeyBinding::new("a", UseTool(Tool::Select), context),
         KeyBinding::new("z", UseTool(Tool::Crop), context),
         KeyBinding::new("r", UseTool(Tool::Rect), context),
         KeyBinding::new("p", UseTool(Tool::Arrow), context),
         KeyBinding::new("t", UseTool(Tool::Text), context),
-        KeyBinding::new("cmd-z", Undo, context),
-        KeyBinding::new("cmd-shift-z", Redo, context),
+        KeyBinding::new("cmd-z", Undo, always),
+        KeyBinding::new("cmd-shift-z", Redo, always),
         KeyBinding::new("backspace", DeleteObject, context),
         KeyBinding::new("delete", DeleteObject, context),
-        KeyBinding::new("escape", Cancel, context),
+        KeyBinding::new("escape", Cancel, always),
     ]);
 }
 
@@ -142,6 +142,7 @@ impl Drag {
 impl EditorWindow {
     pub(super) fn use_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
         if tool.is_ready() && self.drag.is_none() {
+            self.finish_typing(cx);
             if tool != Tool::Select {
                 // Sonst träfe eine neue Farbe noch das vorige Objekt.
                 self.selected = None;
@@ -156,22 +157,29 @@ impl EditorWindow {
     }
 
     /// Das markierte Objekt, wie es gerade zu sehen ist. Während etwas Neues
-    /// entsteht, ist keines zu sehen.
-    pub(super) fn marked_object(&self) -> Option<&Object> {
-        match &self.drag {
+    /// entsteht, ist keines zu sehen. Ein Text zählt schon, während er getippt wird.
+    pub(super) fn marked_object(&self) -> Option<Object> {
+        if let Some(typing) = &self.typing {
+            return Some(typing.object());
+        }
+        let object = match &self.drag {
             Some(drag) if drag.index.is_none() => None,
             Some(drag) => Some(drag.now.as_ref().unwrap_or(&drag.object)),
             None => self.selected_object(),
-        }
+        };
+        object.cloned()
     }
 
-    /// Was zu zeichnen ist, samt dem laufenden Ziehen.
+    /// Was zu zeichnen ist, samt dem laufenden Ziehen oder Tippen.
     pub(super) fn shown_objects(&self) -> Vec<Object> {
         let mut objects = self.edits.objects.clone();
         if let Some(drag) = &self.drag
             && let Some(object) = &drag.now
         {
             put(&mut objects, drag.index, object.clone());
+        }
+        if let Some(typing) = &self.typing {
+            typing.put_into(&mut objects);
         }
         objects
     }
@@ -187,6 +195,9 @@ impl EditorWindow {
         self.finish_drag(cx);
         self.nudging = false;
         let from = self.view.to_image(event.position);
+        if self.text_mouse_down(from, event.click_count, event.modifiers.shift, cx) {
+            return;
+        }
         let mut drag = Drag {
             index: None,
             handle: None,
@@ -265,7 +276,7 @@ impl EditorWindow {
             .map(|(_, grip)| (grip.handle, grip.center))
     }
 
-    fn object_at(&self, at: edit::Point) -> Option<usize> {
+    pub(super) fn object_at(&self, at: edit::Point) -> Option<usize> {
         edit::hit(
             &self.edits.objects,
             at,
@@ -277,6 +288,7 @@ impl EditorWindow {
     }
 
     pub(super) fn mouse_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        self.text_mouse_moved(event.position, event.pressed_button.is_some(), cx);
         let Some(drag) = &mut self.drag else {
             return;
         };
@@ -292,6 +304,7 @@ impl EditorWindow {
         if event.button != MouseButton::Left {
             return;
         }
+        self.text_mouse_up();
         if let Some(drag) = &mut self.drag {
             drag.mouse_at(event.position, event.modifiers.shift, &self.view);
             self.update_drag(cx);
@@ -366,13 +379,22 @@ impl EditorWindow {
         self.tool = Tool::Select;
     }
 
+    /// Eine offene Eingabe ist dabei der letzte Schritt. Steht in ihr nichts Neues,
+    /// endet sie nur.
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
+        if self.typing.is_some() && !self.finish_typing(cx) {
+            return;
+        }
         if self.drag.is_none() && self.history.undo() {
             self.save_step(cx);
         }
     }
 
     pub(super) fn redo(&mut self, cx: &mut Context<Self>) {
+        if self.typing.is_some() {
+            self.finish_typing(cx);
+            return;
+        }
         if self.drag.is_none() && self.history.redo() {
             self.save_step(cx);
         }
@@ -389,10 +411,13 @@ impl EditorWindow {
         }
     }
 
-    /// Esc: bricht erst das Ziehen ab, dann das Werkzeug, dann die Markierung.
+    /// Esc: bricht erst das Ziehen ab, dann das Werkzeug, dann die Markierung. Ein
+    /// offener Text bleibt dabei und ist danach markiert.
     pub(super) fn cancel(&mut self, cx: &mut Context<Self>) {
         if self.drag.take().is_none() {
-            if self.tool == Tool::Select {
+            if self.typing.is_some() {
+                self.finish_typing(cx);
+            } else if self.tool == Tool::Select {
                 self.selected = None;
             }
             self.tool = Tool::Select;
@@ -431,7 +456,9 @@ impl EditorWindow {
     }
 
     pub(super) fn set_color(&mut self, color: Color, cx: &mut Context<Self>) {
-        self.change_selected(|object| object.color = color, cx);
+        if !self.restyle_typing(Some(color), None, cx) {
+            self.change_selected(|object| object.color = color, cx);
+        }
         AppState::change_settings(Default::default(), |s| s.edit_color = color, cx);
     }
 
@@ -453,7 +480,9 @@ impl EditorWindow {
                 *size = points;
             }
         };
-        self.change_selected(change, cx);
+        if !self.restyle_typing(None, Some(points), cx) {
+            self.change_selected(change, cx);
+        }
         AppState::change_settings(Default::default(), |s| s.edit_text_size = points, cx);
     }
 
@@ -554,7 +583,7 @@ fn is_invisible(shape: &Shape, is_new: bool) -> bool {
 
 /// Setzt das Objekt an seine Stelle, ohne eine solche kommt es nach oben. Zurück
 /// kommt, wo es jetzt liegt.
-fn put(objects: &mut Vec<Object>, index: Option<usize>, object: Object) -> usize {
+pub(super) fn put(objects: &mut Vec<Object>, index: Option<usize>, object: Object) -> usize {
     match index {
         Some(index) if index < objects.len() => {
             objects[index] = object;

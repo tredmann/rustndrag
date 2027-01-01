@@ -5,9 +5,9 @@ use std::slice;
 use std::sync::Arc;
 
 use gpui::{
-    App, BorderStyle, Bounds, ContentMask, Corners, DispatchPhase, Entity, IntoElement,
-    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, RenderImage, Styled as _, WeakEntity,
-    Window, canvas, outline, point, px, quad, size, white,
+    App, BorderStyle, Bounds, ContentMask, Corners, DispatchPhase, ElementInputHandler, Entity,
+    IntoElement, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, RenderImage, Styled as _,
+    WeakEntity, Window, canvas, outline, point, px, quad, size, white,
 };
 use gpui_component::ActiveTheme as _;
 use image::imageops::crop_imm;
@@ -257,6 +257,16 @@ impl View {
         surface.intersect(&Area::rounded(self.shown, self.zoom()))
     }
 
+    /// Ob dieser Bildpunkt zum gezeigten Ausschnitt gehört.
+    pub(super) fn shows(&self, at: edit::Point) -> bool {
+        let within = |at: f64, start: u32, length: u32| {
+            let start = f64::from(start);
+            (start..start + f64::from(length)).contains(&at)
+        };
+        let PixelRect { x, y, w, h } = self.shown;
+        within(at.x, x, w) && within(at.y, y, h)
+    }
+
     fn area_in_window(&self, area: Area) -> Bounds<Pixels> {
         let (x, y) = self.origin();
         let points = |pixels: i64| px((pixels as f64 / self.device) as f32);
@@ -466,6 +476,7 @@ impl EditorWindow {
         cx: &mut App,
     ) -> Option<Scene> {
         self.view.place(bounds, window.scale_factor());
+        self.follow_caret(window);
         let original = self.original()?;
         let visible = self.view.visible(0);
         let mut sprites: Vec<Sprite> = original.sprites(self.view.zoom(), visible).collect();
@@ -488,9 +499,12 @@ impl EditorWindow {
         })
     }
 
-    /// Rahmen und Griffe des markierten Objekts. Sie gibt es nur im Fenster, nie in
-    /// einer Datei.
+    /// Rahmen und Griffe des markierten Objekts oder Einfügemarke und Auswahl beim
+    /// Tippen. Sie gibt es nur im Fenster, nie in einer Datei.
     pub(super) fn marks(&self, cx: &App) -> Vec<PaintQuad> {
+        if let Some(typing) = &self.typing {
+            return typing.marks(&self.view, cx);
+        }
         let Some(Object { shape, .. }) = self.marked_object() else {
             return Vec::new();
         };
@@ -499,7 +513,7 @@ impl EditorWindow {
             let corner = |x, y| self.view.to_window(edit::Point { x, y });
             Bounds::from_corners(corner(x, y), corner(x + w, y + h))
         };
-        let frame = match shape {
+        let frame = match &shape {
             Shape::Rect { rect, .. } => Some(corners(rect.x, rect.y, (rect.w, rect.h))),
             Shape::Arrow { .. } => None,
             Shape::Text { at, text, size } => {
@@ -508,7 +522,7 @@ impl EditorWindow {
             }
         };
         let frame = frame.map(|frame| outline(frame, accent, BorderStyle::Solid));
-        let grips = grips(shape, self.factor, &self.view);
+        let grips = grips(&shape, self.factor, &self.view);
         let handles = grips.into_iter().map(|grip| {
             let bounds = Bounds::centered_at(grip.shown, size(HANDLE, HANDLE));
             quad(bounds, px(1.), white(), px(1.), accent, BorderStyle::Solid)
@@ -519,9 +533,10 @@ impl EditorWindow {
 
 pub(super) fn surface(editor: Entity<EditorWindow>) -> impl IntoElement {
     let dragged = editor.downgrade();
+    let typed = editor.clone();
     canvas(
         move |bounds, window, cx| editor.update(cx, |editor, cx| editor.scene(bounds, window, cx)),
-        move |_, scene, window, _| {
+        move |bounds, scene, window, cx| {
             let Some(scene) = scene else {
                 return;
             };
@@ -544,6 +559,11 @@ pub(super) fn surface(editor: Entity<EditorWindow>) -> impl IntoElement {
                 marks.into_iter().for_each(|mark| window.paint_quad(mark));
             });
             follow_drag(dragged, window);
+            let input = typed.read(cx);
+            if input.typing.is_some() {
+                let focus = input.focus.clone();
+                window.handle_input(&focus, ElementInputHandler::new(bounds, typed), cx);
+            }
         },
     )
     .size_full()

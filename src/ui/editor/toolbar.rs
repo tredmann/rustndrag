@@ -94,12 +94,13 @@ impl EditorWindow {
         div().flex().children(swatches)
     }
 
-    /// Linie oder, bei einem markierten Text, Schriftgröße.
+    /// Linie oder, beim Textwerkzeug und einem markierten Text, Schriftgröße.
     fn measures(&self, cx: &mut Context<Self>) -> [gpui::AnyElement; 2] {
         let settings = AppState::settings(cx);
-        let (line, size) = match self.marked_object().map(|object| &object.shape) {
-            Some(Shape::Text { size, .. }) => (None, *size),
-            Some(Shape::Rect { line, .. } | Shape::Arrow { line, .. }) => (Some(*line), 0.),
+        let (line, size) = match self.marked_object().map(|object| object.shape) {
+            Some(Shape::Text { size, .. }) => (None, size),
+            Some(Shape::Rect { line, .. } | Shape::Arrow { line, .. }) => (Some(line), 0.),
+            None if self.tool == Tool::Text => (None, settings.edit_text_size),
             None => (Some(settings.edit_line), 0.),
         };
         let (name, group) = if let Some(line) = line {

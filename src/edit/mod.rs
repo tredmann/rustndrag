@@ -3,9 +3,11 @@
 
 pub mod geometry;
 pub mod history;
+pub mod text;
 
 pub use geometry::*;
 pub use history::History;
+pub use text::{Measure, TextEdit};
 
 use serde::{Deserialize, Serialize};
 

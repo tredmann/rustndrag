@@ -90,6 +90,15 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 
 - Enter macht eine neue Zeile. Ein Klick daneben, Esc oder ein anderes Werkzeug beendet die Eingabe und behält den Text. Umgebrochen wird nicht von selbst [E].
 - Doppelklick auf einen Text ändert ihn. Ein leerer Text verschwindet [E].
+  - Leer heißt: nur Leerraum. Wird ein vorhandener Text so geleert, ist das Löschen ein Schritt. Ohne Änderung entsteht kein Schritt [E].
+  - Ist noch nichts getippt, bleibt das Textwerkzeug, und der nächste Klick beginnt dort. Sonst beendet der Klick daneben nur die Eingabe, der Text ist danach markiert [E].
+- Die erste Zeile liegt mittig auf dem Klick. Neben dem Bild beginnt kein Text, dort wäre er nicht zu sehen [E].
+- Was getippt wird, steht bis zum Ende der Eingabe für sich: Speichern, Umbenennen oder eine Änderung von außen stören es nicht, und gespeichert wird erst danach. Ist das geänderte Objekt inzwischen weg, kommt der Text als neues dazu [E].
+- Verliert das Fenster den Fokus, bleibt die Eingabe offen [E].
+- Beim Tippen gelten Löschtaste, Pfeiltasten, Tabulator, ⌘A, ⌘C, ⌘X und ⌘V dem Text, ⌃⌘Leertaste öffnet die Emoji-Palette. Gelöscht und übersprungen wird immer ein ganzes sichtbares Zeichen [E].
+- ⌘Z beim Tippen beendet die Eingabe und nimmt sie als Ganzes zurück. Steht in ihr nichts Neues, endet sie nur, und der Schritt davor bleibt. ⇧⌘Z beendet sie ebenfalls [E].
+- Farbe und Schriftgröße ändern beim Tippen diesen Text, ohne die Eingabe zu beenden. Alles zusammen ist ein Schritt [E].
+- In eingefügtem Text wird jede Art von Zeilenwechsel zu einer neuen Zeile. Steuerzeichen außer dem Tabulator entfallen [E].
 - Schrift ist die Systemschrift, halbfett. Umlaute, Akzente über Tottasten und Emoji aus der macOS-Palette müssen funktionieren [E].
 - Ein Tabulator, etwa aus eingefügtem Text, erscheint so breit wie ein Leerzeichen. CoreText kennt Tabstopps nur bis 336 Pixel, dahinter hätte er keine Breite [E].
 
@@ -100,7 +109,7 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - **Schriftgröße:** 12, 16, 20, 28, 40 oder 64 Punkte, Start 20 [E].
 - Punkte beziehen sich auf den Retina-Faktor der Aufnahme: 3 Punkte sind bei Faktor 2 im Bild 6 Pixel breit. So wirken Linien auf jedem Monitor gleich stark [E].
 - Ist ein Objekt markiert, ändert die Auswahl dieses Objekt. Die zuletzt benutzten Werte bleiben für das nächste Mal erhalten, auch nach einem Neustart [V].
-- Bei einem markierten Text zeigt die Leiste die Schriftgröße, sonst die Linie. Ihre Höhe bleibt dabei gleich [E].
+- Bei einem markierten Text und beim Textwerkzeug zeigt die Leiste die Schriftgröße, sonst die Linie. Ihre Höhe bleibt dabei gleich [E].
 
 **Zuschneiden**
 
@@ -140,6 +149,7 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - Beenden wartet auf offenes Speichern wie bisher. Scheitert das Speichern, steht der Grund im Editor. Das erste Schließen lässt ihn dann offen, das zweite schließt ihn und verwirft den ungespeicherten Stand [E].
   - Schließen wartet auf offenes Speichern und sagt das im Fenster, damit es nicht hängengeblieben wirkt [E]. Ein Ziehen, das erst währenddessen beginnt, wird noch übernommen und gespeichert [E].
   - Diese Hinweise liegen über dem oberen Rand des Bildes, damit es sich nicht unter der Maus verschiebt [E].
+  - Die Fehlermeldung lässt sich mit ✕ ausblenden, weil sie den Bildrand verdeckt. Der Stand bleibt ungespeichert; ein neuer Fehler und das erste Schließen zeigen sie wieder [E].
   - Nach dem Verwerfen gilt überall wieder der zuletzt gespeicherte Stand. Ändert sich nach dem ersten Schließen noch etwas an der Bearbeitung, zählt das nächste Schließen wieder als erstes [E].
 - Ist beim Beenden eine Änderung nicht gespeichert, auch von einem früheren Versuch, bleibt die App einmal offen und nennt Aufnahme und Grund. Noch einmal beenden verwirft die Änderung; ändert sich vorher etwas an einer Bearbeitung, kommt der Hinweis erneut [E].
 - **Änderungen über die Vorschau-App:** Die Schnellvorschau zeigt bei bearbeiteten Aufnahmen `edited.png`, sonst wie bisher das Original.

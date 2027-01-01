@@ -4,11 +4,13 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, KeyBinding, MouseButton,
     ScrollEvent, SharedString, Subscription, Window, actions, div, prelude::*,
 };
-use gpui_component::{ActiveTheme as _, Theme};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{ActiveTheme as _, Sizable as _, Theme};
 use image::ImageResult;
 
 use self::canvas::{Layers, Original, View};
 use self::tools::{Cancel, DeleteObject, Drag, Redo, Tool, Undo, UseTool};
+use self::typing::Typing;
 use super::app::AppState;
 use super::library_window::strip;
 use super::model::LibraryModel;
@@ -20,8 +22,12 @@ mod canvas;
 mod tests;
 mod toolbar;
 mod tools;
+mod typing;
 
 const CONTEXT: &str = "Editor";
+/// Für Tasten, die beim Tippen dem Text gehören.
+const NOT_TYPING: &str = "Editor && !typing";
+const TYPING: &str = "Editor && typing";
 
 actions!(editor, [ZoomIn, ZoomOut, ZoomToFit, CloseWindow]);
 
@@ -36,6 +42,7 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-w", CloseWindow, context),
     ]);
     tools::bind_keys(cx);
+    typing::bind_keys(cx);
 }
 
 enum Picture {
@@ -63,7 +70,7 @@ pub struct EditorWindow {
     /// Retina-Faktor der Aufnahme.
     factor: f64,
     picture: Picture,
-    /// Der gezeigte Stand, ohne ein laufendes Ziehen.
+    /// Der gezeigte Stand, ohne laufendes Ziehen oder Tippen.
     edits: Edits,
     /// Seit dem Öffnen, der aktuelle Stand ist immer `edits`.
     history: History,
@@ -71,15 +78,16 @@ pub struct EditorWindow {
     /// Das markierte Objekt.
     selected: Option<usize>,
     drag: Option<Drag>,
+    typing: Option<Typing>,
     /// Der letzte Schritt kam von einer Pfeiltaste. Wird sie gehalten, wächst er.
     nudging: bool,
     view: View,
     layers: Layers,
     closing: Closing,
+    /// Die Meldung des Fehlers ist ausgeblendet, solange `LibraryModel::edits_asked`
+    /// diesen Wert hat oder noch gespeichert wird.
+    hidden_error: Option<u64>,
     focus: FocusHandle,
-    /// Ob beim jeweiligen `commit` schon keine Aufträge mehr angenommen wurden.
-    #[cfg(test)]
-    commits: Vec<bool>,
     _subscriptions: [Subscription; 5],
 }
 
@@ -126,13 +134,13 @@ impl EditorWindow {
             tool: Tool::Select,
             selected: None,
             drag: None,
+            typing: None,
             nudging: false,
             view: View::new(),
             layers: Layers::default(),
             closing: Closing::No,
+            hidden_error: None,
             focus,
-            #[cfg(test)]
-            commits: Vec::new(),
             _subscriptions,
         };
         this.model_changed(window, cx);
@@ -151,10 +159,10 @@ impl EditorWindow {
             .detach();
         }
         let editor = cx.weak_entity();
-        window.on_window_should_close(cx, move |window, cx| {
+        window.on_window_should_close(cx, move |_, cx| {
             // Scheitert nur, wenn die Ansicht schon weg ist.
             editor
-                .update(cx, |this, cx| this.may_close(window, cx))
+                .update(cx, |this, cx| this.may_close(cx))
                 .unwrap_or(true)
         });
         this
@@ -193,10 +201,13 @@ impl EditorWindow {
     }
 
     /// Der einzige Weg für einen Schritt: Er kommt in den Verlauf und wird gespeichert.
-    pub(super) fn apply(&mut self, edits: Edits, cx: &mut Context<Self>) {
-        if self.history.push(edits) {
+    /// `false`, wenn sich nichts geändert hat.
+    pub(super) fn apply(&mut self, edits: Edits, cx: &mut Context<Self>) -> bool {
+        let changed = self.history.push(edits);
+        if changed {
             self.save_step(cx);
         }
+        changed
     }
 
     /// Zeigt und speichert den aktuellen Stand des Verlaufs.
@@ -231,13 +242,16 @@ impl EditorWindow {
             self.show(saved);
             if self.closing == Closing::Waiting {
                 // Erst während des Wartens begonnen. Das speichert noch einmal.
-                self.finish_drag(cx);
+                self.commit(cx);
             }
         }
         let model = self.model.read(cx);
         let pending = model.edits_pending(&self.id);
         let failed = model.edits_error(&self.id).is_some();
         let asked = model.edits_asked(&self.id);
+        if !pending && self.hidden_error != Some(asked) {
+            self.hidden_error = None;
+        }
         self.closing = match self.closing {
             Closing::Waiting if pending => Closing::Waiting,
             Closing::Waiting if failed => Closing::Warned(asked),
@@ -254,8 +268,8 @@ impl EditorWindow {
 
     /// Ob das Fenster jetzt zugehen darf. Sonst schließt es sich nach dem Speichern
     /// von selbst oder zeigt, warum es offen bleibt.
-    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.commit(window, cx);
+    fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        self.commit(cx);
         let model = self.model.read(cx);
         if model.entry(&self.id).is_none() {
             return true;
@@ -271,24 +285,35 @@ impl EditorWindow {
                 .update(cx, |model, cx| model.discard_edits(&id, cx));
             return true;
         } else {
+            // Ohne die Meldung bliebe das Fenster grundlos offen.
+            self.hidden_error = None;
             Closing::Warned(asked)
         };
         cx.notify();
         false
     }
 
-    /// Übernimmt ein laufendes Ziehen, vor dem Schließen und dem Beenden.
-    pub fn commit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(test)]
-        self.commits.push(self.model.read(cx).jobs().is_closed());
+    /// Übernimmt ein laufendes Ziehen oder Tippen, vor dem Schließen und dem Beenden.
+    pub fn commit(&mut self, cx: &mut Context<Self>) {
         self.finish_drag(cx);
+        self.finish_typing(cx);
+    }
+
+    /// Blendet die Meldung aus. Am ungespeicherten Stand ändert das nichts.
+    fn hide_error(&mut self, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        let asked = model.edits_asked(&self.id);
+        // Was gerade noch gespeichert wird, kann neu scheitern.
+        let pending = model.edits_pending(&self.id);
+        self.hidden_error = Some(if pending { asked - 1 } else { asked });
+        cx.notify();
     }
 
     fn close_window(&mut self, _: &CloseWindow, window: &mut Window, cx: &mut Context<Self>) {
         let (handle, editor) = (window.window_handle(), cx.entity());
         cx.defer(move |cx| {
             let closed = handle.update(cx, |_, window, cx| {
-                if editor.update(cx, |editor, cx| editor.may_close(window, cx)) {
+                if editor.update(cx, |editor, cx| editor.may_close(cx)) {
                     window.remove_window();
                 }
             });
@@ -299,26 +324,38 @@ impl EditorWindow {
     }
 
     /// Warum der letzte Stand nicht gespeichert ist, und was das Schließen aufhält.
-    fn notice(&self, cx: &App) -> Option<AnyElement> {
-        let theme = cx.theme();
+    fn notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.closing == Closing::Waiting {
             let waiting = strip()
                 .debug_selector(|| "closing".to_string())
-                .bg(theme.muted)
+                .bg(cx.theme().muted)
                 .child(strings::CLOSING_AFTER_SAVE);
             return Some(waiting.into_any_element());
+        }
+        if self.hidden_error.is_some() {
+            return None;
         }
         let error = self.model.read(cx).edits_error(&self.id)?.clone();
         let warned = matches!(self.closing, Closing::Warned(_));
         let failed = strip()
             .debug_selector(|| "edits-error".to_string())
-            .bg(theme.danger.opacity(0.12))
+            .bg(cx.theme().danger.opacity(0.12))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .child(error)
                     .children(warned.then_some(strings::CLOSE_DISCARDS)),
+            )
+            .child(
+                Button::new("hide-error")
+                    .debug_selector(|| "hide-error".to_string())
+                    .ghost()
+                    .xsmall()
+                    .label("✕")
+                    .accessibility_label(strings::HIDE_MESSAGE)
+                    .tooltip(strings::HIDE_MESSAGE)
+                    .on_click(cx.listener(|this, _, _, cx| this.hide_error(cx))),
             );
         Some(failed.into_any_element())
     }
@@ -371,7 +408,11 @@ fn close(window: &Window, cx: &mut App) {
 impl Render for EditorWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .key_context(CONTEXT)
+            .key_context(if self.typing.is_some() {
+                "Editor typing"
+            } else {
+                CONTEXT
+            })
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
                 this.change_view(View::zoom_in, cx);
@@ -388,6 +429,7 @@ impl Render for EditorWindow {
             .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
             .on_action(cx.listener(|this, _: &DeleteObject, _, cx| this.delete_object(cx)))
             .on_action(cx.listener(|this, _: &Cancel, _, cx| this.cancel(cx)))
+            .on_action(cx.listener(Self::text_key))
             .on_key_down(cx.listener(|this, event, _, cx| this.key_down(event, cx)))
             .on_modifiers_changed(
                 cx.listener(|this, event, _, cx| this.modifiers_changed(event, cx)),

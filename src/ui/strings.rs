@@ -72,6 +72,8 @@ pub const TEXT_SIZE: &str = "Schriftgröße";
 pub const EDITOR_LOADING: &str = "Wird geladen …";
 pub const CLOSING_AFTER_SAVE: &str = "Wird gespeichert … Danach schließt sich das Fenster.";
 pub const CLOSE_DISCARDS: &str = "Noch einmal schließen verwirft die letzte Änderung.";
+/// Nur die Meldung, der Stand bleibt ungespeichert.
+pub const HIDE_MESSAGE: &str = "Meldung ausblenden";
 
 pub const DRAG_TIMEOUT: &str =
     "Herausziehen fehlgeschlagen: Die Dateien waren nicht rechtzeitig bereit.";

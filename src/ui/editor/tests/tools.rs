@@ -18,7 +18,7 @@ fn arrow(from: (f64, f64), to: (f64, f64)) -> Object {
     }
 }
 
-fn text(x: f64, y: f64, text: &str) -> Object {
+pub(super) fn text(x: f64, y: f64, text: &str) -> Object {
     Object {
         shape: Shape::Text {
             at: at(x, y),
@@ -30,13 +30,13 @@ fn text(x: f64, y: f64, text: &str) -> Object {
 }
 
 /// Ein offener Editor mit „a“, 400 × 300 Pixel groß.
-struct Bench {
-    library: Library,
-    editor: Entity<EditorWindow>,
-    window: VisualTestContext,
+pub(super) struct Bench {
+    pub(super) library: Library,
+    pub(super) editor: Entity<EditorWindow>,
+    pub(super) window: VisualTestContext,
 }
 
-fn bench(start_with: Vec<Object>, cx: &mut TestAppContext) -> Bench {
+pub(super) fn bench(start_with: Vec<Object>, cx: &mut TestAppContext) -> Bench {
     let library = start(&[("a", 400, 300), ("b", 40, 30)], cx);
     if !start_with.is_empty() {
         save("a", objects(start_with), cx);
@@ -51,57 +51,57 @@ fn bench(start_with: Vec<Object>, cx: &mut TestAppContext) -> Bench {
     }
 }
 
-const LEFT: MouseButton = MouseButton::Left;
+pub(super) const LEFT: MouseButton = MouseButton::Left;
 
 impl Bench {
-    fn place(&mut self, (x, y): (f64, f64)) -> Point<Pixels> {
+    pub(super) fn place(&mut self, (x, y): (f64, f64)) -> Point<Pixels> {
         self.editor
             .read_with(&self.window, |editor, _| editor.view.to_window(at(x, y)))
     }
 
-    fn down(&mut self, place: (f64, f64)) {
+    pub(super) fn down(&mut self, place: (f64, f64)) {
         let place = self.place(place);
         self.window
             .simulate_mouse_down(place, LEFT, Modifiers::none());
     }
 
-    fn drag_to(&mut self, place: (f64, f64), modifiers: Modifiers) {
+    pub(super) fn drag_to(&mut self, place: (f64, f64), modifiers: Modifiers) {
         let place = self.place(place);
         self.window.simulate_mouse_move(place, LEFT, modifiers);
     }
 
-    fn up(&mut self, place: (f64, f64), modifiers: Modifiers) {
+    pub(super) fn up(&mut self, place: (f64, f64), modifiers: Modifiers) {
         let place = self.place(place);
         self.window.simulate_mouse_up(place, LEFT, modifiers);
     }
 
-    fn drag_with(&mut self, from: (f64, f64), to: (f64, f64), modifiers: Modifiers) {
+    pub(super) fn drag_with(&mut self, from: (f64, f64), to: (f64, f64), modifiers: Modifiers) {
         self.down(from);
         self.drag_to(((from.0 + to.0) / 2., (from.1 + to.1) / 2.), modifiers);
         self.drag_to(to, modifiers);
         self.up(to, modifiers);
     }
 
-    fn drag(&mut self, from: (f64, f64), to: (f64, f64)) {
+    pub(super) fn drag(&mut self, from: (f64, f64), to: (f64, f64)) {
         self.drag_with(from, to, Modifiers::none());
     }
 
-    fn click(&mut self, place: (f64, f64)) {
+    pub(super) fn click(&mut self, place: (f64, f64)) {
         self.down(place);
         self.up(place, Modifiers::none());
     }
 
-    fn press(&mut self, control: &'static str) {
+    pub(super) fn press(&mut self, control: &'static str) {
         let place = self.window.debug_bounds(control).expect(control).center();
         self.window.simulate_click(place, Modifiers::none());
     }
 
-    fn keys(&mut self, keys: &str) {
+    pub(super) fn keys(&mut self, keys: &str) {
         self.window.simulate_keystrokes(keys);
     }
 
     /// Wie eine gehaltene Taste: der erste Druck und `repeats` Wiederholungen.
-    fn hold(&mut self, key: &'static str, repeats: usize) {
+    pub(super) fn hold(&mut self, key: &'static str, repeats: usize) {
         for index in 0..=repeats {
             self.window.simulate_event(gpui::KeyDownEvent {
                 keystroke: gpui::Keystroke::parse(key).unwrap(),
@@ -112,33 +112,33 @@ impl Bench {
     }
 
     /// Die Objekte im Model, also das Gespeicherte.
-    fn saved(&mut self) -> Vec<Object> {
+    pub(super) fn saved(&mut self) -> Vec<Object> {
         let edits = entry("a", &mut self.window).edits;
         edits.unwrap_or_default().objects
     }
 
-    fn rect(&mut self, index: usize) -> Rect {
+    pub(super) fn rect(&mut self, index: usize) -> Rect {
         match self.saved()[index].shape {
             Shape::Rect { rect, .. } => rect,
             _ => panic!("kein Rechteck"),
         }
     }
 
-    fn state(&self) -> (Tool, Option<usize>) {
+    pub(super) fn state(&self) -> (Tool, Option<usize>) {
         self.editor
             .read_with(&self.window, |editor, _| (editor.tool, editor.selected))
     }
 
-    fn settings(&self) -> Settings {
+    pub(super) fn settings(&self) -> Settings {
         self.window.read(|cx| AppState::settings(cx).clone())
     }
 
-    fn marks(&mut self) -> usize {
+    pub(super) fn marks(&mut self) -> usize {
         self.editor
             .read_with(&self.window, |editor, cx| editor.marks(cx).len())
     }
 
-    fn error(&self) -> Option<SharedString> {
+    pub(super) fn error(&self) -> Option<SharedString> {
         self.editor.read_with(&self.window, |editor, cx| {
             editor.model.read(cx).edits_error(&editor.id).cloned()
         })
@@ -689,7 +689,7 @@ fn property_changes_the_selected_object_and_the_remembered_value(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn text_objects_can_be_changed_but_not_created(cx: &mut TestAppContext) {
+fn selected_text_changes_its_size_color_and_place(cx: &mut TestAppContext) {
     let mut bench = bench(vec![text(100., 100., "Text")], cx);
     bench.click((110., 115.));
     assert!(bench.window.debug_bounds("line-3").is_none());
@@ -709,16 +709,21 @@ fn text_objects_can_be_changed_but_not_created(cx: &mut TestAppContext) {
     assert_eq!(bench.settings().edit_line, 3.);
 
     bench.keys("escape");
-    for _ in 0..2 {
-        bench.press("tool-text");
-        bench.press("tool-crop");
-        bench.keys("t z");
-        assert_eq!(bench.state().0, Tool::Select);
-    }
+}
+
+/// Zuschneiden gibt es noch nicht.
+#[gpui::test]
+fn keys_and_buttons_choose_every_tool_but_crop(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.press("tool-crop");
+    bench.keys("z");
+    assert_eq!(bench.state().0, Tool::Select);
     bench.keys("p");
     assert_eq!(bench.state().0, Tool::Arrow);
-    bench.keys("t z");
+    bench.keys("z");
     assert_eq!(bench.state().0, Tool::Arrow);
+    bench.keys("t");
+    assert_eq!(bench.state().0, Tool::Text);
     bench.press("tool-rect");
     assert_eq!(bench.state().0, Tool::Rect);
     bench.keys("a");
@@ -791,22 +796,22 @@ fn state_adopted_from_disk_is_no_step(cx: &mut TestAppContext) {
 // ---- Die Fläche verschiebt sich unter der Maus
 
 impl Bench {
-    fn canvas(&mut self) -> Bounds<Pixels> {
+    pub(super) fn canvas(&mut self) -> Bounds<Pixels> {
         self.window.debug_bounds("canvas").unwrap()
     }
 
-    fn shown(&mut self) -> Vec<Object> {
+    pub(super) fn shown(&mut self) -> Vec<Object> {
         self.editor
             .read_with(&self.window, |editor, _| editor.shown_objects())
     }
 
     /// Ob es einen Schritt zum Zurücknehmen gibt.
-    fn has_steps(&mut self) -> bool {
+    pub(super) fn has_steps(&mut self) -> bool {
         self.editor
             .update(&mut self.window, |editor, _| editor.history.undo())
     }
 
-    fn grip(&mut self, wanted: Handle) -> Option<Point<Pixels>> {
+    pub(super) fn grip(&mut self, wanted: Handle) -> Option<Point<Pixels>> {
         self.editor.read_with(&self.window, |editor, _| {
             let object = editor.marked_object()?;
             let grips = grips(&object.shape, editor.factor, &editor.view);
@@ -931,7 +936,7 @@ fn scrolling_alone_counts_as_dragging(cx: &mut TestAppContext) {
 fn drawing_tool_clears_the_selection(cx: &mut TestAppContext) {
     let start = vec![frame(50., 50., 100., 60.)];
     let mut bench = bench(start.clone(), cx);
-    for tool in ["tool-rect", "tool-arrow"] {
+    for tool in ["tool-rect", "tool-arrow", "tool-text"] {
         bench.click((80., 50.));
         bench.press("tool-select");
         bench.keys("a");
@@ -941,7 +946,7 @@ fn drawing_tool_clears_the_selection(cx: &mut TestAppContext) {
         bench.keys("escape");
     }
     bench.click((80., 50.));
-    bench.keys("t z");
+    bench.keys("z");
     assert_eq!(bench.state().1, Some(0), "gesperrt ändert nichts");
     bench.keys("r");
     bench.press("color-blue");
@@ -1100,9 +1105,9 @@ fn drag_begun_while_waiting_to_close_is_kept(cx: &mut TestAppContext) {
     let window = bench.window.window_handle();
     let editor = bench.editor.clone();
     window
-        .update(cx, |_, window, cx| {
+        .update(cx, |_, _, cx| {
             editor.update(cx, |editor, cx| {
-                assert!(!editor.may_close(window, cx));
+                assert!(!editor.may_close(cx));
                 let modifiers = Modifiers::none();
                 editor.mouse_down(
                     &MouseDownEvent {

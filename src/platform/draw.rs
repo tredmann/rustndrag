@@ -68,24 +68,24 @@ pub fn text_size(text: &str, points: f64, factor: f64) -> (f64, f64) {
     Layout::new(text, points * factor).size()
 }
 
-// `caret` und `index_at` braucht erst die Texteingabe.
 /// Einfügemarke vor Byte `index`: linke obere Ecke relativ zu `at`, und ihre Höhe.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn caret(text: &str, points: f64, factor: f64, index: usize) -> (Point, f64) {
-    let layout = Layout::new(text, points * factor);
+    let font = system_font(points * factor);
     let index = text.floor_char_boundary(index);
     let row = text[..index].matches('\n').count();
-    let (start, line) = &layout.lines[row];
-    let units = text[*start..index].encode_utf16().count();
+    // Nur diese Zeile, sonst dauerte eine Auswahl über viele Zeilen zu lange.
+    let start = text[..index].rfind('\n').map_or(0, |at| at + 1);
+    let content = text[start..].split('\n').next().unwrap_or_default();
+    let units = text[start..index].encode_utf16().count();
+    let height = line_height(&font);
     let at = Point {
-        x: line.get_string_offset_for_string_index(units as isize),
-        y: row as f64 * layout.line_height,
+        x: set_line(content, &font).get_string_offset_for_string_index(units as isize),
+        y: row as f64 * height,
     };
-    (at, layout.line_height)
+    (at, height)
 }
 
 /// Byte-Index zur Stelle relativ zu `at`, immer an einer Zeichengrenze.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn index_at(text: &str, points: f64, factor: f64, at: Point) -> usize {
     let layout = Layout::new(text, points * factor);
     // Der Zuschlag fängt Rundung ab: `caret` liefert genau die Oberkante der Zeile.
@@ -380,7 +380,7 @@ impl Layout {
         Layout {
             lines,
             ascent: font.ascent(),
-            line_height: font.ascent() + font.descent() + font.leading(),
+            line_height: line_height(&font),
         }
     }
 
@@ -398,6 +398,10 @@ impl Layout {
     fn baseline(&self, row: usize) -> f64 {
         row as f64 * self.line_height + self.ascent
     }
+}
+
+fn line_height(font: &CTFont) -> f64 {
+    font.ascent() + font.descent() + font.leading()
 }
 
 fn system_font(size: f64) -> CTFont {

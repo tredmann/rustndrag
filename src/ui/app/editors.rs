@@ -167,8 +167,8 @@ impl AppState {
             })
             .collect();
         for (handle, view) in open {
-            let committed = handle.update(cx, |_, window, cx| {
-                view.update(cx, |view, cx| view.commit(window, cx))
+            let committed = handle.update(cx, |_, _, cx| {
+                view.update(cx, |view, cx| view.commit(cx));
             });
             if let Err(err) = committed {
                 eprintln!("Editor-Fenster nicht erreichbar: {err:#}");
