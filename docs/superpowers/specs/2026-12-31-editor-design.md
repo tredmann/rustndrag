@@ -76,7 +76,10 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - Griffe gehen vor Objekten und haben ebenfalls 6 Punkte Spielraum [E].
 - Wird ein Rechteck mit der Maus gezeichnet, verschoben oder in der Größe geändert, rastet es so ein, dass seine Linie ganze Bildpixel bedeckt. Dasselbe gilt beim Ändern der Linienstärke. Sonst wären ungerade Linien unscharf. Pfeile rasten nicht ein [E].
 - Ein Ziehen endet auch, wenn die Maus außerhalb des Fensters losgelassen wird. Schließen und Beenden übernehmen es, andere Tasten als Esc und ⇧ wirken so lange nicht auf die Objekte [E].
-- Ein anderes Werkzeug lässt die Markierung stehen, damit Esc sie erst danach aufhebt [E].
+- Zeichnende Werkzeuge, auch Zuschneiden und Text, heben die Markierung auf. Sonst träfe eine neue Farbe noch das vorige Objekt. „Auswahl“ lässt sie stehen [E].
+- Als Ziehen zählen nur Bewegungen der Maus und absichtliches Scrollen oder Zoomen. Verschiebt sich die Bildfläche von selbst, etwa durch eine neue Fenstergröße, bewegt sich kein Objekt [E].
+- Kleine Objekte bleiben mit der Maus verschiebbar: Seiten unter 36 Punkten haben keinen mittleren Griff. Sind beide Seiten kürzer als 32 Punkte, rücken die Eckgriffe nach außen, ebenso die Griffe eines so kurzen Pfeils [E].
+- Ein Pfeil wird nie kürzer als ein Bildpixel. Zieht man ein Ende genau auf das andere, bleibt die letzte sichtbare Form [E].
 - Bei überlappenden Objekten trifft der Klick das oberste, neuere liegen oben. Ein Rechteck wird nur an seiner Linie getroffen, mit 6 Punkten Spielraum, damit Objekte darin erreichbar bleiben [E].
 - Das Rechteck hat acht Griffe, der Pfeil je einen an Anfang und Spitze. Text hat keine Griffe, seine Größe ändert die Schriftgröße [E].
 - Löschtaste entfernt das markierte Objekt, Pfeiltasten verschieben es um 1 Pixel, mit ⇧ um 10. Esc bricht ein laufendes Ziehen ab, wechselt sonst zurück zur „Auswahl“ und hebt danach die Markierung auf [E].
@@ -97,7 +100,7 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - **Schriftgröße:** 12, 16, 20, 28, 40 oder 64 Punkte, Start 20 [E].
 - Punkte beziehen sich auf den Retina-Faktor der Aufnahme: 3 Punkte sind bei Faktor 2 im Bild 6 Pixel breit. So wirken Linien auf jedem Monitor gleich stark [E].
 - Ist ein Objekt markiert, ändert die Auswahl dieses Objekt. Die zuletzt benutzten Werte bleiben für das nächste Mal erhalten, auch nach einem Neustart [V].
-- Bei einem markierten Text zeigt die Leiste die Schriftgröße, sonst die Linie [E].
+- Bei einem markierten Text zeigt die Leiste die Schriftgröße, sonst die Linie. Ihre Höhe bleibt dabei gleich [E].
 
 **Zuschneiden**
 
@@ -135,7 +138,8 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - Gespeichert wird nach jedem abgeschlossenen Schritt im Hintergrund, geschrieben wird erst neben die Datei und dann umbenannt. Eine Texteingabe wird spätestens beim Schließen oder Beenden übernommen [E].
 - Eine Änderung, die erst während des Beendens kommt, wird nicht mehr angenommen. Die App bleibt dann offen, der Grund steht im Editor, und die Aufnahme wird bis zum nächsten gelungenen Speichern nicht ausgegeben [E].
 - Beenden wartet auf offenes Speichern wie bisher. Scheitert das Speichern, steht der Grund im Editor. Das erste Schließen lässt ihn dann offen, das zweite schließt ihn und verwirft den ungespeicherten Stand [E].
-  - Schließen wartet auf offenes Speichern und sagt das im Fenster, damit es nicht hängengeblieben wirkt [E].
+  - Schließen wartet auf offenes Speichern und sagt das im Fenster, damit es nicht hängengeblieben wirkt [E]. Ein Ziehen, das erst währenddessen beginnt, wird noch übernommen und gespeichert [E].
+  - Diese Hinweise liegen über dem oberen Rand des Bildes, damit es sich nicht unter der Maus verschiebt [E].
   - Nach dem Verwerfen gilt überall wieder der zuletzt gespeicherte Stand. Ändert sich nach dem ersten Schließen noch etwas an der Bearbeitung, zählt das nächste Schließen wieder als erstes [E].
 - Ist beim Beenden eine Änderung nicht gespeichert, auch von einem früheren Versuch, bleibt die App einmal offen und nennt Aufnahme und Grund. Noch einmal beenden verwirft die Änderung; ändert sich vorher etwas an einer Bearbeitung, kommt der Hinweis erneut [E].
 - **Änderungen über die Vorschau-App:** Die Schnellvorschau zeigt bei bearbeiteten Aufnahmen `edited.png`, sonst wie bisher das Original.

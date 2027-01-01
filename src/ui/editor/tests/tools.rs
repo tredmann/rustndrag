@@ -4,6 +4,8 @@
 use std::slice;
 
 use super::*;
+use crate::edit::Handle;
+use crate::ui::editor::tools::grips;
 
 fn arrow(from: (f64, f64), to: (f64, f64)) -> Object {
     Object {
@@ -568,8 +570,10 @@ fn escape_ends_drag_then_tool_then_selection(cx: &mut TestAppContext) {
     bench.drag_to((260., 260.), Modifiers::none());
     bench.up((260., 260.), Modifiers::none());
     assert_eq!(bench.saved(), start);
-    assert_eq!(bench.state(), (Tool::Rect, Some(0)));
+    assert_eq!(bench.state(), (Tool::Rect, None));
     bench.keys("escape");
+    assert_eq!(bench.state(), (Tool::Select, None));
+    bench.click((80., 50.));
     assert_eq!(bench.state(), (Tool::Select, Some(0)));
     bench.keys("escape");
     assert_eq!(bench.state(), (Tool::Select, None));
@@ -782,4 +786,368 @@ fn state_adopted_from_disk_is_no_step(cx: &mut TestAppContext) {
     bench.click((100., 50.));
     bench.keys("right cmd-z cmd-z");
     assert_eq!(entry("a", cx).edits, Some(adopted));
+}
+
+// ---- Die Fläche verschiebt sich unter der Maus
+
+impl Bench {
+    fn canvas(&mut self) -> Bounds<Pixels> {
+        self.window.debug_bounds("canvas").unwrap()
+    }
+
+    fn shown(&mut self) -> Vec<Object> {
+        self.editor
+            .read_with(&self.window, |editor, _| editor.shown_objects())
+    }
+
+    /// Ob es einen Schritt zum Zurücknehmen gibt.
+    fn has_steps(&mut self) -> bool {
+        self.editor
+            .update(&mut self.window, |editor, _| editor.history.undo())
+    }
+
+    fn grip(&mut self, wanted: Handle) -> Option<Point<Pixels>> {
+        self.editor.read_with(&self.window, |editor, _| {
+            let object = editor.marked_object()?;
+            let grips = grips(&object.shape, editor.factor, &editor.view);
+            let grip = grips.into_iter().find(|grip| grip.handle == wanted);
+            grip.map(|grip| grip.shown)
+        })
+    }
+}
+
+#[gpui::test]
+fn error_appearing_under_a_still_mouse_moves_nothing(cx: &mut TestAppContext) {
+    let start = vec![frame(50., 50., 100., 60.)];
+    let mut bench = bench(start.clone(), cx);
+    let (canvas, place) = (bench.canvas(), bench.place((80., 50.)));
+    let none = Modifiers::none();
+    bench.window.simulate_mouse_down(place, LEFT, none);
+    fail_to_save("a", cx);
+    assert!(bench.window.debug_bounds("edits-error").is_some());
+    assert_eq!(bench.canvas(), canvas);
+    bench.window.simulate_mouse_up(place, LEFT, none);
+    assert_eq!(bench.shown(), start);
+    assert_eq!(bench.state().1, Some(0));
+    assert!(!bench.has_steps());
+}
+
+#[gpui::test]
+fn error_disappearing_under_a_still_mouse_draws_nothing(cx: &mut TestAppContext) {
+    let start = vec![frame(50., 50., 100., 60.)];
+    let mut bench = bench(start.clone(), cx);
+    fail_to_save("a", cx);
+    bench.keys("r");
+    let (canvas, place) = (bench.canvas(), bench.place((200., 200.)));
+    let none = Modifiers::none();
+    bench.window.simulate_mouse_down(place, LEFT, none);
+    save("a", objects(start.clone()), cx);
+    cx.run_until_parked();
+    assert!(bench.window.debug_bounds("edits-error").is_none());
+    assert_eq!(bench.canvas(), canvas);
+    bench.window.simulate_mouse_up(place, LEFT, none);
+    assert_eq!(bench.saved(), start);
+    assert_eq!(bench.state(), (Tool::Rect, None));
+}
+
+/// Was der Hinweis verdeckt, soll kein Klick treffen.
+#[gpui::test]
+fn click_on_the_error_does_not_reach_the_image(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![frame(50., 50., 100., 60.)], cx);
+    bench.click((80., 50.));
+    fail_to_save("a", cx);
+    let strip = bench.window.debug_bounds("edits-error").unwrap().center();
+    bench.window.simulate_click(strip, Modifiers::none());
+    assert_eq!(bench.state().1, Some(0), "sonst wäre nichts mehr markiert");
+}
+
+/// 640 Punkte sind die kleinste erlaubte Breite.
+#[gpui::test]
+fn toolbar_keeps_its_height_at_every_width(cx: &mut TestAppContext) {
+    let start = vec![text(200., 150., "Text"), frame(50., 50., 100., 60.)];
+    let mut bench = bench(start.clone(), cx);
+    for width in [640., 700., 1100.] {
+        bench.window.simulate_resize(size(px(width), px(420.)));
+        bench.click((350., 20.));
+        let right = px(width - 12.);
+        let canvas = bench.canvas();
+        assert!(bench.window.debug_bounds("line-12").unwrap().right() <= right);
+        bench.click((210., 165.));
+        assert_eq!(bench.state().1, Some(0));
+        assert_eq!(bench.canvas(), canvas, "{width}");
+        assert!(bench.window.debug_bounds("size-64").unwrap().right() <= right);
+        bench.click((80., 50.));
+        assert_eq!(bench.canvas(), canvas, "{width}");
+    }
+    assert!(!bench.has_steps());
+    assert_eq!(bench.saved(), start);
+}
+
+#[gpui::test]
+fn resizing_the_window_during_a_drag_is_harmless(cx: &mut TestAppContext) {
+    let start = vec![frame(50., 50., 100., 60.)];
+    let mut bench = bench(start.clone(), cx);
+    let place = bench.place((80., 50.));
+    let none = Modifiers::none();
+    bench.window.simulate_mouse_down(place, LEFT, none);
+    bench.window.simulate_resize(size(px(700.), px(500.)));
+    bench.window.simulate_mouse_up(place, LEFT, none);
+    assert!(!bench.has_steps());
+    assert_eq!(bench.saved(), start);
+
+    let place = bench.place((80., 50.));
+    bench.window.simulate_mouse_down(place, LEFT, none);
+    let place = place + point(px(10.), px(5.));
+    bench.window.simulate_mouse_move(place, LEFT, none);
+    bench.window.simulate_resize(size(px(1000.), px(700.)));
+    bench.window.simulate_mouse_move(place, LEFT, none);
+    assert_eq!(bench.shown(), [frame(70., 60., 100., 60.)]);
+    let place = place + point(px(5.), px(0.));
+    bench.window.simulate_mouse_up(place, LEFT, none);
+    assert_eq!(bench.saved(), [frame(80., 60., 100., 60.)]);
+}
+
+/// Scrollen mit gedrückter Taste ist Absicht und zählt als Ziehen.
+#[gpui::test]
+fn scrolling_alone_counts_as_dragging(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.keys("cmd-+ cmd-+ cmd-+ cmd-+ r");
+    bench.down((200., 150.));
+    let place = bench.place((200., 150.));
+    bench.window.simulate_event(ScrollEvent {
+        position: place,
+        delta: ScrollDelta::Pixels(point(px(-40.), px(-20.))),
+        ..Default::default()
+    });
+    bench
+        .window
+        .simulate_mouse_up(place, LEFT, Modifiers::none());
+    assert_eq!(bench.rect(0), area_of(200., 150., 10., 5.));
+}
+
+// ---- Auswahl und kleine Objekte
+
+#[gpui::test]
+fn drawing_tool_clears_the_selection(cx: &mut TestAppContext) {
+    let start = vec![frame(50., 50., 100., 60.)];
+    let mut bench = bench(start.clone(), cx);
+    for tool in ["tool-rect", "tool-arrow"] {
+        bench.click((80., 50.));
+        bench.press("tool-select");
+        bench.keys("a");
+        assert_eq!(bench.state(), (Tool::Select, Some(0)));
+        bench.press(tool);
+        assert_eq!(bench.state().1, None);
+        bench.keys("escape");
+    }
+    bench.click((80., 50.));
+    bench.keys("t z");
+    assert_eq!(bench.state().1, Some(0), "gesperrt ändert nichts");
+    bench.keys("r");
+    bench.press("color-blue");
+    bench.drag((200., 200.), (250., 250.));
+    let saved = bench.saved();
+    assert_eq!(saved[0], start[0]);
+    assert_eq!(saved[1].color, Color::Blue);
+}
+
+/// Wie viele Fensterpunkte der Linie kein Griff verdeckt, und wie lang sie ist.
+fn free_line(shape: &Shape, view: &View) -> (f64, f64) {
+    let corners = match shape {
+        Shape::Rect { rect: r, .. } => vec![
+            at(r.x, r.y),
+            at(r.x + r.w, r.y),
+            at(r.x + r.w, r.y + r.h),
+            at(r.x, r.y + r.h),
+            at(r.x, r.y),
+        ],
+        Shape::Arrow { from, to, .. } => vec![*from, *to],
+        Shape::Text { .. } => panic!("hat keine Griffe"),
+    };
+    let grips = grips(shape, 2., view);
+    let (mut free, mut length) = (0., 0.);
+    for side in corners.windows(2) {
+        let way = view.to_window(side[1]) - view.to_window(side[0]);
+        let part_length = way.magnitude() / 100.;
+        for step in 0..100 {
+            let part = (f64::from(step) + 0.5) / 100.;
+            let place = view.to_window(at(
+                side[0].x + (side[1].x - side[0].x) * part,
+                side[0].y + (side[1].y - side[0].y) * part,
+            ));
+            let covered = grips.iter().any(|grip| {
+                let away = grip.shown - place;
+                away.x.abs() <= px(6.) && away.y.abs() <= px(6.)
+            });
+            length += part_length;
+            if !covered {
+                free += part_length;
+            }
+        }
+    }
+    (free, length)
+}
+
+#[test]
+fn handles_leave_the_line_reachable_at_every_size() {
+    let mut view = view(pixel_rect(0, 0, 400, 300), 2.);
+    for zoom in [0.25, 1., 8.] {
+        while view.zoom() > zoom {
+            view.zoom_out();
+        }
+        while view.zoom() < zoom {
+            view.zoom_in();
+        }
+        let sizes = [0., 1., 3., 8., 15., 31., 33., 47., 60., 79., 90., 150.];
+        // Kleines ist ganz frei, sonst bleiben wenigstens 12 Punkte.
+        let enough = |shape: Shape| {
+            let (free, length) = free_line(&shape, &view);
+            assert!(
+                free >= length.min(12.) - 0.01,
+                "{shape:?} bei {zoom}: {free}"
+            );
+        };
+        for w in sizes {
+            for h in sizes {
+                for line in [1., 12.] {
+                    let rect = area_of(100., 100., w, h);
+                    enough(Shape::Rect { rect, line });
+                    let (from, to) = (at(200., 100.), at(200. - w, 100. + h));
+                    enough(Shape::Arrow { from, to, line });
+                }
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn small_objects_can_be_moved_and_resized(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    for zoom in ["cmd-- cmd--", "cmd-0", "cmd-+ cmd-+ cmd-+"] {
+        bench.keys(zoom);
+        for (w, h) in [(2., 2.), (8., 8.), (20., 12.), (40., 4.), (4., 60.)] {
+            let start = frame(150., 120., w, h);
+            save("a", objects(vec![start.clone()]), cx);
+            cx.run_until_parked();
+            bench.keys("escape escape");
+            let line = if w < h {
+                (150., 120. + h / 4.)
+            } else {
+                (150. + w / 4., 120.)
+            };
+            bench.click(line);
+            bench.drag(line, (line.0 + 20., line.1 + 14.));
+            assert_eq!(bench.saved(), [frame(170., 134., w, h)], "{zoom}");
+
+            let corner = bench.grip(Handle::BottomRight).unwrap();
+            let none = Modifiers::none();
+            let way = bench.place((30., 26.)) - bench.place((0., 0.));
+            bench.window.simulate_mouse_down(corner, LEFT, none);
+            bench.window.simulate_mouse_up(corner + way, LEFT, none);
+            let resized = frame(170., 134., w + 30., h + 26.);
+            assert_eq!(bench.saved(), [resized], "{zoom}");
+        }
+        for to in [(152., 120.), (150., 130.), (140., 111.)] {
+            save("a", objects(vec![arrow((150., 120.), to)]), cx);
+            cx.run_until_parked();
+            bench.keys("escape escape");
+            let middle = ((150. + to.0) / 2., (120. + to.1) / 2.);
+            bench.click(middle);
+            bench.drag(middle, (middle.0 + 20., middle.1 + 14.));
+            let moved = arrow((170., 134.), (to.0 + 20., to.1 + 14.));
+            let by = edit::shift(&moved, &bench.saved()[0]).expect("verformt");
+            assert!(by.x.hypot(by.y) < 0.01, "{zoom}: {by:?}");
+
+            let tip = bench.grip(Handle::To).unwrap();
+            let none = Modifiers::none();
+            let way = bench.place((30., 26.)) - bench.place((0., 0.));
+            bench.window.simulate_mouse_down(tip, LEFT, none);
+            bench.window.simulate_mouse_up(tip + way, LEFT, none);
+            let Shape::Arrow { from, to: end, .. } = bench.saved()[0].shape else {
+                panic!("kein Pfeil");
+            };
+            assert_near(from, (170., 134.));
+            assert_near(end, (to.0 + 50., to.1 + 40.));
+        }
+    }
+}
+
+#[gpui::test]
+fn arrow_never_loses_its_length(cx: &mut TestAppContext) {
+    let start = arrow((50., 50.), (150., 50.));
+    let mut bench = bench(vec![start.clone()], cx);
+    bench.click((100., 50.));
+    bench.down((150., 50.));
+    bench.up((50., 50.), Modifiers::none());
+    assert_eq!(bench.saved(), slice::from_ref(&start), "keine Änderung");
+    assert!(!bench.has_steps());
+
+    bench.down((50., 50.));
+    bench.drag_to((110., 50.), Modifiers::none());
+    bench.up((150., 50.), Modifiers::none());
+    assert_eq!(bench.saved(), [arrow((110., 50.), (150., 50.))]);
+}
+
+// ---- Schließen und Tastatur
+
+#[gpui::test]
+fn drag_begun_while_waiting_to_close_is_kept(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.keys("r");
+    let (from, to) = (bench.place((100., 100.)), bench.place((150., 150.)));
+    save("a", objects(vec![frame(10., 10., 50., 50.)]), cx);
+    // Ohne zu warten, sonst wäre das Speichern schon fertig.
+    let window = bench.window.window_handle();
+    let editor = bench.editor.clone();
+    window
+        .update(cx, |_, window, cx| {
+            editor.update(cx, |editor, cx| {
+                assert!(!editor.may_close(window, cx));
+                let modifiers = Modifiers::none();
+                editor.mouse_down(
+                    &MouseDownEvent {
+                        position: from,
+                        modifiers,
+                        button: LEFT,
+                        click_count: 1,
+                        first_mouse: false,
+                    },
+                    cx,
+                );
+                editor.mouse_moved(
+                    &gpui::MouseMoveEvent {
+                        position: to,
+                        modifiers,
+                        pressed_button: Some(LEFT),
+                    },
+                    cx,
+                );
+                assert!(editor.drag.is_some());
+            })
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 0);
+    let expected = [frame(10., 10., 50., 50.), frame(100., 100., 50., 50.)];
+    assert_eq!(bench.saved(), expected);
+    let on_disk = bench.library.store.load().unwrap().entries;
+    let on_disk = on_disk.into_iter().find(|e| e.meta.name == "a").unwrap();
+    assert_eq!(on_disk.edits.unwrap().objects, expected);
+}
+
+#[gpui::test]
+fn keys_still_work_when_the_focused_button_is_gone(cx: &mut TestAppContext) {
+    let start = vec![text(100., 100., "Text")];
+    let mut bench = bench(start.clone(), cx);
+    bench.click((110., 115.));
+    // Rückwärts kommt zuerst der letzte Knopf, die größte Schrift.
+    bench.keys("shift-tab enter");
+    bench.window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    assert_eq!(bench.settings().edit_text_size, 64.);
+    bench.keys("backspace");
+    assert_eq!(bench.saved(), []);
+    bench.keys("cmd-z cmd-z");
+    assert_eq!(bench.saved(), start);
 }

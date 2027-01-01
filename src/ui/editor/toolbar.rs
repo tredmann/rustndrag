@@ -42,7 +42,8 @@ impl EditorWindow {
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
+                    // Immer gleich hoch, sonst verschöbe sich das Bild beim Auswählen.
+                    .h_6()
                     .items_center()
                     .gap_3()
                     .child(strings::COLOR)
@@ -83,6 +84,7 @@ impl EditorWindow {
                 .ghost()
                 .small()
                 .compact()
+                .px_0p5()
                 .toggled(chosen)
                 .accessibility_label(name)
                 .tooltip(strings::color_hint(color))

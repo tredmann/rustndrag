@@ -80,7 +80,7 @@ pub struct EditorWindow {
     /// Ob beim jeweiligen `commit` schon keine Aufträge mehr angenommen wurden.
     #[cfg(test)]
     commits: Vec<bool>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl EditorWindow {
@@ -98,6 +98,8 @@ impl EditorWindow {
             }),
             // Farbe und Linie gelten für alle Editoren.
             cx.observe_global::<AppState>(|_, cx| cx.notify()),
+            // Der Knopf mit dem Fokus kann verschwinden, die Tasten sollen bleiben.
+            cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx)),
             cx.on_release(|this, cx| {
                 let original = this.original().into_iter().flat_map(Original::images);
                 let layers = this.layers.sprites().map(|(_, image)| image);
@@ -215,7 +217,6 @@ impl EditorWindow {
         let name = SharedString::from(entry.meta.name.clone());
         let pending = model.edits_pending(&self.id);
         let failed = model.edits_error(&self.id).is_some();
-        let asked = model.edits_asked(&self.id);
         // Sonst ist der gezeigte Stand neuer als der gespeicherte.
         let saved = (!pending && !failed).then(|| entry.edits.clone().unwrap_or_default());
         if name != self.name {
@@ -228,7 +229,15 @@ impl EditorWindow {
                 self.history.replace(saved.clone());
             }
             self.show(saved);
+            if self.closing == Closing::Waiting {
+                // Erst während des Wartens begonnen. Das speichert noch einmal.
+                self.finish_drag(cx);
+            }
         }
+        let model = self.model.read(cx);
+        let pending = model.edits_pending(&self.id);
+        let failed = model.edits_error(&self.id).is_some();
+        let asked = model.edits_asked(&self.id);
         self.closing = match self.closing {
             Closing::Waiting if pending => Closing::Waiting,
             Closing::Waiting if failed => Closing::Warned(asked),
@@ -287,14 +296,6 @@ impl EditorWindow {
                 eprintln!("Editor-Fenster nicht erreichbar: {err:#}");
             }
         });
-    }
-
-    fn change_view(&mut self, change: impl FnOnce(&mut View), cx: &mut Context<Self>) {
-        if self.original().is_some() {
-            change(&mut self.view);
-            self.follow_mouse(cx);
-            cx.notify();
-        }
     }
 
     /// Warum der letzte Stand nicht gespeichert ist, und was das Schließen aufhält.
@@ -397,7 +398,23 @@ impl Render for EditorWindow {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.toolbar(cx))
-            .children(self.notice(cx))
-            .child(div().flex_1().min_h_0().child(self.content(cx)))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.content(cx))
+                    .children(self.notice(cx).map(|notice| {
+                        // Über dem Bild, damit es sich nicht unter der Maus verschiebt.
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .w_full()
+                            .occlude()
+                            .bg(cx.theme().background)
+                            .child(notice)
+                    })),
+            )
     }
 }

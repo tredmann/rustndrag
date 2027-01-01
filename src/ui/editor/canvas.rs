@@ -14,6 +14,7 @@ use image::imageops::crop_imm;
 use image::{Frame, RgbaImage};
 
 use super::EditorWindow;
+use super::tools::grips;
 use crate::edit::{self, Object, PixelRect, Rect, Shape};
 use crate::platform::draw::{self, MAX_TEXTURE};
 use crate::ui::thumb_cache::to_render;
@@ -507,9 +508,9 @@ impl EditorWindow {
             }
         };
         let frame = frame.map(|frame| outline(frame, accent, BorderStyle::Solid));
-        let handles = edit::handles(shape).into_iter().map(|(_, center)| {
-            let center = self.view.to_window(center);
-            let bounds = Bounds::centered_at(center, size(HANDLE, HANDLE));
+        let grips = grips(shape, self.factor, &self.view);
+        let handles = grips.into_iter().map(|grip| {
+            let bounds = Bounds::centered_at(grip.shown, size(HANDLE, HANDLE));
             quad(bounds, px(1.), white(), px(1.), accent, BorderStyle::Solid)
         });
         frame.into_iter().chain(handles).collect()

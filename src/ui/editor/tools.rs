@@ -2,9 +2,10 @@
 
 use gpui::{
     Action, App, Context, KeyBinding, KeyDownEvent, ModifiersChangedEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, actions, px,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, actions, point, px,
 };
 
+use super::canvas::View;
 use super::{CONTEXT, EditorWindow};
 use crate::edit::{self, Color, Handle, Object, Rect, Shape};
 use crate::platform::draw;
@@ -14,6 +15,11 @@ use crate::ui::app::AppState;
 const DRAG_START: f64 = 3.;
 /// Fensterpunkte, die man neben Linie oder Griff treffen darf.
 const SLACK: f64 = 6.;
+/// Kürzere Seiten haben keinen Griff in der Mitte, in Fensterpunkten.
+const ROOM_FOR_MIDDLE: f64 = 36.;
+/// Sind alle Seiten kürzer, rücken die Griffe nach außen, in Fensterpunkten. Sonst
+/// wäre von der Linie nichts mehr zum Verschieben frei.
+const ROOM_FOR_ENDS: f64 = 32.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tool {
@@ -70,8 +76,13 @@ pub(super) struct Drag {
     handle: Option<Handle>,
     /// Das Objekt vor dem Ziehen.
     object: Object,
-    /// Wo die Maus gedrückt wurde, in Bildpixeln. Scrollen ändert daran nichts.
+    /// Wo die Maus gedrückt wurde, in Bildpixeln.
     from: edit::Point,
+    /// Wohin sie seither gezogen hat. Nur die Maus selbst, Scrollen und Zoomen
+    /// zählen. Verschiebt sich die Fläche unter ihr, ist das kein Ziehen.
+    to: edit::Point,
+    /// Derselbe Weg in Fensterpunkten.
+    way: edit::Point,
     /// Vom Mauszeiger zur Mitte des Griffs, in Bildpixeln.
     grip: edit::Point,
     /// Wo die Maus zuletzt war, im Fenster.
@@ -83,8 +94,24 @@ pub(super) struct Drag {
 }
 
 impl Drag {
-    /// Das Objekt, wenn die Maus am Bildpunkt `to` steht.
-    fn object_at(&self, to: edit::Point, factor: f64) -> Object {
+    /// Ein Stück Weg, `points_per_pixel` Fensterpunkte je Bildpixel.
+    fn advance(&mut self, x: f64, y: f64, points_per_pixel: f64) {
+        self.way.x += x;
+        self.way.y += y;
+        self.to.x += x / points_per_pixel;
+        self.to.y += y / points_per_pixel;
+    }
+
+    fn mouse_at(&mut self, at: Point<Pixels>, constrain: bool, view: &View) {
+        let by = |to: Pixels, from: Pixels| f64::from(to) - f64::from(from);
+        let (x, y) = (by(at.x, self.at.x), by(at.y, self.at.y));
+        self.advance(x, y, 1. / view.image_pixels(1.));
+        self.at = at;
+        self.constrain = constrain;
+    }
+
+    fn result(&self, factor: f64) -> Object {
+        let to = self.to;
         let shape = edit::sharpened(&self.object.shape, factor);
         let shape = match (self.handle, &shape) {
             (None, Shape::Rect { .. }) => {
@@ -115,6 +142,10 @@ impl Drag {
 impl EditorWindow {
     pub(super) fn use_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
         if tool.is_ready() && self.drag.is_none() {
+            if tool != Tool::Select {
+                // Sonst träfe eine neue Farbe noch das vorige Objekt.
+                self.selected = None;
+            }
             self.tool = tool;
             cx.notify();
         }
@@ -161,6 +192,8 @@ impl EditorWindow {
             handle: None,
             object: self.new_object(from, cx),
             from,
+            to: from,
+            way: edit::Point { x: 0., y: 0. },
             grip: edit::Point { x: 0., y: 0. },
             at: event.position,
             constrain: event.modifiers.shift,
@@ -220,16 +253,16 @@ impl EditorWindow {
     /// Der nächste Griff des markierten Objekts unter der Maus, mit seiner Mitte.
     fn handle_at(&self, at: Point<Pixels>) -> Option<(Handle, edit::Point)> {
         let object = self.selected_object()?;
-        let away = |center: edit::Point| {
-            let center = self.view.to_window(center);
-            (center.x - at.x).abs().max((center.y - at.y).abs())
+        let away = |shown: Point<Pixels>| {
+            let (x, y) = (shown.x - at.x, shown.y - at.y);
+            f64::from(x.abs().max(y.abs()))
         };
-        edit::handles(&object.shape)
+        grips(&object.shape, self.factor, &self.view)
             .into_iter()
-            .map(|(handle, center)| (away(center), handle, center))
-            .filter(|(away, ..)| *away <= px(SLACK as f32))
-            .min_by(|(a, ..), (b, ..)| f32::from(*a).total_cmp(&f32::from(*b)))
-            .map(|(_, handle, center)| (handle, center))
+            .map(|grip| (away(grip.shown), grip))
+            .filter(|(away, _)| *away <= SLACK)
+            .min_by(|(a, _), (b, _)| a.total_cmp(b))
+            .map(|(_, grip)| (grip.handle, grip.center))
     }
 
     fn object_at(&self, at: edit::Point) -> Option<usize> {
@@ -251,9 +284,8 @@ impl EditorWindow {
             // Das Loslassen ist nie angekommen.
             return self.finish_drag(cx);
         }
-        drag.at = event.position;
-        drag.constrain = event.modifiers.shift;
-        self.follow_mouse(cx);
+        drag.mouse_at(event.position, event.modifiers.shift, &self.view);
+        self.update_drag(cx);
     }
 
     pub(super) fn mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
@@ -261,9 +293,8 @@ impl EditorWindow {
             return;
         }
         if let Some(drag) = &mut self.drag {
-            drag.at = event.position;
-            drag.constrain = event.modifiers.shift;
-            self.follow_mouse(cx);
+            drag.mouse_at(event.position, event.modifiers.shift, &self.view);
+            self.update_drag(cx);
             self.finish_drag(cx);
         }
     }
@@ -275,27 +306,47 @@ impl EditorWindow {
     ) {
         if let Some(drag) = &mut self.drag {
             drag.constrain = event.modifiers.shift;
-            self.follow_mouse(cx);
+            self.update_drag(cx);
         }
     }
 
-    /// Bringt das laufende Ziehen auf den Stand von Maus und Ansicht.
-    pub(super) fn follow_mouse(&mut self, cx: &mut Context<Self>) {
+    /// Scrollen und Zoomen ziehen mit, wenn die Maus dabei gedrückt ist.
+    pub(super) fn change_view(&mut self, change: impl FnOnce(&mut View), cx: &mut Context<Self>) {
+        if self.original().is_none() {
+            return;
+        }
+        let under_mouse = |this: &Self| Some(this.view.to_image(this.drag.as_ref()?.at));
+        let before = under_mouse(self);
+        change(&mut self.view);
+        let after = under_mouse(self);
+        if let (Some(drag), Some(before), Some(after)) = (&mut self.drag, before, after) {
+            let scale = 1. / self.view.image_pixels(1.);
+            let (x, y) = (after.x - before.x, after.y - before.y);
+            drag.advance(x * scale, y * scale, scale);
+            self.update_drag(cx);
+        }
+        cx.notify();
+    }
+
+    /// Bringt das gezogene Objekt auf den Stand der Maus.
+    fn update_drag(&mut self, cx: &mut Context<Self>) {
         let Some(drag) = &mut self.drag else {
             return;
         };
-        let to = self.view.to_image(drag.at);
-        let way = (to.x - drag.from.x).hypot(to.y - drag.from.y);
         // Der Abzug fängt Rechenreste ab.
-        let far = way >= self.view.image_pixels(DRAG_START) - 1e-3;
+        let far = drag.way.x.hypot(drag.way.y) >= DRAG_START - 1e-3;
+        let is_new = drag.index.is_none();
         // Ein vorhandenes Objekt folgt danach auch auf kleinem Weg.
-        let following = drag.index.is_some() && drag.now.is_some();
-        let object = (far || following).then(|| drag.object_at(to, self.factor));
-        // Weit hineingezoomt kann ein neues Rechteck auf null Pixel runden.
-        drag.now = object.filter(|object| {
-            drag.index.is_some()
-                || !matches!(&object.shape, Shape::Rect { rect, .. } if rect.w == 0. && rect.h == 0.)
-        });
+        if far || (!is_new && drag.now.is_some()) {
+            let object = drag.result(self.factor);
+            if !is_invisible(&object.shape, is_new) {
+                drag.now = Some(object);
+            } else if is_new {
+                drag.now = None;
+            }
+        } else {
+            drag.now = None;
+        }
         cx.notify();
     }
 
@@ -416,6 +467,88 @@ impl EditorWindow {
             change(object);
             self.apply(edits, cx);
         }
+    }
+}
+
+/// Ein Griff, wie er im Fenster erscheint.
+pub(super) struct Grip {
+    pub(super) handle: Handle,
+    /// Die Ecke oder Spitze, die er bewegt.
+    center: edit::Point,
+    /// Seine Mitte im Fenster.
+    pub(super) shown: Point<Pixels>,
+}
+
+/// Die Griffe eines Objekts. Von seiner Linie bleibt immer etwas frei, an dem es
+/// sich verschieben lässt.
+pub(super) fn grips(shape: &Shape, factor: f64, view: &View) -> Vec<Grip> {
+    let points = 1. / view.image_pixels(1.);
+    let grip = |(handle, center): (Handle, edit::Point), (x, y): (f64, f64)| {
+        let at = view.to_window(center);
+        Grip {
+            handle,
+            center,
+            shown: point(at.x + px(x as f32), at.y + px(y as f32)),
+        }
+    };
+    let handles = edit::handles(shape).into_iter();
+    match shape {
+        Shape::Rect { rect, line } => {
+            let (w, h) = (rect.w * points, rect.h * points);
+            let outwards = if w.max(h) < ROOM_FOR_ENDS {
+                line * factor * points / 2. + SLACK + 1.
+            } else {
+                0.
+            };
+            let place = |handle| match handle {
+                Handle::TopLeft => Some((-outwards, -outwards)),
+                Handle::TopRight => Some((outwards, -outwards)),
+                Handle::BottomRight => Some((outwards, outwards)),
+                Handle::BottomLeft => Some((-outwards, outwards)),
+                Handle::Top | Handle::Bottom => (w >= ROOM_FOR_MIDDLE).then_some((0., 0.)),
+                Handle::Left | Handle::Right => (h >= ROOM_FOR_MIDDLE).then_some((0., 0.)),
+                Handle::From | Handle::To => None,
+            };
+            handles
+                .filter_map(|handle| Some(grip(handle, place(handle.0)?)))
+                .collect()
+        }
+        Shape::Arrow { from, to, .. } => {
+            let (x, y) = (to.x - from.x, to.y - from.y);
+            let length = x.hypot(y);
+            let (x, y) = if length > 0. {
+                (x / length, y / length)
+            } else {
+                (1., 0.)
+            };
+            // Der Spielraum ist ein Quadrat, schräg reicht es am weitesten.
+            let outwards = if length * points < ROOM_FOR_ENDS {
+                SLACK * std::f64::consts::SQRT_2 + 1.
+            } else {
+                0.
+            };
+            handles
+                .map(|handle| {
+                    let way = if handle.0 == Handle::From {
+                        -outwards
+                    } else {
+                        outwards
+                    };
+                    grip(handle, (x * way, y * way))
+                })
+                .collect()
+        }
+        Shape::Text { .. } => Vec::new(),
+    }
+}
+
+/// Ob davon nichts zu sehen wäre. Ein vorhandenes Rechteck darf auf einen Punkt
+/// schrumpfen, seine Linie bleibt sichtbar.
+fn is_invisible(shape: &Shape, is_new: bool) -> bool {
+    match shape {
+        Shape::Rect { rect, .. } => is_new && rect.w == 0. && rect.h == 0.,
+        Shape::Arrow { from, to, .. } => (to.x - from.x).hypot(to.y - from.y) < 1.,
+        Shape::Text { .. } => false,
     }
 }
 
