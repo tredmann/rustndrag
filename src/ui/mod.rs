@@ -5,6 +5,7 @@ mod editor;
 mod grid;
 mod handout;
 mod jobs;
+pub mod language;
 mod library_window;
 mod model;
 mod preview;

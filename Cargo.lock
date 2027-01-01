@@ -5158,6 +5158,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-quick-look-ui",
  "raw-window-handle",
+ "rust-i18n",
  "screencapturekit",
  "serde",
  "serde_json",

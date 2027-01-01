@@ -19,8 +19,28 @@ use objc2_app_kit::{
     NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSScreen, NSView, NSWindow,
     NSWindowStyleMask,
 };
-use objc2_foundation::{NSNumber, NSRect, NSString};
+use objc2_foundation::{NSArray, NSBundle, NSLocale, NSNumber, NSRect, NSString};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+/// Die Sprachen des Nutzers, die liebste zuerst. Eine Einstellung nur für diese App
+/// ist schon berücksichtigt.
+pub fn preferred_languages() -> Vec<String> {
+    let languages = NSLocale::preferredLanguages();
+    languages.iter().map(|code| code.to_string()).collect()
+}
+
+/// Welche der Sprachen in `available` macOS für diese Vorlieben nimmt. Passt keine,
+/// ist es die erste.
+pub fn match_language(available: &[&str], preferred: &[String]) -> Option<String> {
+    let list = |codes: &mut dyn Iterator<Item = &str>| {
+        NSArray::from_retained_slice(&codes.map(NSString::from_str).collect::<Vec<_>>())
+    };
+    let available = list(&mut available.iter().copied());
+    let preferred = list(&mut preferred.iter().map(String::as_str));
+    NSBundle::preferredLocalizationsFromArray_forPreferences(&available, Some(&preferred))
+        .firstObject()
+        .map(|code| code.to_string())
+}
 
 /// Ein Fenster, das einen ganzen Bildschirm verdecken soll. Es hält das native
 /// Fenster fest, damit `cover_screen` ohne geliehene `App` laufen kann.
