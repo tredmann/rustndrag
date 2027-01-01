@@ -9,7 +9,7 @@ search: "Search…"
 name: "Name"
 zoom: "Zoom"
 loading: "Loading library…"
-empty: "No screenshots yet. Capture a region, a window or the screen above."
+empty: "No screenshots yet. Use the buttons above to capture a region, a window, or the screen."
 no_thumbnail: "No preview"
 show_in_finder: "Show in Finder"
 dismiss: "Dismiss"
@@ -36,7 +36,7 @@ image_unreadable: "The image file can’t be read"
 preview_file_missing: "The image file is missing"
 preview_not_opened: "The window couldn’t be opened"
 
-edits_while_quitting: "Save failed: Rustndrag was just quitting. The next change will be saved again."
+edits_while_quitting: "Save failed: Rustndrag was quitting. Your next change will be saved as usual."
 
 # Editor
 select: "Select"
@@ -106,13 +106,13 @@ empty_library_variable: "RUSTNDRAG_LIBRARY is set but empty."
 
 # Library
 entries:
-  one: "1 entry"
+  one: "%{count} entry"
   other: "%{count} entries"
 selection_status:
   plain: "%{selected} of %{total} selected"
   copies_first: "%{selected} of %{total} selected, ⌘C copies only the first image"
 broken_entries:
-  one: "1 entry couldn’t be read"
+  one: "%{count} entry couldn’t be read"
   other: "%{count} entries couldn’t be read"
 no_hits: "No results for “%{query}”."
 decimal_separator: "."
@@ -156,7 +156,7 @@ settings_problem:
   unreadable: "The settings couldn’t be read: %{cause}. Until you quit, the defaults and your changes apply, and nothing is saved. The file %{path} stays as it is."
   not_backed_up: "The settings are damaged and couldn’t be backed up: %{cause}. Until you quit, the defaults and your changes apply, and nothing is saved. The file %{path} stays as it is."
 settings_not_saved: "The settings couldn’t be saved: %{cause}"
-quit_timeout: "Rustndrag is still open, after 10 seconds this is still running: %{jobs}. Quitting again cancels it."
+quit_timeout: "Rustndrag is still open because this is still running after 10 seconds: %{jobs}. Quitting again cancels it."
 quit_unsaved:
   alone: "Rustndrag is still open because changes to “%{name}” aren’t saved. %{error}. Quitting again discards them and closes the app."
   one: "Rustndrag is still open because changes to “%{name}” and one other capture aren’t saved. %{error}. Quitting again discards them and closes the app."

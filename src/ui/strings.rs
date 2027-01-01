@@ -779,6 +779,17 @@ mod tests {
         }
     }
 
+    /// Im Französischen gehört auch 0 zur Einzahl, die Zahl darf also nicht fest sein.
+    #[test]
+    fn singular_texts_name_the_count() {
+        for language in Language::ALL {
+            let texts = texts_of(language);
+            for key in ["entries.one", "broken_entries.one"] {
+                assert!(placeholders(&texts[key]).contains("count"), "{key}");
+            }
+        }
+    }
+
     #[test]
     fn used_texts_exist() {
         let source = include_str!("strings.rs");

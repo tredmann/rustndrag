@@ -117,10 +117,14 @@ mod tests {
     }
 
     #[test]
-    fn only_one_is_singular() {
+    fn every_language_has_its_plural_rule() {
         for language in Language::ALL {
+            // Für 0, 1 und 2.
+            let expected = match language {
+                Language::English | Language::German => [Plural::Other, Plural::One, Plural::Other],
+            };
             let forms = [0, 1, 2].map(|count| language.plural(count));
-            assert_eq!(forms, [Plural::Other, Plural::One, Plural::Other]);
+            assert_eq!(forms, expected, "{language:?}");
         }
     }
 

@@ -106,13 +106,13 @@ empty_library_variable: "RUSTNDRAG_LIBRARY ist gesetzt, aber leer."
 
 # Library
 entries:
-  one: "1 Eintrag"
+  one: "%{count} Eintrag"
   other: "%{count} Einträge"
 selection_status:
   plain: "%{selected} von %{total} ausgewählt"
   copies_first: "%{selected} von %{total} ausgewählt, ⌘C kopiert nur das erste Bild"
 broken_entries:
-  one: "1 Eintrag konnte nicht gelesen werden"
+  one: "%{count} Eintrag konnte nicht gelesen werden"
   other: "%{count} Einträge konnten nicht gelesen werden"
 no_hits: "Keine Treffer für „%{query}“."
 decimal_separator: ","
