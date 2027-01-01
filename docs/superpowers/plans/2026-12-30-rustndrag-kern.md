@@ -439,7 +439,7 @@ Braucht die Developer ID des Nutzers auf diesem Mac. Bis dahin ruht nur dieser T
 - Create: `scripts/release.sh`
 - Modify: `README.md`
 
-- [ ] **Step 1: `release.sh` schreiben.** Verlangt `RUSTNDRAG_SIGN_IDENTITY` (beginnt mit `Developer ID Application:`) und `RUSTNDRAG_NOTARY_PROFILE`. Enthält die Identität `gesperrte firma`, bricht es ab. Ablauf: `bundle.sh` mit `--timestamp`, `ditto -c -k --keepParent`, `xcrun notarytool submit --wait`, `xcrun stapler staple`, erneut zippen nach `dist/Rustndrag-0.1.0.zip`.
+- [ ] **Step 1: `release.sh` schreiben.** Verlangt `RUSTNDRAG_SIGN_IDENTITY` (beginnt mit `Developer ID Application:`) und `RUSTNDRAG_NOTARY_PROFILE`. Ist die Identität gesperrt, bricht es ab. Ablauf: `bundle.sh` mit `--timestamp`, `ditto -c -k --keepParent`, `xcrun notarytool submit --wait`, `xcrun stapler staple`, erneut zippen nach `dist/Rustndrag-0.1.0.zip`.
 - [ ] **Step 2: Der Nutzer** installiert die Developer ID und legt einmalig selbst das Profil an: `xcrun notarytool store-credentials rustndrag-notary`. Zugangsdaten landen nie im Repo.
 - [ ] **Step 3: Ausführen und prüfen.** Das Hochladen zu Apple vorher vom Nutzer bestätigen lassen. `spctl -a -vv dist/Rustndrag.app`. Erwartet: `accepted`, `source=Notarized Developer ID`.
 - [ ] **Step 4: Auf dem anderen Mac prüfen.** Zip übertragen, App nach `/Applications`, starten, Aufnahme erlauben, in allen drei Modi aufnehmen, in Mail ziehen. Damit ist Etappe 1 fertig.

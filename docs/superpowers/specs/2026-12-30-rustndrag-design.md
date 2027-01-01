@@ -215,7 +215,7 @@ Nachgetragen am 2026-12-31. Diese Entscheidungen fielen erst während der Umsetz
 **Bauen und Signieren**
 
 - Das lokale Zertifikat heißt „Rustndrag Dev“ und liegt im Anmelde-Schlüsselbund [N]. Die Erlaubnis zur Bildschirmaufnahme bleibt damit nach jedem Bauen bestehen.
-- Kein Skript wählt selbst eine Identität. Zertifikate der Firma des Nutzers werden am Namen und am eingetragenen Inhaber erkannt und abgelehnt [E].
+- Kein Skript wählt selbst eine Identität. Gesperrte Zertifikate werden am Namen und am eingetragenen Inhaber erkannt und abgelehnt [E], siehe [Veröffentlichung](2027-01-01-veroeffentlichung-design.md).
 - Die Grafikprogramme (Shader) werden beim Start übersetzt [E], weil das Metal-Werkzeug auf dem Entwicklungs-Mac fehlt. Der Start dauert dadurch etwas länger.
 - Die Weitergabe mit Developer ID und Notarisierung ruht bis auf Weiteres [N].
 

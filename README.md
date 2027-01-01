@@ -8,6 +8,8 @@ Ein Doppelklick öffnet eine Aufnahme im Editor. In den Einstellungen lässt sic
 
 Die App greift nicht auf das Netzwerk zu.
 
+Rustndrag ist inspiriert von SnapNDrag, aber ein eigenständiges Projekt ohne Verbindung zu dessen Hersteller. Es enthält weder Code noch Grafiken oder Klänge daraus.
+
 ## Editor
 
 Der Editor schneidet Aufnahmen zu und setzt Rechtecke, Pfeile und Text darauf. Alles bleibt auch nach dem Schließen änderbar, das Original wird nie überschrieben. Gespeichert wird nach jedem Schritt von selbst. „Original“ entfernt die ganze Bearbeitung, ⌘Z holt sie zurück, solange das Fenster offen ist.
@@ -66,6 +68,8 @@ macOS knüpft die Erlaubnis zur Bildschirmaufnahme an die Signatur. Deshalb wird
 
 Fehlt die Identität oder ist ihr Name nicht eindeutig, bricht `bundle.sh` ab. Es weicht nie auf eine andere aus.
 
+Zertifikate, mit denen Rustndrag nie signiert werden soll, lassen sich in `scripts/identity.local` sperren, ein Name pro Zeile. Verglichen wird mit dem Namen und dem Inhaber des Zertifikats. Git ignoriert die Datei.
+
 Das Zertifikat gilt nur auf diesem Mac. Die Weitergabe an einen anderen Mac, mit Developer ID und Notarisierung, steht noch aus.
 
 ## Bildschirmaufnahme erlauben
@@ -100,3 +104,7 @@ open --env RUSTNDRAG_LIBRARY="$HOME/rustndrag-versuch" dist/Rustndrag.app
 ## Icon
 
 `resources/icon.icns` entsteht mit `scripts/icon.sh` aus `scripts/icon.swift`.
+
+## Lizenz
+
+[MIT](LICENSE)

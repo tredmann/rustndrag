@@ -1,6 +1,6 @@
 # Rustndrag
 
-Native macOS screenshot app in Rust with GPUI, a personal replacement for SnapNDrag Pro 4.5.6: capture a region, window or screen, keep everything in a library, edit, and pass the image on by copy or drag.
+Native macOS screenshot app in Rust with GPUI, inspired by SnapNDrag Pro 4.5.6 but not affiliated with its maker: capture a region, window or screen, keep everything in a library, edit, and pass the image on by copy or drag.
 
 The user speaks German. Talk to them in German; code identifiers, commit messages and this file are English, code comments and UI texts are German.
 
@@ -35,7 +35,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 
 Do not start or push parts that are on hold. The main design describes the full vision, so a feature mentioned there is not necessarily built; this table and the code decide. The plans in `docs/superpowers/plans/` are historical.
 
-The repository is local only, without a remote. The user's everyday copy is `/Applications/Rustndrag.app`; it does not update itself.
+The repository is being prepared for publishing on GitHub under the MIT licence (`2027-01-01-veroeffentlichung-design.md`). Everything committed may become public: no company names, private paths or secrets in files or commit messages. The user's everyday copy is `/Applications/Rustndrag.app`; it does not update itself.
 
 ## Commands
 
@@ -113,7 +113,7 @@ On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.jso
 
 ## Signing and the user's Mac
 
-- Sign only with the self-signed certificate "Rustndrag Dev". Never use the company certificates in the keychain, and never let a script choose an identity on its own.
+- Sign only with the self-signed certificate "Rustndrag Dev". Never use the company certificates in the keychain, and never let a script choose an identity on its own. Blocked names are listed in the git-ignored `scripts/identity.local`; keep that file.
 - Do not delete or recreate "Rustndrag Dev": macOS ties the screen recording permission to it.
 - Ask before changing the keychain, before uploading anything to Apple and before pushing anywhere.
 - Work on a branch; merge into `main` only when the user says so.

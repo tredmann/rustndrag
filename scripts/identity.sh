@@ -6,14 +6,21 @@ fail() {
     exit 1
 }
 
-# Zertifikate dieser Firma liegen zufällig auf dem Entwicklungs-Mac und sind für
-# Rustndrag tabu. Prüft einen Namen oder den Inhaber eines Zertifikats.
+# Bricht ab, wenn ein Name aus identity.local im Namen oder im Inhaber eines
+# Zertifikats vorkommt. Die Datei liegt nur lokal und darf fehlen: ein Name pro
+# Zeile, leere Zeilen und solche mit "#" am Anfang zählen nicht.
 reject_foreign_identity() {
-    local lower
+    local file names name lower
+    file=$(dirname "${BASH_SOURCE[0]}")/identity.local
+    [ -e "$file" ] || return 0
+    names=$(tr '[:upper:]' '[:lower:]' < "$file") || fail "${file} lässt sich nicht lesen."
     lower=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
-    case $lower in
-        *"gesperrte firma"*) fail "Mit „${1}“ wird Rustndrag nie signiert." ;;
-    esac
+    while read -r name; do
+        case $name in
+            "" | "#"*) continue ;;
+        esac
+        [[ $lower != *"$name"* ]] || fail "Mit „${1}“ wird Rustndrag nie signiert."
+    done <<< "$names"
 }
 
 # Gibt den Inhaber (Subject) des Zertifikats mit diesem SHA-1-Wert aus. Scheitert,
