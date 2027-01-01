@@ -7,13 +7,13 @@ use std::slice;
 
 use futures::StreamExt as _;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, Hsla, KeyBinding,
-    KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, ScrollStrategy, SharedString,
-    Subscription, UniformListScrollHandle, Window, actions, div, img, prelude::*, px, rgb,
-    uniform_list, white,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, Hsla,
+    KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, Point,
+    ScrollStrategy, SharedString, Size, Subscription, UniformListScrollHandle, Window, actions,
+    div, img, prelude::*, px, rgb, uniform_list, white,
 };
 use gpui_component::ActiveTheme as _;
-use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::scroll::{ScrollableElement as _, ScrollbarHandle};
 use gpui_component::tooltip::Tooltip;
 
 use super::app::AppState;
@@ -28,6 +28,9 @@ use crate::library::Entry;
 pub(super) mod tests;
 
 pub(super) const CONTEXT: &str = "LibraryGrid";
+
+/// Freier Platz unter der letzten Zeile, damit auch sie über die Leisten scrollt.
+pub(super) const BOTTOM_INSET: f32 = 68.;
 
 const PADDING: f32 = 16.;
 const GAP: f32 = 16.;
@@ -80,10 +83,43 @@ impl Layout {
     }
 }
 
+/// Sicht des Rollbalkens auf die Liste: nur der Teil unter `top_inset`. Der Weg vom
+/// Anfang bis zum Ende bleibt gleich, deshalb fehlt der Inhaltshöhe dasselbe Stück.
+#[derive(Clone)]
+struct BelowInset {
+    list: UniformListScrollHandle,
+    top_inset: Pixels,
+}
+
+impl ScrollbarHandle for BelowInset {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        let mut bounds = self.list.viewport_bounds();
+        bounds.origin.y += self.top_inset;
+        bounds.size.height -= self.top_inset;
+        bounds
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        self.list.offset()
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        self.list.set_offset(offset);
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        let mut size = self.list.content_size();
+        size.height -= self.top_inset;
+        size
+    }
+}
+
 pub struct Grid {
     model: Entity<LibraryModel>,
     thumbs: Entity<Thumbs>,
     thumb_size: f32,
+    /// So viel verdeckt die obere Zeile.
+    top_inset: f32,
     layout: Layout,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
@@ -141,6 +177,7 @@ impl Grid {
             model,
             thumbs,
             thumb_size,
+            top_inset: 0.,
             layout: Layout::new(window.viewport_size().width, thumb_size),
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle().tab_stop(true),
@@ -205,6 +242,15 @@ impl Grid {
         self.thumb_size = thumb_size;
         self.update_layout(window);
         cx.notify();
+    }
+
+    /// Die Scrollposition zählt ab dem Innenabstand, das oberste Bild bleibt deshalb
+    /// das oberste.
+    pub fn set_top_inset(&mut self, inset: f32, cx: &mut Context<Self>) {
+        if self.top_inset != inset {
+            self.top_inset = inset;
+            cx.notify();
+        }
     }
 
     fn reveal_cursor(&self, window: &Window, cx: &App) {
@@ -313,7 +359,9 @@ impl Grid {
             .filter_map(|position| model.visible_entry(position))
             .cloned()
             .collect();
-        let shown: Vec<Vec<(Entry, bool)>> = rows
+        // `uniform_list` lässt Zeilen weg, die erst im unteren Innenabstand beginnen.
+        // Dort hat höchstens eine Platz, sie hängt an der letzten.
+        let shown: Vec<Vec<(Entry, bool)>> = (rows.start..rows.end + 1)
             .map(|row| {
                 (row * columns..((row + 1) * columns).min(count))
                     .filter_map(|position| model.visible_entry(position))
@@ -322,7 +370,7 @@ impl Grid {
             })
             .collect();
         self.thumbs.update(cx, |thumbs, cx| thumbs.want(wanted, cx));
-        shown
+        let mut shown: Vec<Div> = shown
             .into_iter()
             .map(|row| {
                 let cells = row
@@ -336,9 +384,14 @@ impl Grid {
                     .flex()
                     .gap(px(self.layout.gap))
                     .children(cells)
-                    .into_any_element()
             })
-            .collect()
+            .collect();
+        let below = shown.pop();
+        if let (Some(last), Some(below)) = (shown.pop(), below) {
+            let below = below.absolute().top_full().left_0().right_0();
+            shown.push(last.relative().child(below));
+        }
+        shown.into_iter().map(Div::into_any_element).collect()
     }
 
     fn cell(&self, entry: &Entry, selected: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -486,8 +539,21 @@ impl Render for Grid {
             .child(
                 uniform_list("rows", rows, cx.processor(Self::render_rows))
                     .track_scroll(&self.scroll)
-                    .size_full(),
+                    .size_full()
+                    .pt(px(self.top_inset))
+                    .pb(px(BOTTOM_INSET)),
             )
-            .vertical_scrollbar(&self.scroll)
+            .child(
+                div()
+                    .absolute()
+                    .top(px(self.top_inset))
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .vertical_scrollbar(&BelowInset {
+                        list: self.scroll.clone(),
+                        top_inset: px(self.top_inset),
+                    }),
+            )
     }
 }

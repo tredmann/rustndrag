@@ -5,7 +5,10 @@ use std::io;
 use std::sync::{Arc, mpsc};
 
 use chrono::{Local, TimeZone as _};
-use gpui::{ExternalDragPayload, Modifiers, TestAppContext, VisualTestContext, point};
+use gpui::{
+    ExternalDragPayload, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    point,
+};
 use image::RgbaImage;
 use tempfile::TempDir;
 
@@ -451,4 +454,41 @@ fn late_output_does_not_bring_removed_edits_back(cx: &mut TestAppContext) {
         model.output_ready(&asked, applied, &output, cx)
     });
     assert_eq!(only_entry(&grid, cx), asked);
+}
+
+/// Der Rollbalken beginnt unter der oberen Zeile, erreicht aber beide Enden.
+#[gpui::test]
+fn the_shorter_scrollbar_reaches_both_ends(cx: &mut TestAppContext) {
+    let names: Vec<String> = (0..80).map(|n| n.to_string()).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (_dir, grid, cx) = grid(&names, cx);
+    grid.update(cx, |grid, cx| grid.set_top_inset(52., cx));
+    cx.run_until_parked();
+    let bar = cx.debug_bounds("scrollbar-overlay").expect("Rollbalken");
+    let window = cx.update(|window, _| window.viewport_size());
+    assert_eq!((bar.top(), bar.bottom()), (px(52.), window.height));
+
+    // Erst Scrollen macht ihn sichtbar.
+    cx.simulate_event(ScrollEvent {
+        position: bar.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-10.))),
+        ..Default::default()
+    });
+    let max = grid.read_with(cx, |grid, _| {
+        grid.scroll.0.borrow().base_handle.max_offset().y
+    });
+    assert!(max > px(0.));
+    let x = bar.right() - px(4.);
+    for (y, scrolled) in [
+        (bar.bottom() - px(1.), max),
+        (bar.center().y, max / 2.),
+        (bar.top() + px(1.), px(0.)),
+    ] {
+        cx.simulate_click(point(x, y), Modifiers::none());
+        let offset = grid.read_with(cx, |grid, _| grid.scroll.offset().y);
+        assert!(
+            (offset + scrolled).abs() < px(0.1),
+            "{offset:?} statt -{scrolled:?}"
+        );
+    }
 }

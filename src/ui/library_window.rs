@@ -1,11 +1,11 @@
-//! Das Library-Fenster: obere Zeile mit Aufnahmeknöpfen und Suche, Hinweise,
-//! Raster und Fußzeile.
+//! Das Library-Fenster: das Raster über die ganze Fläche, darüber obere Zeile und
+//! Fußzeile, dazu die Hinweise.
 
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable as _, KeyBinding, PromptButton, PromptLevel,
+    AnyElement, App, Context, Div, Entity, Focusable as _, KeyBinding, PromptButton, PromptLevel,
     SharedString, Subscription, Window, actions, div, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonGroup};
+use gpui_component::button::Button;
 use gpui_component::input::{self, Escape, Input, InputEvent, InputState};
 use gpui_component::native_menu::NativeMenu;
 use gpui_component::slider::{Slider, SliderEvent, SliderState, SliderValue};
@@ -13,13 +13,12 @@ use gpui_component::{ActiveTheme as _, Sizable as _, Theme};
 
 use super::app::AppState;
 use super::grid::{self, Grid};
-use super::icons;
 use super::model::{LibraryEvent, LibraryModel};
 use super::strings;
-use super::title_row::{self, control, title_row};
-use crate::library::CaptureMode;
+use super::title_row;
 use crate::settings::THUMB_SIZES;
 
+mod bars;
 #[cfg(test)]
 mod tests;
 
@@ -129,6 +128,14 @@ impl LibraryWindow {
                 .update(cx, |search, cx| search.set_value(query, window, cx));
         }
         self.sync_name(window, cx);
+        // Unter einem Hinweis ist die obere Zeile schon frei.
+        let top_inset = if self.has_notice(cx) {
+            0.
+        } else {
+            title_row::HEIGHT
+        };
+        self.grid
+            .update(cx, |grid, cx| grid.set_top_inset(top_inset, cx));
         if self
             .model
             .update(cx, |model, _| model.take_missing_permission())
@@ -324,34 +331,22 @@ impl LibraryWindow {
         .detach();
     }
 
-    fn toolbar(&self, window: &Window) -> impl IntoElement + use<> {
-        let capture = |id: &'static str, label: SharedString, mode: CaptureMode| {
-            Button::new(id)
-                .debug_selector(move || id.to_string())
-                .label(label)
-                .on_click(move |_, _, cx| AppState::start_capture(mode, cx))
-        };
-        title_row(title_row::HEIGHT, window)
-            .child(
-                control("capture-control").child(
-                    ButtonGroup::new("capture")
-                        .outline()
-                        .child(capture("region", strings::region(), CaptureMode::Region))
-                        .child(capture("window", strings::window(), CaptureMode::Window))
-                        .child(capture("screen", strings::screen(), CaptureMode::Screen)),
-                ),
-            )
-            .child(
-                control("search-control")
-                    .debug_selector(|| "search".to_string())
-                    .w(px(240.))
-                    .child(
-                        Input::new(&self.search)
-                            .prefix(icons::search().small())
-                            .aria_label(strings::search())
-                            .context_menu(text_menu),
-                    ),
-            )
+    /// Fehler und defekte Einträge. Solange es welche gibt, beginnt das Raster darunter.
+    fn notice(&self, cx: &App) -> Option<AnyElement> {
+        self.has_notice(cx).then(|| {
+            div()
+                .debug_selector(|| "notice".to_string())
+                .flex_none()
+                .mt(px(title_row::HEIGHT))
+                .children(error_strip(&self.model, cx))
+                .children(self.broken_entries(cx))
+                .into_any_element()
+        })
+    }
+
+    fn has_notice(&self, cx: &App) -> bool {
+        let model = self.model.read(cx);
+        !model.errors().is_empty() || !model.broken().is_empty()
     }
 
     fn broken_entries(&self, cx: &App) -> Option<AnyElement> {
@@ -413,7 +408,7 @@ impl LibraryWindow {
             .into_any_element()
     }
 
-    fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn footer(&self, cx: &mut Context<Self>) -> Div {
         let model = self.model.read(cx);
         let quitting = model.jobs().is_closed();
         let status = if quitting {
@@ -425,8 +420,13 @@ impl LibraryWindow {
         };
         let theme = cx.theme();
         div()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .block_mouse_except_scroll()
+            .bg(theme.background)
             .flex()
-            .flex_none()
             .items_center()
             .gap_3()
             .p_3()
@@ -496,7 +496,7 @@ pub(super) fn error_strip(model: &Entity<LibraryModel>, cx: &App) -> Option<AnyE
 }
 
 /// Hinweiszeile unter der oberen Zeile.
-pub(super) fn strip() -> gpui::Div {
+pub(super) fn strip() -> Div {
     div()
         .flex()
         .flex_none()
@@ -518,19 +518,30 @@ pub(super) fn text_menu(menu: NativeMenu, _: &mut Window, _: &mut App) -> Native
 
 impl Render for LibraryWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let notice = self.notice(cx);
+        let fade = notice.is_none().then(|| bars::fade(cx));
         div()
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::focus_search))
             .on_action(cx.listener(Self::edit_name))
             .size_full()
-            .flex()
-            .flex_col()
+            .relative()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(self.toolbar(window))
-            .children(error_strip(&self.model, cx))
-            .children(self.broken_entries(cx))
-            .child(div().flex_1().min_h_0().child(self.content(cx)))
-            .child(self.footer(cx))
+            .child(
+                div()
+                    // Mit Tab kommt die obere Zeile zuerst, obwohl sie darüber und
+                    // deshalb später gezeichnet wird.
+                    .tab_group()
+                    .tab_index(1)
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .children(notice)
+                    .child(div().flex_1().min_h_0().child(self.content(cx))),
+            )
+            .children(fade)
+            .child(self.top_row(window, cx))
+            .child(self.footer(cx).tab_group().tab_index(1))
     }
 }
