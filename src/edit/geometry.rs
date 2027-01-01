@@ -296,6 +296,38 @@ pub fn dragged_crop(
     }
 }
 
+/// Wie `dragged_crop`, am Eckgriff aber als Quadrat, so groß wie der Platz reicht.
+pub fn square_crop(
+    crop: PixelRect,
+    handle: Handle,
+    to: Point,
+    width: u32,
+    height: u32,
+) -> PixelRect {
+    let (sx, sy) = sides(handle);
+    if sx == 0 || sy == 0 {
+        return dragged_crop(crop, handle, to, width, height);
+    }
+    // Die Gegenecke bleibt stehen.
+    let opposite = |side: i8, start: u32, length: u32| {
+        f64::from(start) + if side < 0 { f64::from(length) } else { 0. }
+    };
+    let fixed = Point {
+        x: opposite(sx, crop.x, crop.w),
+        y: opposite(sy, crop.y, crop.h),
+    };
+    let (dx, dy) = (to.x - fixed.x, to.y - fixed.y);
+    let room = |way: f64, at: f64, size: u32| if way < 0. { at } else { f64::from(size) - at };
+    let side = (dx.abs().max(dy.abs()))
+        .min(room(dx, fixed.x, width))
+        .min(room(dy, fixed.y, height));
+    let corner = Point {
+        x: fixed.x + side.copysign(dx),
+        y: fixed.y + side.copysign(dy),
+    };
+    dragged_crop(crop, handle, corner, width, height)
+}
+
 /// Verschiebt den Rahmen, ohne dass er das Bild verlässt.
 pub fn moved_crop(crop: PixelRect, dx: f64, dy: f64, width: u32, height: u32) -> PixelRect {
     let w = crop.w.min(width);
@@ -839,6 +871,32 @@ mod tests {
             moved_crop(c(10, 10, 50, 50), 1e300, -1e300, 200, 100),
             c(150, 0, 50, 50)
         );
+    }
+
+    #[test]
+    fn square_crop_grows_from_the_opposite_corner_and_stops_at_the_edge() {
+        let square = |handle, to| square_crop(c(50, 60, 40, 20), handle, to, 200, 100);
+        assert_eq!(square(Handle::BottomRight, p(75.6, 70.)), c(50, 60, 26, 26));
+        assert_eq!(square(Handle::TopLeft, p(60., 50.)), c(60, 50, 30, 30));
+        assert_eq!(square(Handle::BottomRight, p(40., 20.)), c(10, 20, 40, 40));
+        assert_eq!(square(Handle::BottomRight, p(900., 70.)), c(50, 60, 40, 40));
+        assert_eq!(square(Handle::TopRight, p(-900., 90.)), c(30, 80, 20, 20));
+        assert_eq!(square(Handle::BottomRight, p(52., 61.)), c(50, 60, 10, 10));
+        // Ein Seitengriff bewegt nur seine Seite.
+        assert_eq!(square(Handle::Right, p(70., 0.)), c(50, 60, 20, 20));
+    }
+
+    /// Die feste Ecke liegt näher am Rand, als der Rahmen mindestens groß ist.
+    #[test]
+    fn square_crop_keeps_the_minimum_size_everywhere() {
+        let start = c(195, 97, 0, 0);
+        let d = square_crop(start, Handle::BottomRight, p(200., 100.), 200, 100);
+        assert_eq!(d, c(190, 90, 10, 10));
+        let d = square_crop(start, Handle::BottomRight, p(900., 900.), 200, 100);
+        assert_eq!(d, c(190, 90, 10, 10));
+        // Ein Quadrat hat hier keinen Platz, die Mindestgröße geht vor.
+        let d = square_crop(c(0, 0, 5, 80), Handle::BottomRight, p(5., 60.), 5, 80);
+        assert_eq!(d, c(0, 0, 5, 10));
     }
 
     #[test]

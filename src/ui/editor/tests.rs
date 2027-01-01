@@ -25,6 +25,7 @@ use crate::settings::Settings;
 use crate::ui::Paths;
 use crate::ui::grid::tests::NoCapture;
 
+mod cropping;
 mod tools;
 mod typing;
 

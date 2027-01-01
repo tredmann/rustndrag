@@ -24,7 +24,7 @@ impl EditorWindow {
             choice(id, label, self.tool == tool)
                 .accessibility_label(name)
                 .tooltip(strings::tool(name, key))
-                .disabled(!tool.is_ready())
+                .disabled(!self.can_use(tool))
                 .on_click(cx.listener(move |this, _, _, cx| this.use_tool(tool, cx)))
         });
         div()
@@ -37,7 +37,18 @@ impl EditorWindow {
             .child(
                 div()
                     .flex()
-                    .child(ButtonGroup::new("tools").outline().children(tools)),
+                    .justify_between()
+                    .child(ButtonGroup::new("tools").outline().children(tools))
+                    .child(
+                        Button::new("original")
+                            .debug_selector(|| "original".to_string())
+                            .outline()
+                            .label(strings::ORIGINAL)
+                            .tooltip(strings::ORIGINAL_HINT)
+                            // Offenes allein ließe sich nicht zurückholen.
+                            .disabled(self.edits.is_empty())
+                            .on_click(cx.listener(|this, _, _, cx| this.restore_original(cx))),
+                    ),
             )
             .child(
                 div()

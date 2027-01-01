@@ -9,6 +9,7 @@ use gpui_component::{ActiveTheme as _, Sizable as _, Theme};
 use image::ImageResult;
 
 use self::canvas::{Layers, Original, View};
+use self::cropping::TakeCrop;
 use self::tools::{Cancel, DeleteObject, Drag, Redo, Tool, Undo, UseTool};
 use self::typing::Typing;
 use super::app::AppState;
@@ -18,6 +19,7 @@ use super::strings;
 use crate::edit::{Edits, History, PixelRect};
 
 mod canvas;
+mod cropping;
 #[cfg(test)]
 mod tests;
 mod toolbar;
@@ -28,6 +30,7 @@ const CONTEXT: &str = "Editor";
 /// Für Tasten, die beim Tippen dem Text gehören.
 const NOT_TYPING: &str = "Editor && !typing";
 const TYPING: &str = "Editor && typing";
+const CROPPING: &str = "Editor && cropping";
 
 actions!(editor, [ZoomIn, ZoomOut, ZoomToFit, CloseWindow]);
 
@@ -43,6 +46,7 @@ pub(super) fn bind_keys(cx: &mut App) {
     ]);
     tools::bind_keys(cx);
     typing::bind_keys(cx);
+    cropping::bind_keys(cx);
 }
 
 enum Picture {
@@ -79,6 +83,9 @@ pub struct EditorWindow {
     selected: Option<usize>,
     drag: Option<Drag>,
     typing: Option<Typing>,
+    /// Der offene Zuschnittrahmen, genau solange das Werkzeug gewählt ist. Er steht für
+    /// sich, `edits` ändert sich erst mit Enter.
+    cropping: Option<PixelRect>,
     /// Der letzte Schritt kam von einer Pfeiltaste. Wird sie gehalten, wächst er.
     nudging: bool,
     view: View,
@@ -135,6 +142,7 @@ impl EditorWindow {
             selected: None,
             drag: None,
             typing: None,
+            cropping: None,
             nudging: false,
             view: View::new(),
             layers: Layers::default(),
@@ -197,7 +205,8 @@ impl EditorWindow {
         let (w, h) = (original.width, original.height);
         self.edits.clamp_crop(w, h);
         let whole = PixelRect { x: 0, y: 0, w, h };
-        self.view.show(self.edits.crop.unwrap_or(whole));
+        let crop = self.edits.crop.filter(|_| self.cropping.is_none());
+        self.view.show(crop.unwrap_or(whole));
     }
 
     /// Der einzige Weg für einen Schritt: Er kommt in den Verlauf und wird gespeichert.
@@ -294,6 +303,7 @@ impl EditorWindow {
     }
 
     /// Übernimmt ein laufendes Ziehen oder Tippen, vor dem Schließen und dem Beenden.
+    /// Ein offener Zuschnittrahmen verfällt mit dem Fenster.
     pub fn commit(&mut self, cx: &mut Context<Self>) {
         self.finish_drag(cx);
         self.finish_typing(cx);
@@ -410,6 +420,8 @@ impl Render for EditorWindow {
         div()
             .key_context(if self.typing.is_some() {
                 "Editor typing"
+            } else if self.cropping.is_some() {
+                "Editor cropping"
             } else {
                 CONTEXT
             })
@@ -429,6 +441,13 @@ impl Render for EditorWindow {
             .on_action(cx.listener(|this, _: &Redo, _, cx| this.redo(cx)))
             .on_action(cx.listener(|this, _: &DeleteObject, _, cx| this.delete_object(cx)))
             .on_action(cx.listener(|this, _: &Cancel, _, cx| this.cancel(cx)))
+            .on_action(cx.listener(|this, _: &TakeCrop, window, cx| {
+                if this.drag.is_none() {
+                    // Sonst drückte ein gehaltenes Enter noch den Knopf mit dem Fokus.
+                    this.focus.focus(window, cx);
+                    this.finish_crop(cx);
+                }
+            }))
             .on_action(cx.listener(Self::text_key))
             .on_key_down(cx.listener(|this, event, _, cx| this.key_down(event, cx)))
             .on_modifiers_changed(

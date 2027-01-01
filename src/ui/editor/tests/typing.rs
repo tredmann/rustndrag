@@ -22,7 +22,7 @@ impl Bench {
     }
 
     /// Wie von macOS, nach Tottaste oder aus der Emoji-Palette.
-    fn insert(&mut self, text: &str) {
+    pub(super) fn insert(&mut self, text: &str) {
         self.input(|editor, window, cx| editor.replace_text_in_range(None, text, window, cx));
     }
 
@@ -34,13 +34,13 @@ impl Bench {
     }
 
     /// Ein neuer Text, der hier beginnt und noch offen ist.
-    fn start_text(&mut self, place: (f64, f64), text: &str) {
+    pub(super) fn start_text(&mut self, place: (f64, f64), text: &str) {
         self.keys("t");
         self.click(place);
         self.insert(text);
     }
 
-    fn double_click(&mut self, place: (f64, f64)) {
+    pub(super) fn double_click(&mut self, place: (f64, f64)) {
         let position = self.place(place);
         let (modifiers, button) = (Modifiers::none(), LEFT);
         for click_count in [1, 2] {
@@ -61,7 +61,7 @@ impl Bench {
     }
 
     /// Der offene Text, mit `|` an der Einfügemarke oder `[` und `]` um die Auswahl.
-    fn typed(&self) -> Option<String> {
+    pub(super) fn typed(&self) -> Option<String> {
         self.editor.read_with(&self.window, |editor, _| {
             let edit = &editor.typing.as_ref()?.edit;
             let (text, at) = (edit.text(), edit.selection());
@@ -95,7 +95,7 @@ impl Bench {
         texts.collect()
     }
 
-    fn asked(&self) -> u64 {
+    pub(super) fn asked(&self) -> u64 {
         self.editor.read_with(&self.window, |editor, cx| {
             editor.model.read(cx).edits_asked(&editor.id)
         })

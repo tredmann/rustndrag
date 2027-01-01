@@ -89,7 +89,7 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 **Text**
 
 - Enter macht eine neue Zeile. Ein Klick daneben, Esc oder ein anderes Werkzeug beendet die Eingabe und behält den Text. Umgebrochen wird nicht von selbst [E].
-- Doppelklick auf einen Text ändert ihn, mit jedem Werkzeug. Ein leerer Text verschwindet [E].
+- Doppelklick auf einen Text ändert ihn, mit jedem Werkzeug außer „Zuschneiden“. Ein leerer Text verschwindet [E].
   - Leer heißt: nur Leerraum. Wird ein vorhandener Text so geleert, ist das Löschen ein Schritt. Ohne Änderung entsteht kein Schritt [E].
   - Ist noch nichts getippt, bleibt das Textwerkzeug, und der nächste Klick beginnt dort. Sonst beendet der Klick daneben nur die Eingabe, der Text ist danach markiert [E].
 - Die erste Zeile liegt mittig auf dem Klick. Neben dem Bild beginnt kein Text, dort wäre er nicht zu sehen [E].
@@ -120,8 +120,17 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 **Zuschneiden**
 
 - Beim Zuschneiden ist das ganze Original zu sehen, außerhalb des Rahmens abgedunkelt. Der Rahmen hat acht Griffe und lässt sich verschieben, bleibt aber innerhalb des Bildes. Er ist mindestens 10 × 10 Pixel groß, ein kleineres Original begrenzt das weiter [E].
+  - Ziehen außerhalb des Rahmens zieht einen neuen auf, innen verschiebt es ihn. Ist der Rahmen das ganze Bild, zieht es auch innen einen neuen auf, denn zu verschieben gäbe es nichts [E].
+  - Der Rahmen liegt auf ganzen Bildpixeln. Mit ⇧ wird er an den Ecken ein Quadrat, soweit Platz und Mindestgröße es erlauben [E].
+  - Ein Klick oder ein Ziehen ganz neben dem Bild ändert den Rahmen nicht [E].
+  - Solange das Werkzeug gewählt ist, gehört die Maus dem Rahmen: Objekte sind zu sehen, aber nicht zu treffen, und ein Doppelklick öffnet keinen Text [E].
+  - Beim Einschalten ist das ganze Original eingepasst, beim Verlassen der gültige Ausschnitt. Rückgängig und Wiederholen behalten einen gewählten Zoom [E].
+  - Enter gilt dem Rahmen auch dann, wenn ein Knopf den Fokus hat; den drückt die Leertaste. Ein unveränderter Rahmen ist kein Schritt, ein Rahmen um das ganze Bild hebt den Zuschnitt auf [E].
+  - ⌘Z und ⇧⌘Z verwerfen nur den Rahmen und beenden das Werkzeug. Erst der nächste Druck ändert den Verlauf [E].
+  - Z oder der Knopf lässt einen schon offenen Rahmen stehen [E].
+  - Der offene Rahmen steht für sich: Speichern, Umbenennen oder eine Änderung von außen stören ihn nicht [E].
 - Ein Zuschnitt lässt sich später wieder aufziehen. Objekte behalten ihre Position am Original, wie im Hauptdesign.
-- Außer beim Weitergeben gilt: Wer das Werkzeug mitten im Zuschneiden wechselt oder das Fenster schließt, verwirft den angefangenen Rahmen [E].
+- Außer beim Weitergeben gilt: Wer das Werkzeug mitten im Zuschneiden wechselt oder das Fenster schließt, verwirft den angefangenen Rahmen [E]. Bleibt das Fenster nach einem Fehler doch offen, bleibt auch der Rahmen [E].
 
 **Rückgängig**
 
@@ -129,6 +138,7 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
   - Übernimmt der Editor einen Stand, den eine andere App verändert hat, ist das kein eigener Schritt [E].
   - Eine gehaltene Pfeiltaste speichert schon währenddessen, denn macOS meldet das Loslassen nicht in jedem Fall [E].
 - **„Original“** entfernt alle Objekte und den Zuschnitt, ohne Rückfrage, weil auch das rücknehmbar ist [E].
+  - Ein offener Text oder Zuschnittrahmen verfällt dabei, ⌘Z bringt den gespeicherten Stand davor zurück. Gibt es nichts Gespeichertes zu entfernen, ist der Knopf gesperrt, auch bei offenem Text oder Rahmen. Sonst ginge Getipptes unwiederbringlich verloren [E].
 
 ## Weitergeben
 

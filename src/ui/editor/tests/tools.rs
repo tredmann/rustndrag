@@ -711,17 +711,15 @@ fn selected_text_changes_its_size_color_and_place(cx: &mut TestAppContext) {
     bench.keys("escape");
 }
 
-/// Zuschneiden gibt es noch nicht.
 #[gpui::test]
-fn keys_and_buttons_choose_every_tool_but_crop(cx: &mut TestAppContext) {
+fn keys_and_buttons_choose_every_tool(cx: &mut TestAppContext) {
     let mut bench = bench(vec![], cx);
     bench.press("tool-crop");
-    bench.keys("z");
-    assert_eq!(bench.state().0, Tool::Select);
+    assert_eq!(bench.state().0, Tool::Crop);
     bench.keys("p");
     assert_eq!(bench.state().0, Tool::Arrow);
     bench.keys("z");
-    assert_eq!(bench.state().0, Tool::Arrow);
+    assert_eq!(bench.state().0, Tool::Crop);
     bench.keys("t");
     assert_eq!(bench.state().0, Tool::Text);
     bench.press("tool-rect");
@@ -936,7 +934,7 @@ fn scrolling_alone_counts_as_dragging(cx: &mut TestAppContext) {
 fn drawing_tool_clears_the_selection(cx: &mut TestAppContext) {
     let start = vec![frame(50., 50., 100., 60.)];
     let mut bench = bench(start.clone(), cx);
-    for tool in ["tool-rect", "tool-arrow", "tool-text"] {
+    for tool in ["tool-rect", "tool-arrow", "tool-text", "tool-crop"] {
         bench.click((80., 50.));
         bench.press("tool-select");
         bench.keys("a");
@@ -946,8 +944,6 @@ fn drawing_tool_clears_the_selection(cx: &mut TestAppContext) {
         bench.keys("escape");
     }
     bench.click((80., 50.));
-    bench.keys("z");
-    assert_eq!(bench.state().1, Some(0), "gesperrt ändert nichts");
     bench.keys("r");
     bench.press("color-blue");
     bench.drag((200., 200.), (250., 250.));

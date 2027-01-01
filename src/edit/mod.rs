@@ -39,6 +39,17 @@ pub struct PixelRect {
     pub h: u32,
 }
 
+impl From<PixelRect> for Rect {
+    fn from(rect: PixelRect) -> Rect {
+        Rect {
+            x: rect.x.into(),
+            y: rect.y.into(),
+            w: rect.w.into(),
+            h: rect.h.into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Color {

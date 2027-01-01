@@ -6,8 +6,8 @@ use gpui::{
 };
 
 use super::canvas::View;
-use super::{CONTEXT, EditorWindow, NOT_TYPING};
-use crate::edit::{self, Color, Handle, Object, Rect, Shape};
+use super::{CONTEXT, EditorWindow, NOT_TYPING, cropping};
+use crate::edit::{self, Color, Handle, Object, PixelRect, Rect, Shape};
 use crate::platform::draw;
 use crate::ui::app::AppState;
 
@@ -38,11 +38,6 @@ impl Tool {
         Tool::Arrow,
         Tool::Text,
     ];
-
-    /// Zuschneiden gibt es noch nicht.
-    pub(super) fn is_ready(self) -> bool {
-        self != Tool::Crop
-    }
 }
 
 #[derive(Clone, PartialEq, Action)]
@@ -70,30 +65,80 @@ pub(super) fn bind_keys(cx: &mut App) {
 /// Ein laufendes Ziehen. Es steht für sich, `EditorWindow::edits` ändert sich erst
 /// am Ende.
 pub(super) struct Drag {
-    /// `None` für ein neues Objekt.
-    index: Option<usize>,
+    pub(super) track: Track,
+    pub(super) what: What,
+}
+
+/// Was gezogen wird. `now` ist das Ergebnis, `None` solange es noch ein Klick ist.
+pub(super) enum What {
+    Object {
+        /// `None` für ein neues Objekt.
+        index: Option<usize>,
+        before: Object,
+        now: Option<Object>,
+    },
+    /// Der Zuschnittrahmen.
+    Frame {
+        before: PixelRect,
+        now: Option<PixelRect>,
+    },
+}
+
+/// Der Weg der Maus.
+pub(super) struct Track {
     /// Ohne Griff wird verschoben.
-    handle: Option<Handle>,
-    /// Das Objekt vor dem Ziehen.
-    object: Object,
+    pub(super) handle: Option<Handle>,
     /// Wo die Maus gedrückt wurde, in Bildpixeln.
-    from: edit::Point,
+    pub(super) from: edit::Point,
     /// Wohin sie seither gezogen hat. Nur die Maus selbst, Scrollen und Zoomen
     /// zählen. Verschiebt sich die Fläche unter ihr, ist das kein Ziehen.
-    to: edit::Point,
+    pub(super) to: edit::Point,
     /// Derselbe Weg in Fensterpunkten.
     way: edit::Point,
     /// Vom Mauszeiger zur Mitte des Griffs, in Bildpixeln.
     grip: edit::Point,
     /// Wo die Maus zuletzt war, im Fenster.
-    at: Point<Pixels>,
+    pub(super) at: Point<Pixels>,
     /// Mit ⇧.
-    constrain: bool,
-    /// Das Ergebnis, `None` solange es noch ein Klick ist.
-    now: Option<Object>,
+    pub(super) constrain: bool,
 }
 
-impl Drag {
+impl Track {
+    fn new(from: edit::Point, event: &MouseDownEvent) -> Track {
+        Track {
+            handle: None,
+            from,
+            to: from,
+            way: edit::Point { x: 0., y: 0. },
+            grip: edit::Point { x: 0., y: 0. },
+            at: event.position,
+            constrain: event.modifiers.shift,
+        }
+    }
+
+    /// Der Griff bleibt unter der Maus, wie er gefasst wurde.
+    pub(super) fn grab(&mut self, grip: &Grip) {
+        self.handle = Some(grip.handle);
+        self.grip = edit::Point {
+            x: grip.center.x - self.from.x,
+            y: grip.center.y - self.from.y,
+        };
+    }
+
+    /// Wohin der Griff gezogen ist, in Bildpixeln.
+    pub(super) fn target(&self) -> edit::Point {
+        edit::Point {
+            x: self.to.x + self.grip.x,
+            y: self.to.y + self.grip.y,
+        }
+    }
+
+    /// Ob das kein Klick mehr ist.
+    fn is_far(&self) -> bool {
+        // Der Abzug fängt Rechenreste ab.
+        self.way.x.hypot(self.way.y) >= DRAG_START - 1e-3
+    }
+
     /// Ein Stück Weg, `points_per_pixel` Fensterpunkte je Bildpixel.
     fn advance(&mut self, x: f64, y: f64, points_per_pixel: f64) {
         self.way.x += x;
@@ -110,9 +155,10 @@ impl Drag {
         self.constrain = constrain;
     }
 
-    fn result(&self, factor: f64) -> Object {
+    /// Das Objekt nach diesem Weg.
+    fn result(&self, before: &Object, factor: f64) -> Object {
         let to = self.to;
-        let shape = edit::sharpened(&self.object.shape, factor);
+        let shape = edit::sharpened(&before.shape, factor);
         let shape = match (self.handle, &shape) {
             (None, Shape::Rect { .. }) => {
                 let (dx, dy) = (to.x - self.from.x, to.y - self.from.y);
@@ -120,10 +166,7 @@ impl Drag {
             }
             (None, _) => edit::moved(&shape, to.x - self.from.x, to.y - self.from.y),
             (Some(handle), _) => {
-                let mut to = edit::Point {
-                    x: to.x + self.grip.x,
-                    y: to.y + self.grip.y,
-                };
+                let mut to = self.target();
                 if let Shape::Rect { line, .. } = &shape {
                     // Vor dem Ziehen gerundet, dann bleibt ein Quadrat eines.
                     to.x = edit::sharp(to.x, line * factor);
@@ -134,22 +177,33 @@ impl Drag {
         };
         Object {
             shape,
-            color: self.object.color,
+            color: before.color,
         }
     }
 }
 
 impl EditorWindow {
+    /// Zuschneiden braucht das Bild.
+    pub(super) fn can_use(&self, tool: Tool) -> bool {
+        tool != Tool::Crop || self.original().is_some()
+    }
+
     pub(super) fn use_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
-        if tool.is_ready() && self.drag.is_none() {
-            self.finish_typing(cx);
-            if tool != Tool::Select {
-                // Sonst träfe eine neue Farbe noch das vorige Objekt.
-                self.selected = None;
-            }
-            self.tool = tool;
-            cx.notify();
+        let is_open = tool == Tool::Crop && self.cropping.is_some();
+        if self.drag.is_some() || is_open || !self.can_use(tool) {
+            return;
         }
+        self.finish_typing(cx);
+        self.close_crop(cx);
+        if tool != Tool::Select {
+            // Sonst träfe eine neue Farbe noch das vorige Objekt.
+            self.selected = None;
+        }
+        self.tool = tool;
+        if tool == Tool::Crop {
+            self.open_crop();
+        }
+        cx.notify();
     }
 
     pub(super) fn selected_object(&self) -> Option<&Object> {
@@ -162,9 +216,11 @@ impl EditorWindow {
         if let Some(typing) = &self.typing {
             return Some(typing.object());
         }
-        let object = match &self.drag {
-            Some(drag) if drag.index.is_none() => None,
-            Some(drag) => Some(drag.now.as_ref().unwrap_or(&drag.object)),
+        let object = match self.drag.as_ref().map(|drag| &drag.what) {
+            Some(What::Object { index, before, now }) => {
+                index.map(|_| now.as_ref().unwrap_or(before))
+            }
+            Some(What::Frame { .. }) => None,
             None => self.selected_object(),
         };
         object.cloned()
@@ -174,9 +230,10 @@ impl EditorWindow {
     pub(super) fn shown_objects(&self) -> Vec<Object> {
         let mut objects = self.edits.objects.clone();
         if let Some(drag) = &self.drag
-            && let Some(object) = &drag.now
+            && let What::Object { index, now, .. } = &drag.what
+            && let Some(object) = now
         {
-            put(&mut objects, drag.index, object.clone());
+            put(&mut objects, *index, object.clone());
         }
         if let Some(typing) = &self.typing {
             typing.put_into(&mut objects);
@@ -186,8 +243,11 @@ impl EditorWindow {
 
     /// Das Objekt, das gerade verschoben wird.
     pub(super) fn moving(&self) -> Option<usize> {
-        let drag = self.drag.as_ref()?;
-        drag.index.filter(|_| drag.handle.is_none())
+        let Drag { track, what } = self.drag.as_ref()?;
+        match what {
+            What::Object { index, .. } => index.filter(|_| track.handle.is_none()),
+            What::Frame { .. } => None,
+        }
     }
 
     pub(super) fn mouse_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
@@ -195,32 +255,20 @@ impl EditorWindow {
         self.finish_drag(cx);
         self.nudging = false;
         let from = self.view.to_image(event.position);
+        let mut track = Track::new(from, event);
+        if self.cropping.is_some() {
+            return self.crop_mouse_down(track, cx);
+        }
         if self.text_mouse_down(from, event.click_count, event.modifiers.shift, cx) {
             return;
         }
-        let mut drag = Drag {
-            index: None,
-            handle: None,
-            object: self.new_object(from, cx),
-            from,
-            to: from,
-            way: edit::Point { x: 0., y: 0. },
-            grip: edit::Point { x: 0., y: 0. },
-            at: event.position,
-            constrain: event.modifiers.shift,
-            now: None,
-        };
+        let (mut index, mut before) = (None, self.new_object(from, cx));
         match self.tool {
-            Tool::Rect => drag.handle = Some(Handle::BottomRight),
-            Tool::Arrow => drag.handle = Some(Handle::To),
+            Tool::Rect => track.handle = Some(Handle::BottomRight),
+            Tool::Arrow => track.handle = Some(Handle::To),
             Tool::Select => {
-                let grabbed = self.handle_at(event.position);
-                if let Some((handle, center)) = grabbed {
-                    drag.handle = Some(handle);
-                    drag.grip = edit::Point {
-                        x: center.x - from.x,
-                        y: center.y - from.y,
-                    };
+                if let Some(grip) = self.grip_at(event.position) {
+                    track.grab(&grip);
                 } else {
                     self.selected = self.object_at(from);
                 }
@@ -228,12 +276,14 @@ impl EditorWindow {
                 let Some(object) = self.selected_object() else {
                     return;
                 };
-                drag.object = object.clone();
-                drag.index = self.selected;
+                before = object.clone();
+                index = self.selected;
             }
             Tool::Crop | Tool::Text => return,
         }
-        self.drag = Some(drag);
+        let now = None;
+        let what = What::Object { index, before, now };
+        self.drag = Some(Drag { track, what });
     }
 
     /// Ein Objekt des gewählten Werkzeugs, noch ohne Größe.
@@ -261,19 +311,10 @@ impl EditorWindow {
         }
     }
 
-    /// Der nächste Griff des markierten Objekts unter der Maus, mit seiner Mitte.
-    fn handle_at(&self, at: Point<Pixels>) -> Option<(Handle, edit::Point)> {
+    /// Der Griff des markierten Objekts unter der Maus.
+    fn grip_at(&self, at: Point<Pixels>) -> Option<Grip> {
         let object = self.selected_object()?;
-        let away = |shown: Point<Pixels>| {
-            let (x, y) = (shown.x - at.x, shown.y - at.y);
-            f64::from(x.abs().max(y.abs()))
-        };
-        grips(&object.shape, self.factor, &self.view)
-            .into_iter()
-            .map(|grip| (away(grip.shown), grip))
-            .filter(|(away, _)| *away <= SLACK)
-            .min_by(|(a, _), (b, _)| a.total_cmp(b))
-            .map(|(_, grip)| (grip.handle, grip.center))
+        nearest(grips(&object.shape, self.factor, &self.view), at)
     }
 
     pub(super) fn object_at(&self, at: edit::Point) -> Option<usize> {
@@ -296,7 +337,8 @@ impl EditorWindow {
             // Das Loslassen ist nie angekommen.
             return self.finish_drag(cx);
         }
-        drag.mouse_at(event.position, event.modifiers.shift, &self.view);
+        drag.track
+            .mouse_at(event.position, event.modifiers.shift, &self.view);
         self.update_drag(cx);
     }
 
@@ -306,7 +348,8 @@ impl EditorWindow {
         }
         self.text_mouse_up();
         if let Some(drag) = &mut self.drag {
-            drag.mouse_at(event.position, event.modifiers.shift, &self.view);
+            drag.track
+                .mouse_at(event.position, event.modifiers.shift, &self.view);
             self.update_drag(cx);
             self.finish_drag(cx);
         }
@@ -318,7 +361,7 @@ impl EditorWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(drag) = &mut self.drag {
-            drag.constrain = event.modifiers.shift;
+            drag.track.constrain = event.modifiers.shift;
             self.update_drag(cx);
         }
     }
@@ -328,64 +371,81 @@ impl EditorWindow {
         if self.original().is_none() {
             return;
         }
-        let under_mouse = |this: &Self| Some(this.view.to_image(this.drag.as_ref()?.at));
+        let under_mouse = |this: &Self| Some(this.view.to_image(this.drag.as_ref()?.track.at));
         let before = under_mouse(self);
         change(&mut self.view);
         let after = under_mouse(self);
         if let (Some(drag), Some(before), Some(after)) = (&mut self.drag, before, after) {
             let scale = 1. / self.view.image_pixels(1.);
             let (x, y) = (after.x - before.x, after.y - before.y);
-            drag.advance(x * scale, y * scale, scale);
+            drag.track.advance(x * scale, y * scale, scale);
             self.update_drag(cx);
         }
         cx.notify();
     }
 
-    /// Bringt das gezogene Objekt auf den Stand der Maus.
+    /// Bringt Objekt oder Rahmen auf den Stand der Maus.
     fn update_drag(&mut self, cx: &mut Context<Self>) {
-        let Some(drag) = &mut self.drag else {
+        let whole = self.whole();
+        let Some(Drag { track, what }) = &mut self.drag else {
             return;
         };
-        // Der Abzug fängt Rechenreste ab.
-        let far = drag.way.x.hypot(drag.way.y) >= DRAG_START - 1e-3;
-        let is_new = drag.index.is_none();
-        // Ein vorhandenes Objekt folgt danach auch auf kleinem Weg.
-        if far || (!is_new && drag.now.is_some()) {
-            let object = drag.result(self.factor);
-            if !is_invisible(&object.shape, is_new) {
-                drag.now = Some(object);
-            } else if is_new {
-                drag.now = None;
+        // Vorhandenes folgt nach dem Anfang auch auf kleinem Weg.
+        let counts = |is_new: bool, begun: bool| track.is_far() || (!is_new && begun);
+        match what {
+            What::Object { index, before, now } => {
+                let is_new = index.is_none();
+                if counts(is_new, now.is_some()) {
+                    let object = track.result(before, self.factor);
+                    if !is_invisible(&object.shape, is_new) {
+                        *now = Some(object);
+                    } else if is_new {
+                        *now = None;
+                    }
+                } else {
+                    *now = None;
+                }
             }
-        } else {
-            drag.now = None;
+            What::Frame { before, now } => {
+                *now = whole
+                    .filter(|_| counts(cropping::is_new(*before), now.is_some()))
+                    .and_then(|whole| cropping::dragged(track, *before, whole));
+            }
         }
         cx.notify();
     }
 
-    /// Übernimmt das laufende Ziehen als einen Schritt.
+    /// Übernimmt das laufende Ziehen als einen Schritt. Der Zuschnittrahmen bleibt
+    /// danach offen.
     pub(super) fn finish_drag(&mut self, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else {
             return;
         };
         cx.notify();
-        let Some(object) = drag.now else {
+        let (index, object) = match drag.what {
+            What::Object { index, now, .. } => (index, now),
+            What::Frame { now, .. } => {
+                self.cropping = now.or(self.cropping);
+                return;
+            }
+        };
+        let Some(object) = object else {
             return;
         };
         let mut edits = self.edits.clone();
-        let index = put(&mut edits.objects, drag.index, object);
+        let index = put(&mut edits.objects, index, object);
         self.apply(edits, cx);
         self.selected = Some(index);
         self.tool = Tool::Select;
     }
 
     /// Eine offene Eingabe ist dabei der letzte Schritt. Steht in ihr nichts Neues,
-    /// endet sie nur.
+    /// endet sie nur. Ein offener Zuschnittrahmen verfällt, sonst ändert sich nichts.
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
-        if self.typing.is_some() && !self.finish_typing(cx) {
+        if self.drag.is_some() || (self.typing.is_some() && !self.finish_typing(cx)) {
             return;
         }
-        if self.drag.is_none() && self.history.undo() {
+        if !self.close_crop(cx) && self.history.undo() {
             self.save_step(cx);
         }
     }
@@ -395,7 +455,7 @@ impl EditorWindow {
             self.finish_typing(cx);
             return;
         }
-        if self.drag.is_none() && self.history.redo() {
+        if self.drag.is_none() && !self.close_crop(cx) && self.history.redo() {
             self.save_step(cx);
         }
     }
@@ -412,7 +472,7 @@ impl EditorWindow {
     }
 
     /// Esc: bricht erst das Ziehen ab, dann das Werkzeug, dann die Markierung. Ein
-    /// offener Text bleibt dabei und ist danach markiert.
+    /// offener Text bleibt dabei und ist danach markiert, ein Zuschnittrahmen verfällt.
     pub(super) fn cancel(&mut self, cx: &mut Context<Self>) {
         if self.drag.take().is_none() {
             if self.typing.is_some() {
@@ -420,6 +480,7 @@ impl EditorWindow {
             } else if self.tool == Tool::Select {
                 self.selected = None;
             }
+            self.close_crop(cx);
             self.tool = Tool::Select;
         }
         cx.notify();
@@ -506,6 +567,20 @@ pub(super) struct Grip {
     center: edit::Point,
     /// Seine Mitte im Fenster.
     pub(super) shown: Point<Pixels>,
+}
+
+/// Der nächste Griff unter der Maus.
+pub(super) fn nearest(grips: Vec<Grip>, at: Point<Pixels>) -> Option<Grip> {
+    let away = |shown: Point<Pixels>| {
+        let (x, y) = (shown.x - at.x, shown.y - at.y);
+        f64::from(x.abs().max(y.abs()))
+    };
+    grips
+        .into_iter()
+        .map(|grip| (away(grip.shown), grip))
+        .filter(|(away, _)| *away <= SLACK)
+        .min_by(|(a, _), (b, _)| a.total_cmp(b))
+        .map(|(_, grip)| grip)
 }
 
 /// Die Griffe eines Objekts. Von seiner Linie bleibt immer etwas frei, an dem es

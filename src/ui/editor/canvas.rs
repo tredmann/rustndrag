@@ -6,15 +6,15 @@ use std::sync::Arc;
 
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, Corners, DispatchPhase, ElementInputHandler, Entity,
-    IntoElement, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, RenderImage, Styled as _,
-    WeakEntity, Window, canvas, outline, point, px, quad, size, white,
+    Hsla, IntoElement, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, RenderImage,
+    Styled as _, WeakEntity, Window, canvas, outline, point, px, quad, size, white,
 };
 use gpui_component::ActiveTheme as _;
 use image::imageops::crop_imm;
 use image::{Frame, RgbaImage};
 
-use super::EditorWindow;
 use super::tools::grips;
+use super::{EditorWindow, cropping};
 use crate::edit::{self, Object, PixelRect, Rect, Shape};
 use crate::platform::draw::{self, MAX_TEXTURE};
 use crate::ui::thumb_cache::to_render;
@@ -283,6 +283,42 @@ impl View {
         within(at.x, x, w) && within(at.y, y, h)
     }
 
+    /// Wo diese Bildpixel im Fenster liegen, auf ganzen Gerätepixeln.
+    pub(super) fn pixels_in_window(&self, rect: PixelRect) -> Bounds<Pixels> {
+        self.area_in_window(Area::rounded(rect, self.zoom()))
+    }
+
+    /// Der gezeigte Ausschnitt ohne `inner`, in bis zu vier Streifen.
+    pub(super) fn around(&self, inner: PixelRect) -> impl Iterator<Item = Bounds<Pixels>> {
+        let all = Area::rounded(self.shown, self.zoom());
+        let inner = Area::rounded(inner, self.zoom());
+        let beside = Area {
+            y0: inner.y0,
+            y1: inner.y1,
+            ..all
+        };
+        let strips = [
+            Area {
+                y1: inner.y0,
+                ..all
+            },
+            Area {
+                y0: inner.y1,
+                ..all
+            },
+            Area {
+                x1: inner.x0,
+                ..beside
+            },
+            Area {
+                x0: inner.x1,
+                ..beside
+            },
+        ];
+        let strips = strips.into_iter().filter(|strip| !strip.is_empty());
+        strips.map(|strip| self.area_in_window(strip))
+    }
+
     fn area_in_window(&self, area: Area) -> Bounds<Pixels> {
         let (x, y) = self.origin();
         let points = |pixels: i64| px((pixels as f64 / self.device) as f32);
@@ -515,11 +551,14 @@ impl EditorWindow {
         })
     }
 
-    /// Rahmen und Griffe des markierten Objekts oder Einfügemarke und Auswahl beim
-    /// Tippen. Sie gibt es nur im Fenster, nie in einer Datei.
+    /// Rahmen und Griffe des markierten Objekts, Einfügemarke und Auswahl beim Tippen
+    /// oder der Zuschnittrahmen. Sie gibt es nur im Fenster, nie in einer Datei.
     pub(super) fn marks(&self, cx: &App) -> Vec<PaintQuad> {
         if let Some(typing) = &self.typing {
             return typing.marks(&self.view, cx);
+        }
+        if let Some(frame) = self.shown_frame() {
+            return cropping::marks(frame, &self.view, cx);
         }
         let Some(Object { shape, .. }) = self.marked_object() else {
             return Vec::new();
@@ -539,12 +578,16 @@ impl EditorWindow {
         };
         let frame = frame.map(|frame| outline(frame, accent, BorderStyle::Solid));
         let grips = grips(&shape, self.factor, &self.view);
-        let handles = grips.into_iter().map(|grip| {
-            let bounds = Bounds::centered_at(grip.shown, size(HANDLE, HANDLE));
-            quad(bounds, px(1.), white(), px(1.), accent, BorderStyle::Solid)
-        });
+        let handles = grips
+            .into_iter()
+            .map(|grip| handle_mark(grip.shown, accent));
         frame.into_iter().chain(handles).collect()
     }
+}
+
+pub(super) fn handle_mark(at: Point<Pixels>, border: Hsla) -> PaintQuad {
+    let bounds = Bounds::centered_at(at, size(HANDLE, HANDLE));
+    quad(bounds, px(1.), white(), px(1.), border, BorderStyle::Solid)
 }
 
 pub(super) fn surface(editor: Entity<EditorWindow>) -> impl IntoElement {
