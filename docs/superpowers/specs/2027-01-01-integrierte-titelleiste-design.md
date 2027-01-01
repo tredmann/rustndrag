@@ -51,7 +51,7 @@ Ampelknöpfe, daneben Bereich, Fenster, Bildschirm, rechts die Suche mit Lupe. B
 ### Raster und Verlauf
 
 - Das Raster füllt das ganze Fenster. Die erste Reihe beginnt ungescrollt bei 68 Punkt: 52 für die obere Zeile und der heutige Abstand von 16.
-- Der Verlauf liegt über dem Raster und unter der Bedienung, von 0 bis 68 Punkt. Er hat die Farbe des Fensters: deckend am Rand, 90 % bei etwa 41 Punkt, dann auslaufend bis 0. Ungescrollt verdeckt er nichts [V].
+- Der Verlauf liegt über dem Raster und unter der Bedienung, von 0 bis 68 Punkt. Er hat die Farbe des Fensters und wird gleichmäßig schwächer: ganz deckend erst am Rand, etwa 62 % auf Höhe der Knöpfe, 0 bei 68 [N]. Ungescrollt verdeckt er nichts [V]. Der erste Entwurf deckte neben den Knöpfen noch über 90 % und wirkte in der echten App dort schwarz. Der Nutzer wollte die Bilder durchscheinen sehen, ein wenig wie Glas bei Apple.
 - Knöpfe und Suche bekommen eine deckende Fläche, damit kein Bild durchscheint [V].
 - Klicks in der oberen Zeile treffen nie ein Bild darunter. Scrollen geht dort weiterhin [E].
 - Unten endet das Raster mit 68 Punkt freiem Platz. So lassen sich auch die letzten Namen über die Leisten scrollen [V].
@@ -111,7 +111,6 @@ Die kleinste Breite bleibt 620 Punkt. Unter 760 Punkt [E]
 ## Technik
 
 - **Symbole:** eigene, einfache SVG im Code, gezeichnet über `Icon::data` aus `gpui-component`. Die App hat bisher keine Bilddateien für die Oberfläche und braucht dafür keine [E].
-- **Verlauf:** GPUI kann nur zwei Farbpunkte je Verlauf, deshalb liegen zwei Flächen untereinander [E].
 - **Raster:** oberer und unterer Rand als Innenabstand der Liste. GPUI rechnet ihn beim Springen zu einem Eintrag ein.
 - **Neue Texte** in `locales/de.yml` und `en.yml`: „Bearbeiten“ / „Edit“ und die kurze Anzahl „%{selected} von %{total}“ / „%{selected} of %{total}“, dazu die Treffer mit Ein- und Mehrzahl: „1 Treffer“, „6 Treffer“ / „1 result“, „6 results“.
 - **Fenstergrößen:** Die Titelleiste zählt jetzt zum Inhalt. Die Zahlen bleiben trotzdem: Library anfangs 960 × 680, mindestens 620 × 360, Editor anfangs 1100 × 760, mindestens 640 × 420, Einstellungen 810 hoch. Die zuerst geplanten 780 reichten nicht, der Inhalt ließ sich um 6 Punkt scrollen [E].

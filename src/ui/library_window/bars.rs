@@ -20,9 +20,6 @@ use crate::ui::{icons, strings};
 
 /// Der Verlauf endet, wo ungescrollt die ersten Bilder beginnen.
 const FADE_HEIGHT: f32 = 68.;
-/// Bis hier verdeckt er fast ganz, danach läuft er aus.
-const FADE_BEND: f32 = 41.;
-const FADE_BEND_OPACITY: f32 = 0.9;
 
 /// Abstand der Leisten zum Rand des Fensters.
 const BAR_MARGIN: f32 = 16.;
@@ -277,23 +274,20 @@ fn icon_button(
         .tooltip(tooltip)
 }
 
-/// Zwei Flächen untereinander, weil GPUI je Verlauf nur zwei Farbpunkte kennt.
-/// Ohne Ereignisse, Klicks gehen an das Raster.
+/// Wird gleichmäßig schwächer und deckt erst am Fensterrand ganz, damit die Bilder
+/// neben den Knöpfen durchscheinen. Ohne Ereignisse, Klicks gehen an das Raster.
 pub(super) fn fade(cx: &App) -> impl IntoElement + use<> {
     let color = cx.theme().background;
-    let part = |height: f32, from: f32, to: f32| -> Div {
-        div().h(px(height)).bg(linear_gradient(
-            180.,
-            linear_color_stop(color.opacity(from), 0.),
-            linear_color_stop(color.opacity(to), 1.),
-        ))
-    };
     div()
         .debug_selector(|| "fade".to_string())
         .absolute()
         .top_0()
         .left_0()
         .right_0()
-        .child(part(FADE_BEND, 1., FADE_BEND_OPACITY))
-        .child(part(FADE_HEIGHT - FADE_BEND, FADE_BEND_OPACITY, 0.))
+        .h(px(FADE_HEIGHT))
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(color, 0.),
+            linear_color_stop(color.opacity(0.), 1.),
+        ))
 }
