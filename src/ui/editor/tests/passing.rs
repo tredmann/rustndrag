@@ -304,6 +304,156 @@ fn message_just_before_closing_moves_to_the_library(cx: &mut TestAppContext) {
     assert_eq!(library_errors(cx), ["Hinweis"]);
 }
 
+// ---- Aus der Library, bei offener Eingabe im Editor
+
+fn drag_cell(cell: &'static str, library: &mut VisualTestContext) {
+    let from = library.debug_bounds(cell).unwrap().center();
+    library.simulate_mouse_down(from, LEFT, Modifiers::none());
+    let to = from + point(px(20.), px(5.));
+    library.simulate_mouse_move(to, LEFT, Modifiers::none());
+    library.run_until_parked();
+}
+
+fn select_cell(cell: &'static str, modifiers: Modifiers, library: &mut VisualTestContext) {
+    let at = library.debug_bounds(cell).unwrap().center();
+    library.simulate_click(at, modifiers);
+}
+
+/// Die Ziehdatei dieser Aufnahme.
+fn drag_file(name: &str, cx: &mut TestAppContext) -> Vec<u8> {
+    let id = entry(name, cx).id;
+    let cache = cx.read(|cx| AppState::cache_dir(cx).to_path_buf());
+    fs::read(cache.join("drag").join(id).join(format!("{name}.png"))).unwrap()
+}
+
+/// Gibt „a“ aus der Library weiter und liefert die Bytes.
+fn pass_on_from_library(
+    by_drag: bool,
+    library: &mut VisualTestContext,
+    cx: &mut TestAppContext,
+) -> Vec<u8> {
+    if by_drag {
+        drag_cell("cell-a", library);
+        assert!(has_drag(cx));
+        drag_file("a", cx)
+    } else {
+        select_cell("cell-a", Modifiers::none(), library);
+        library.simulate_keystrokes("cmd-c");
+        copied(cx).unwrap()
+    }
+}
+
+#[gpui::test]
+fn library_takes_over_the_open_frame(cx: &mut TestAppContext) {
+    for by_drag in [false, true] {
+        let mut bench = bench(vec![], cx);
+        let mut library = open_library(cx);
+        bench.open_frame();
+        let png = pass_on_from_library(by_drag, &mut library, cx);
+        assert_eq!(size_of(&png), (100, 80));
+        let crop = entry("a", cx).edits.unwrap().crop;
+        assert_eq!(crop, Some(pixel_rect(100, 50, 100, 80)));
+        assert_eq!((bench.state().0, bench.has_steps()), (Tool::Select, true));
+        assert_eq!(library_errors(cx), [""; 0]);
+        end_round(&mut library, cx);
+    }
+}
+
+#[gpui::test]
+fn library_takes_over_the_open_text(cx: &mut TestAppContext) {
+    for by_drag in [false, true] {
+        let mut bench = bench(vec![], cx);
+        let mut library = open_library(cx);
+        bench.start_text((110., 90.), "Ä");
+        let png = pass_on_from_library(by_drag, &mut library, cx);
+        let image = image::load_from_memory(&png).unwrap().into_rgba8();
+        assert!(image.pixels().any(|p| *p != Rgba([10, 20, 30, 255])));
+        assert_eq!((bench.typed(), bench.saved().len()), (None, 1));
+        end_round(&mut library, cx);
+    }
+}
+
+/// Der Rahmen wird gerade noch aufgezogen.
+#[gpui::test]
+fn library_ends_a_running_drag_in_the_editor(cx: &mut TestAppContext) {
+    for by_drag in [false, true] {
+        let mut bench = bench(vec![], cx);
+        let mut library = open_library(cx);
+        bench.keys("z");
+        bench.down((100., 50.));
+        bench.drag_to((200., 130.), Modifiers::none());
+        let png = pass_on_from_library(by_drag, &mut library, cx);
+        assert_eq!(size_of(&png), (100, 80));
+        end_round(&mut library, cx);
+    }
+}
+
+#[gpui::test]
+fn untouched_frame_is_no_step_for_the_library(cx: &mut TestAppContext) {
+    for by_drag in [false, true] {
+        let mut bench = bench(vec![], cx);
+        let mut library = open_library(cx);
+        bench.keys("z");
+        let png = pass_on_from_library(by_drag, &mut library, cx);
+        assert_eq!(size_of(&png), (400, 300));
+        assert_eq!(entry("a", cx).edits, None);
+        // Wie beim Weitergeben aus dem Editor endet das Zuschneiden trotzdem.
+        assert_eq!((bench.state().0, bench.has_steps()), (Tool::Select, false));
+        end_round(&mut library, cx);
+    }
+}
+
+#[gpui::test]
+fn library_ends_input_only_for_what_it_passes_on(cx: &mut TestAppContext) {
+    // Kopiert wird nur das erste ausgewählte, hier „b“.
+    let mut first = bench(vec![], cx);
+    let mut library = open_library(cx);
+    first.open_frame();
+    select_cell("cell-b", Modifiers::none(), &mut library);
+    select_cell("cell-a", Modifiers::command(), &mut library);
+    library.simulate_keystrokes("cmd-c");
+    assert_eq!(copied_size(cx), Some((40, 30)));
+    assert_eq!(first.state().0, Tool::Crop);
+    assert_eq!(entry("a", cx).edits, None);
+
+    drag_cell("cell-b", &mut library);
+    assert!(has_drag(cx));
+    assert_eq!(size_of(&drag_file("a", cx)), (100, 80));
+    assert_eq!(size_of(&drag_file("b", cx)), (40, 30));
+    assert_eq!(first.state().0, Tool::Select);
+    assert_eq!(library_errors(cx), [""; 0]);
+}
+
+#[gpui::test]
+fn failed_save_of_open_input_is_reported_in_the_library(cx: &mut TestAppContext) {
+    for by_drag in [false, true] {
+        let mut bench = bench(vec![], cx);
+        let mut library = open_library(cx);
+        block_saving(cx);
+        bench.open_frame();
+        if by_drag {
+            drag_cell("cell-a", &mut library);
+            assert!(!has_drag(cx));
+        } else {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("vorher".into()));
+            select_cell("cell-a", Modifiers::none(), &mut library);
+            library.simulate_keystrokes("cmd-c");
+            assert_eq!(copied(cx), None);
+        }
+        let errors = library_errors(cx);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].ends_with(UNSAVED), "{errors:?}");
+        assert!(bench.error().is_some());
+        end_round(&mut library, cx);
+    }
+}
+
+/// Lässt los und schließt alles, sonst reichte es in die nächste Runde hinein.
+fn end_round(library: &mut VisualTestContext, cx: &mut TestAppContext) {
+    library.simulate_mouse_up(point(px(5.), px(5.)), LEFT, Modifiers::none());
+    close_all(cx);
+}
+
 // ---- Meldungen nach dem letzten Fenster
 
 /// Offen ist nur die Library, sie zeigt diese Meldungen, und die App ist `exits` mal
@@ -712,6 +862,38 @@ fn outdated_preparation_leaves_the_dragged_file_alone(cx: &mut TestAppContext) {
     let file = bench.handed_over().unwrap();
     assert_eq!(file.file_name().unwrap(), "c.png");
     assert!(file.exists());
+}
+
+/// Auch ein älteres Ziehen, das noch wartet, räumt dem neueren nichts weg.
+#[gpui::test(iterations = 30)]
+fn outdated_drag_leaves_the_file_of_the_newer_one_alone(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    let id = entry("a", cx).id;
+    let waiting = bench.library.store.announce(&id);
+    // Lebt, bis das nächste Ziehen beginnt.
+    let mut running = Rc::new(());
+    for name in ["b", "c"] {
+        cx.update(|cx| AppState::model(cx).update(cx, |model, cx| model.rename(&id, name, cx)))
+            .unwrap();
+        cx.run_until_parked();
+        running = Rc::new(());
+        let entry = cx.read(|cx| AppState::model(cx).read(cx).entry(&id).cloned());
+        let dragged = Rc::downgrade(&running);
+        bench
+            .editor
+            .update_in(&mut bench.window, |editor, window, cx| {
+                handout::begin_drag(editor, vec![entry.unwrap()], dragged, window, cx);
+            });
+    }
+    let a = cx.read(|cx| AppState::model(cx).read(cx).entry(&id).cloned());
+    let edits = Edits::default();
+    let store = &bench.library.store;
+    store.save_edits(&a.unwrap(), &edits, waiting).unwrap();
+    cx.run_until_parked();
+    let file = bench.handed_over().unwrap();
+    assert_eq!(file.file_name().unwrap(), "c.png");
+    assert!(file.exists());
+    drop(running);
 }
 
 /// Wie die Library: Gültig ist, was beim Ziehen auf der Platte steht.

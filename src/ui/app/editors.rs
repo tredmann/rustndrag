@@ -156,6 +156,21 @@ impl AppState {
         editors.len() < open
     }
 
+    /// Übernimmt alles Offene in den Editoren dieser Aufnahmen, bevor die Library sie
+    /// weitergibt. Sonst ginge hinaus, was im Editor schon wie entfernt aussieht.
+    pub(in crate::ui) fn finish_input_of(ids: &[String], cx: &mut App) {
+        let editors = &cx.global::<AppState>().editors;
+        let open: Vec<_> = editors
+            .iter()
+            .filter(|editor| ids.contains(&editor.id))
+            .filter_map(|editor| editor.view.upgrade())
+            .collect();
+        // Ohne Umweg über das Fenster, denn gerade kann eines an der Reihe sein.
+        for view in open {
+            view.update(cx, |view, cx| view.finish_input(cx));
+        }
+    }
+
     /// Übernimmt offene Eingaben aller Editoren.
     pub(super) fn commit_editors(cx: &mut App) {
         let editors = &cx.global::<AppState>().editors;

@@ -154,13 +154,14 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - **Überall gilt der bearbeitete Stand:** Kopieren, Herausziehen, Vorschaubild, Dateigröße in der Library und Schnellvorschau. Ist eine offene Schnellvorschau gerade bei diesem Bild, zeigt sie den neuen Stand [E].
 - Die Ausgabe hat die volle Auflösung des sichtbaren Ausschnitts und wartet, bis der neueste Stand fertig gezeichnet ist. Ein veralteter Stand wird nie ausgegeben [E].
 - Ist beim Kopieren oder Herausziehen noch ein Zuschneiderahmen oder eine Texteingabe offen, wird sie vorher übernommen. Sonst ginge hinaus, was abgedunkelt schon wie entfernt aussieht [E].
+  - Das gilt auch beim Weitergeben aus der Library, und dort nur für die Editoren der Aufnahmen, die wirklich hinausgehen. Ein Ziehen mit der Maus, das in so einem Editor noch läuft, wird wie beim Schließen übernommen. Ein unberührter Rahmen ist auch hier kein Schritt. Vorschaubild und Schnellvorschau beenden keine offene Eingabe [E].
 - Der Griff im Editor ist erst benutzbar, wenn das Bild fertig ist. In der Library bleibt es bei höchstens 2 Sekunden Warten, danach bricht das Ziehen mit einer Meldung ab [E].
   - Dafür entsteht die Datei zum Herausziehen schon beim Öffnen und nach jedem Speichern oder Umbenennen. Das Ziehen bereitet sie trotzdem neu vor, damit es auch eine fremde Änderung am Original bemerkt [E].
   - Hat eine andere App die Datei schon bekommen, bleibt sie bis zum nächsten Ziehen, wie sie ist. Der Griff ist dann trotzdem frei [E].
   - War beim Drücken noch etwas offen, wartet auch das Ziehen aus dem Editor bis zu 2 Sekunden auf das Speichern [E].
   - Ist die Maustaste schon losgelassen, wenn das Ziehen an macOS gehen soll, beginnt in Editor und Library keines. Eine Meldung erscheint nur, wenn vorher auf die Dateien gewartet wurde [E]. Schließt sich der Editor, endet sein Ziehen ebenfalls [E].
 - Solange sich ein Stand nicht speichern lässt, wird diese Aufnahme nirgends ausgegeben, auch nicht aus der Library. Eine Meldung nennt den Grund [E].
-  - Vorschaubild und Schnellvorschau geben nichts weiter. Sie zeigen dann das letzte gespeicherte Bild [E].
+  - Vorschaubild und Schnellvorschau geben nichts weiter. Sie zeigen dann das letzte gespeicherte Bild [E]. Kurz nach einem gescheiterten Speichern kann darin noch das nicht gespeicherte Bild zu sehen sein; Kopieren und Herausziehen bleiben auch dann gesperrt [E].
 - Wird mehrmals kurz nacheinander kopiert, gilt das letzte Kopieren, auch wenn ein früheres länger auf das Speichern wartet [E]. Das gilt über Library und alle Editoren hinweg, und auch ein im Editor kopierter Text löst ein noch wartendes Bild ab [E].
 - Scheitert das Kopieren, bleibt die Zwischenablage, wie sie war. Meldungen zum Kopieren und Herausziehen stehen dort, wo es begonnen hat, im Editor bis zum Ausblenden mit ✕. Ist er schon zu oder schließt er sich von selbst, zeigt sie die Library [E].
   - Die Library öffnet sich dafür oder kommt nach vorn, auch wenn kein anderes Fenster mehr offen ist. Die App endet nicht, bevor das entschieden ist: Auch das Vorbereiten einer Ziehdatei zählt als offener Auftrag. Dasselbe gilt für ein Kopieren oder Ziehen aus einer Library, die inzwischen zu ist [E].
@@ -175,7 +176,7 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
   - `edited.png`: das fertige Bild. Es lässt sich jederzeit neu erzeugen; fehlt es oder passt es nicht zu `edits.json`, geschieht das von selbst.
 - `original.png` wird nie geschrieben. Ohne Objekte und Zuschnitt gibt es keine der beiden Dateien, dann gilt das Original [E].
 - Gespeichert wird nach jedem abgeschlossenen Schritt im Hintergrund, geschrieben wird erst neben die Datei und dann umbenannt. Eine Texteingabe wird spätestens beim Schließen oder Beenden übernommen [E].
-  - Alle Aufnahmen teilen sich eine Reihe beim Speichern. Das Zeichnen eines 5K-Bildes dauert rund 0,1 Sekunden, mehrere Editoren warten also höchstens kurz aufeinander [E].
+  - Alle Aufnahmen teilen sich eine Reihe beim Speichern. Das Zeichnen eines 5K-Bildes dauert rund 0,1 Sekunden, ein ganzes Speichern dauerte in einem einzelnen Durchlauf mit einem künstlichen 5K-Bild 0,25 Sekunden; mehrere Editoren warten also höchstens kurz aufeinander [E].
 - Eine Änderung, die erst während des Beendens kommt, wird nicht mehr angenommen. Die App bleibt dann offen, der Grund steht im Editor, und die Aufnahme wird bis zum nächsten gelungenen Speichern nicht ausgegeben [E].
 - Beenden wartet auf offenes Speichern wie bisher. Scheitert das Speichern, steht der Grund im Editor. Das erste Schließen lässt ihn dann offen, das zweite schließt ihn und verwirft den ungespeicherten Stand [E].
   - Schließen wartet auf offenes Speichern und sagt das im Fenster, damit es nicht hängengeblieben wirkt [E]. Ein Ziehen, das erst währenddessen beginnt, wird noch übernommen und gespeichert [E].
@@ -189,7 +190,7 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
   - Ein Farbprofil, das eine andere App in das Original geschrieben hat, wird im bearbeiteten Bild nicht beachtet. Eigene Aufnahmen haben keines [E].
   - Der begrenzte Zuschnitt ersetzt den alten in `edits.json`. Bekommt das Original später wieder seine frühere Größe, bleibt es dabei. So stimmen Datei, Anzeige und Meldung überein [E].
   - Bemerkt Rustndrag eine solche Änderung beim Anzeigen oder Weitergeben, übernimmt die Library Dateigröße und Vorschaubild. Gesucht wird danach nicht [E].
-  - Ob eine Datei noch dieselbe ist, zeigen Größe und Änderungszeit, die `edits.json` für Original und Ergebnis festhält [E].
+  - Ob eine Datei noch dieselbe ist, zeigen Größe und Änderungszeit, die `edits.json` für Original und Ergebnis festhält [E]. Eine von Hand geänderte `edits.json` fällt deshalb bis zum nächsten Speichern nicht auf [E].
 - `edits.json` ist getrennt von `meta.json`, damit Umbenennen und Bearbeiten nie dieselbe Datei schreiben [E]. Der zurückgestellte Mangel, dass Umbenennen die Metadaten nicht neu einliest, kann dadurch keine Bearbeitung überschreiben.
 - Eine unlesbare `edits.json` oder eine mit neuerer Version macht die Aufnahme zu einem defekten Eintrag: gemeldet, nie gelöscht, nicht ausgebbar. Das Original ersatzweise auszugeben könnte Weggeschnittenes verraten [E].
 

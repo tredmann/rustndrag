@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
-use std::sync::Mutex;
 use std::sync::mpsc::{self, TryRecvError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use gpui::{
@@ -104,8 +104,13 @@ fn show_message<S: DragSource>(source: &WeakEntity<S>, message: SharedString, cx
     }
 }
 
-/// Pfade oder die schon gemeldete Ablehnung.
+/// Pfade, oder nichts nach einem gemeldeten Fehler oder einem neueren Ziehen.
 type DragFiles = Result<Vec<PathBuf>, ()>;
+
+/// Auch nach einem Absturz in einem anderen Thread, denn halbe Stände gibt es hier nicht.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Ordnet Vorbereitungen derselben Ziehdatei, denn jede räumt im Ordner der Aufnahme
 /// auf und träfe sonst die Datei, die eine andere App gerade bekommt.
@@ -119,34 +124,37 @@ pub(super) struct Preparations {
 
 impl Preparations {
     fn begin(&self, id: &str) -> u64 {
-        let mut newest = self.newest.lock().unwrap();
+        let mut newest = lock(&self.newest);
         let number = newest.entry(id.to_string()).or_default();
         *number += 1;
         *number
     }
 
+    fn write(&self) -> MutexGuard<'_, ()> {
+        lock(&self.writing)
+    }
+
     fn is_newest(&self, id: &str, number: u64) -> bool {
-        self.newest.lock().unwrap().get(id) == Some(&number)
+        lock(&self.newest).get(id) == Some(&number)
     }
 }
 
-/// Bereitet die Datei vor, bevor jemand zieht. Beginnt inzwischen ein Ziehen oder eine
-/// neuere Vorbereitung, schreibt diese hier nichts mehr.
+/// Bereitet die Datei vor, bevor jemand zieht.
 pub(super) fn prepare_ahead<S: DragSource>(
     source: WeakEntity<S>,
     entry: Entry,
     cx: &mut App,
 ) -> Task<Option<(String, OutputError)>> {
-    prepare(source, vec![entry], true, |_| (), cx)
+    prepare(source, vec![entry], |_| (), cx)
 }
 
 /// Bereitet die Ziehdateien im Hintergrund vor. `done` läuft auch dort, denn der
 /// UI-Thread wartet vielleicht darauf. Zurück kommt ein Fehler mit dem Namen der
-/// Aufnahme.
+/// Aufnahme. Beginnt inzwischen eine neuere Vorbereitung, schreibt diese für dieselbe
+/// Aufnahme nichts mehr: Ein Ziehen dazu ist dann schon zu Ende.
 fn prepare<S: DragSource>(
     source: WeakEntity<S>,
     entries: Vec<Entry>,
-    ahead: bool,
     done: impl FnOnce(DragFiles) + Send + 'static,
     cx: &mut App,
 ) -> Task<Option<(String, OutputError)>> {
@@ -171,29 +179,29 @@ fn prepare<S: DragSource>(
                 let mut outputs = Vec::new();
                 let mut files = Vec::new();
                 let mut failure = None;
+                let mut outdated = false;
                 for (entry, number) in entries.into_iter().zip(numbers) {
                     let prepared = async {
                         let output = store.output(&entry).await?;
                         let file = {
-                            let _writing = preparations.writing.lock().unwrap();
-                            if ahead && !preparations.is_newest(&entry.id, number) {
-                                None
-                            } else {
-                                Some(output::prepare_drag_file(&entry, &output.path, &cache))
-                            }
+                            let _writing = preparations.write();
+                            preparations
+                                .is_newest(&entry.id, number)
+                                .then(|| output::prepare_drag_file(&entry, &output.path, &cache))
                         };
                         outputs.push((entry.clone(), output));
                         Ok::<_, OutputError>(file.transpose()?)
                     };
                     match prepared.await {
-                        Ok(file) => files.extend(file),
+                        Ok(Some(file)) => files.push(file),
+                        Ok(None) => outdated = true,
                         Err(err) => {
                             failure = Some((entry.meta.name, err));
                             break;
                         }
                     }
                 }
-                done(if failure.is_none() {
+                done(if failure.is_none() && !outdated {
                     Ok(files)
                 } else {
                     Err(())
@@ -285,7 +293,7 @@ pub(super) fn begin_drag<S: DragSource>(
     };
     // Bis ein Fehler gemeldet ist, darf die App auch ohne Fenster nicht enden.
     let job = AppState::jobs(cx).start(Job::Drag);
-    let prepared = prepare(cx.weak_entity(), entries, false, done, cx);
+    let prepared = prepare(cx.weak_entity(), entries, done, cx);
     cx.spawn_in(window, async move |this, cx| {
         let Some((name, err)) = prepared.await else {
             return;
@@ -382,5 +390,27 @@ impl Render for DragLabel {
             .text_sm()
             .truncate()
             .child(self.0.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preparations_go_on_after_a_panic_in_another_one() {
+        let preparations = Preparations::default();
+        let panicked = std::thread::scope(|scope| {
+            let holding = scope.spawn(|| {
+                let _newest = lock(&preparations.newest);
+                let _writing = lock(&preparations.writing);
+                panic!("gewollt");
+            });
+            holding.join().is_err()
+        });
+        assert!(panicked);
+        let number = preparations.begin("a");
+        assert!(preparations.is_newest("a", number));
+        drop(preparations.write());
     }
 }

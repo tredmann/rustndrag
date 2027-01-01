@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 use std::rc::Weak;
+use std::slice;
 
 use futures::StreamExt as _;
 use gpui::{
@@ -265,6 +266,7 @@ impl Grid {
     fn copy(&mut self, _: &CopyImage, _: &mut Window, cx: &mut Context<Self>) {
         let first = self.model.read(cx).selected().first().map(|e| e.id.clone());
         if let Some(id) = first {
+            AppState::finish_input_of(slice::from_ref(&id), cx);
             handout::copy(cx.weak_entity(), &id, cx);
         }
     }
@@ -283,6 +285,9 @@ impl Grid {
                 model.select(id, false, cx);
             }
         });
+        let selected = self.model.read(cx).selected();
+        let ids: Vec<String> = selected.iter().map(|entry| entry.id.clone()).collect();
+        AppState::finish_input_of(&ids, cx);
         let selected = self.model.read(cx).selected();
         let entries: Vec<Entry> = selected.into_iter().cloned().collect();
         let label = match &entries[..] {
