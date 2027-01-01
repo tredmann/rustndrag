@@ -1,6 +1,6 @@
 # Vorbereitung für ein öffentliches Repository: Design
 
-Stand: 2027-01-01. Status: vom Nutzer freigegeben, umgesetzt. Hochgeladen ist noch nichts.
+Stand: 2027-01-01. Status: vom Nutzer freigegeben, umgesetzt. Öffentlich unter `tredmann/rustndrag` [N].
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** unwidersprochener Vorschlag, **[E]** Entscheidung des Autors.
 

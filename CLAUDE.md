@@ -35,7 +35,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 
 Do not start or push parts that are on hold. The main design describes the full vision, so a feature mentioned there is not necessarily built; this table and the code decide. The plans in `docs/superpowers/plans/` are historical.
 
-The repository is being prepared for publishing on GitHub under the MIT licence (`2027-01-01-veroeffentlichung-design.md`). Everything committed may become public: no company names, private paths or secrets in files or commit messages. The user's everyday copy is `/Applications/Rustndrag.app`; it does not update itself.
+The repository is public at `github.com/tredmann/rustndrag` under the MIT licence (`2027-01-01-veroeffentlichung-design.md`). Everything pushed is public: no company names, private paths or secrets in files or commit messages. The user's everyday copy is `/Applications/Rustndrag.app`; it does not update itself.
 
 ## Commands
 
