@@ -67,6 +67,12 @@ pub const ARROW: &str = "Pfeil";
 pub const TEXT: &str = "Text";
 pub const ORIGINAL: &str = "Original";
 pub const ORIGINAL_HINT: &str = "Original: alle Objekte und den Zuschnitt entfernen";
+pub const DRAG_OUT: &str = "Herausziehen";
+pub const DRAG_OUT_HINT: &str = "Herausziehen: das Bild in eine andere App ziehen";
+pub const DRAG_OUT_WAITS: &str = "Herausziehen: Das Bild wird noch vorbereitet";
+pub const DRAG_OUT_FAILED: &str =
+    "Herausziehen: Das Bild ließ sich nicht vorbereiten. Ein Klick versucht es noch einmal";
+pub const DRAG_OUT_UNSAVED: &str = "Herausziehen: Die letzte Änderung ist nicht gespeichert";
 pub const COLOR: &str = "Farbe";
 pub const LINE: &str = "Linie";
 pub const TEXT_SIZE: &str = "Schriftgröße";
@@ -92,6 +98,7 @@ pub const ALL_DISPLAYS: &str = "Alle Bildschirme aufnehmen";
 pub const ALL_DISPLAYS_HINT: &str = "„Bildschirm“ nimmt dann jeden angeschlossenen Monitor als eigenes Bild auf, sonst nur den unter dem Mauszeiger.";
 pub const AFTER_CAPTURE: &str = "Nach der Aufnahme";
 pub const AFTER_CAPTURE_SHOW: &str = "Library zeigen";
+pub const AFTER_CAPTURE_EDIT: &str = "Editor öffnen";
 pub const AFTER_CAPTURE_STAY: &str = "Im Hintergrund bleiben";
 
 pub const SETTINGS_NAMES: &str = "Namen neuer Aufnahmen";

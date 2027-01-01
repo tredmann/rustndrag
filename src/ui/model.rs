@@ -11,6 +11,7 @@ use futures::channel::oneshot;
 use gpui::{AppContext as _, Context, EventEmitter, SharedString, Task};
 
 use self::edits::EditSaves;
+use super::handout::Preparations;
 use super::jobs::{Job, JobGuard, Jobs};
 use super::strings;
 use crate::library::{
@@ -44,6 +45,9 @@ pub enum LibraryEvent {
     /// Die Bearbeitung des Eintrags mit dieser Id ist gespeichert, gescheitert oder
     /// verworfen.
     EditsChanged(String),
+    /// Der Zuschnitt des Eintrags mit dieser Id passte nicht mehr zum Original. Steht
+    /// auch in `errors`.
+    CropDropped(String),
 }
 
 pub struct LibraryModel {
@@ -79,6 +83,9 @@ pub struct LibraryModel {
     /// Siehe `edits_revision`.
     edits_revision: u64,
     permission_missing: bool,
+    /// Nummer des letzten Kopierens, egal aus welchem Fenster.
+    copies: u64,
+    preparations: Arc<Preparations>,
     jobs: Jobs,
     /// Ende des letzten Schreibvorgangs. Jeder weitere wartet darauf, damit sich
     /// zwei Änderungen am selben Eintrag nicht überholen.
@@ -113,6 +120,8 @@ impl LibraryModel {
             saves: HashMap::new(),
             edits_revision: 0,
             permission_missing: false,
+            copies: 0,
+            preparations: Arc::default(),
             jobs: Jobs::default(),
             written: None,
             applying: Task::ready(()),
@@ -142,9 +151,29 @@ impl LibraryModel {
         self.handed_out.extend(self.dragged.1.iter().cloned());
     }
 
+    /// Ob eine andere App die Ziehdatei dieses Eintrags vielleicht noch liest oder
+    /// gleich bekommt.
+    pub(super) fn is_out(&self, id: &str) -> bool {
+        self.handed_out.contains(id) || self.is_dragged(id)
+    }
+
     fn is_dragged(&self, id: &str) -> bool {
         let (drag, ids) = &self.dragged;
         drag.strong_count() > 0 && ids.contains(id)
+    }
+
+    /// Beginnt ein Kopieren und löst damit jedes frühere ab.
+    pub(super) fn next_copy(&mut self) -> u64 {
+        self.copies += 1;
+        self.copies
+    }
+
+    pub(super) fn is_newest_copy(&self, number: u64) -> bool {
+        self.copies == number
+    }
+
+    pub(super) fn preparations(&self) -> &Arc<Preparations> {
+        &self.preparations
     }
 
     /// Die offenen Aufträge der ganzen App.

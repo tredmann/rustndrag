@@ -40,14 +40,30 @@ impl EditorWindow {
                     .justify_between()
                     .child(ButtonGroup::new("tools").outline().children(tools))
                     .child(
-                        Button::new("original")
-                            .debug_selector(|| "original".to_string())
-                            .outline()
-                            .label(strings::ORIGINAL)
-                            .tooltip(strings::ORIGINAL_HINT)
-                            // Offenes allein ließe sich nicht zurückholen.
-                            .disabled(self.edits.is_empty())
-                            .on_click(cx.listener(|this, _, _, cx| this.restore_original(cx))),
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                Button::new("original")
+                                    .debug_selector(|| "original".to_string())
+                                    .outline()
+                                    .label(strings::ORIGINAL)
+                                    .tooltip(strings::ORIGINAL_HINT)
+                                    // Offenes allein ließe sich nicht zurückholen.
+                                    .disabled(self.edits.is_empty())
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.restore_original(cx)),
+                                    ),
+                            )
+                            .child(self.grip(cx))
+                            .child(
+                                Button::new("copy")
+                                    .debug_selector(|| "copy".to_string())
+                                    .outline()
+                                    .label(strings::COPY)
+                                    .tooltip(strings::tool(strings::COPY, "⌘C"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.copy_image(cx))),
+                            ),
                     ),
             )
             .child(

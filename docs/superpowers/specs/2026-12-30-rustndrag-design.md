@@ -76,7 +76,7 @@ Am wichtigsten sind dem Nutzer [N]:
 
 **Hotkeys** wirken systemweit, sind für jeden Modus frei belegbar und anfangs aus, wie im Original.
 
-**Nach der Aufnahme** kommt das Library-Fenster nach vorn und die neue Aufnahme ist markiert. In den Einstellungen lässt sich stattdessen „Editor öffnen“ oder „im Hintergrund bleiben“ wählen [E].
+**Nach der Aufnahme** kommt das Library-Fenster nach vorn und die neue Aufnahme ist markiert. In den Einstellungen lässt sich stattdessen „Editor öffnen“ oder „im Hintergrund bleiben“ wählen [E]. Was bei mehreren Bildern zugleich gilt, steht in [Editor, Etappe 2a](2026-12-31-editor-design.md).
 
 **Fehlende Berechtigung:** Die App erklärt, was fehlt, öffnet auf Klick die passende Systemeinstellung und weist auf einen eventuell nötigen Neustart hin. Ein leeres oder schwarzes Bild wird nie still gespeichert.
 
@@ -106,11 +106,11 @@ Der Aufbau folgt SnapNDrag, die Optik ist aktuelles macOS mit hellem und dunklem
 - **Papierkorb:** Löschen verschiebt dorthin, Zurücklegen ist möglich. Geleert wird nur von Hand und mit Rückfrage.
 - **Umbenennen:** einzeln im Namensfeld unten im Fenster, mehrere mit Name plus fortlaufender Nummer (Startwert, Mindeststellen, älteste zuerst).
 - **Neue Aufnahmen** heißen `screenshot_1`, `screenshot_2` und so weiter. Präfix und Stellenzahl sind einstellbar.
-- **Leertaste** öffnet eine große Vorschau, **Doppelklick** den Editor [E]. Die Vorschau ist vor Etappe 2 vorgezogen, siehe [Schnellvorschau](2026-12-31-schnellvorschau-design.md).
+- **Leertaste** öffnet eine große Vorschau, **Doppelklick** den Editor [E], siehe [Editor, Etappe 2a](2026-12-31-editor-design.md). Die Vorschau ist vor Etappe 2 vorgezogen, siehe [Schnellvorschau](2026-12-31-schnellvorschau-design.md).
 
 **Speicherung**
 
-- Ort: `~/Pictures/Rustndrag Library/`. Pro Aufnahme ein Ordner mit unverändertem Original (PNG), Metadaten, Annotationen und gerendertem Ergebnis, falls bearbeitet.
+- Ort: `~/Pictures/Rustndrag Library/`. Pro Aufnahme ein Ordner mit unverändertem Original (PNG), Metadaten, Annotationen und gerendertem Ergebnis, falls bearbeitet. Die Dateien dazu beschreibt [Editor, Etappe 2a](2026-12-31-editor-design.md).
 - Metadaten: Name, Zeitpunkt, Modus, App-Name, Fenstertitel, Pixelmaße, Retina-Faktor, Ordner, Papierkorb-Status, Ausgabeoptionen.
 - Originale bleiben verlustfrei und in voller Auflösung, der Platzbedarf ist in Ordnung (Vergleich: rund 680 Aufnahmen brauchen in SnapNDrag 619 MB) [E].
 - Metadaten und Annotationen sind lesbare Textdateien. Diese Dateien sind die Wahrheit, ein Suchindex darf ein beliebiges Format haben und lässt sich daraus jederzeit neu aufbauen.
@@ -130,11 +130,13 @@ Eigenes Fenster pro Aufnahme. Genauer und teilweise neu entschieden in [Editor, 
 └──────────────────────────────────────────────────────────────┘
 ```
 
+Die Leiste ist in [Editor, Etappe 2a](2026-12-31-editor-design.md) ersetzt: [Fertig] entfällt, dazu kommen [Original] und ein Griff zum Herausziehen.
+
 - **Werkzeuge:** Zuschneiden, Rechteck, Oval, Pfeil, Text, Textmarker, Weichzeichnen, Emoji. Der Pfeil ist eine Ergänzung [V], im Original wurde er nicht gefunden.
 - **Eigenschaften:** Farbe, Linienstärke, Schriftgröße. Die zuletzt benutzten Werte bleiben erhalten.
 - **Objekte** bleiben auch nach dem Schließen auswählbar, verschiebbar, skalierbar und löschbar, mit Rückgängig und Wiederholen.
 - **Zuschneiden** verändert nur den sichtbaren Ausschnitt und lässt sich später wieder aufziehen. Annotationen behalten ihre Position am Original.
-- **Speichern** passiert laufend. „Annotationen verwerfen“ stellt das Original wieder her.
+- **Speichern** passiert laufend. „Annotationen verwerfen“ stellt das Original wieder her. Der Knopf heißt jetzt „Original“, siehe [Editor, Etappe 2a](2026-12-31-editor-design.md).
 - **Weichzeichnen** muss im Export unumkehrbar sein. Exporte enthalten nie das Original oder versteckte Ebenen.
 - Anzeige und Export stimmen überein. Der Export hat immer die volle Pixelauflösung.
 
@@ -146,7 +148,7 @@ Eigenes Fenster pro Aufnahme. Genauer und teilweise neu entschieden in [Editor, 
 - **Export** als PNG oder JPEG (Qualität einstellbar, Standard 75), auch für mehrere Aufnahmen.
 - **Größe** (100, 75, 50, 25 % oder eigener Wert) und **Rahmen** (keiner, 1, 2, 4 Pixel) gelten pro Aufnahme und für jede Ausgabe [E].
 
-Ausgegeben wird immer der bearbeitete Stand.
+Ausgegeben wird immer der bearbeitete Stand. Wie Kopieren und Herausziehen darauf warten und was bei einem Fehler gilt, steht in [Editor, Etappe 2a](2026-12-31-editor-design.md).
 
 ## Drumherum
 

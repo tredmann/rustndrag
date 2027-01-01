@@ -1,6 +1,6 @@
 # Editor, Etappe 2a: Design
 
-Stand: 2026-12-31. Status: vom Nutzer freigegeben.
+Stand: 2026-12-31. Status: umgesetzt. Die Prüfung von Hand steht zum Teil noch aus.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** unwidersprochener Vorschlag, **[E]** Entscheidung des Autors.
 
@@ -49,6 +49,8 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 
 - **Doppelklick** in der Library öffnet den Editor [V]. Jede Aufnahme hat höchstens ein Editor-Fenster, ein weiterer Doppelklick holt es nach vorn [E]. Mehrere Aufnahmen können zugleich offen sein.
 - In den Einstellungen gibt es nach der Aufnahme zusätzlich die Wahl **„Editor öffnen“**, wie im Hauptdesign vorgesehen. Standard bleibt die Library. Entstehen bei einer Aufnahme mehrere Bilder, öffnet sich stattdessen die Library [E].
+  - Scheitert die Aufnahme ganz oder teilweise, öffnet sich kein Editor, sondern wie bisher die Library mit der Meldung [E].
+  - Ein unbekannter Wert dieser Einstellung, etwa aus einer neueren Version, gilt als Standard. Die übrigen Einstellungen bleiben erhalten [E].
 - Der Fenstertitel ist der Name der Aufnahme und folgt einem Umbenennen [E].
 - Das Bild wird in das Fenster eingepasst, aber nie über seine wirkliche Größe hinaus vergrößert. ⌘+ und ⌘− ändern die Ansicht zwischen 10 und 800 %, ⌘0 passt wieder ein. Ist das Bild größer als das Fenster, lässt es sich mit dem Trackpad oder Mausrad schieben [E].
   - Die Stufen sind 10, 25, 50, 75, 100, 150, 200, 400 und 800 %, gezoomt wird um die Fenstermitte. 100 % heißt ein Bildpixel je Gerätepixel. ⌘= vergrößert ebenfalls, weil ⌘+ sonst auf manchen Tastaturen ⇧ verlangt. Ein eingepasstes Bild bleibt es auch, wenn sich die Fenstergröße ändert [E].
@@ -57,6 +59,7 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - ⌘W oder der rote Knopf schließt das Fenster. Esc schließt es nie [E].
 - Wird die Aufnahme in der Library gelöscht, schließt sich ihr Editor [E].
 - Für eine Aufnahme, die es nicht mehr gibt oder die gerade gelöscht wird, öffnet sich kein Editor, ebenso wenig während des Beendens [E].
+- Das Original wird beim Öffnen einmal gelesen. Ändert es eine andere App danach, zeigt der Editor bis zum nächsten Öffnen noch das alte Bild. Kopieren und Herausziehen benutzen das neue [E].
 - Lässt sich das Original nicht lesen, steht der Grund im Fenster statt des Bildes [E].
 - Ein Editor zählt wie die Library als eigenes Fenster: Solange einer offen ist, endet die App nicht von selbst [E].
 
@@ -106,6 +109,7 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - Farbe und Schriftgröße ändern beim Tippen diesen Text, ohne die Eingabe zu beenden. Alles zusammen ist ein Schritt [E].
 - In eingefügtem Text wird jede Art von Zeilenwechsel zu einer neuen Zeile. Steuerzeichen außer dem Tabulator entfallen [E].
 - Schrift ist die Systemschrift, halbfett. Umlaute, Akzente über Tottasten und Emoji aus der macOS-Palette müssen funktionieren [E].
+- Text mit gemischter Schreibrichtung, etwa Hebräisch in einem deutschen Satz, wird gezeichnet, aber nicht besonders unterstützt: Einfügemarke und Markierung können darin an der falschen Stelle stehen [E].
 - Ein Tabulator, etwa aus eingefügtem Text, erscheint so breit wie ein Leerzeichen. CoreText kennt Tabstopps nur bis 336 Pixel, dahinter hätte er keine Breite [E].
 
 **Eigenschaften**
@@ -119,13 +123,13 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 
 **Zuschneiden**
 
-- Beim Zuschneiden ist das ganze Original zu sehen, außerhalb des Rahmens abgedunkelt. Der Rahmen hat acht Griffe und lässt sich verschieben, bleibt aber innerhalb des Bildes. Er ist mindestens 10 × 10 Pixel groß, ein kleineres Original begrenzt das weiter [E].
+- Beim Zuschneiden ist das ganze Original zu sehen, außerhalb des Rahmens abgedunkelt. Der Rahmen hat acht Griffe und lässt sich verschieben, bleibt aber innerhalb des Bildes. Er ist mindestens 10 × 10 Pixel groß, ein kleineres Original begrenzt das weiter [E]. Auch nach einer fremden Änderung am Original kann weniger übrig bleiben; der Rest gehört zum gewählten Ausschnitt und gilt [E].
   - Ziehen außerhalb des Rahmens zieht einen neuen auf, innen verschiebt es ihn. Ist der Rahmen das ganze Bild, zieht es auch innen einen neuen auf, denn zu verschieben gäbe es nichts [E].
   - Der Rahmen liegt auf ganzen Bildpixeln. Mit ⇧ wird er an den Ecken ein Quadrat, soweit Platz und Mindestgröße es erlauben [E].
   - Ein Klick oder ein Ziehen ganz neben dem Bild ändert den Rahmen nicht [E].
   - Solange das Werkzeug gewählt ist, gehört die Maus dem Rahmen: Objekte sind zu sehen, aber nicht zu treffen, und ein Doppelklick öffnet keinen Text [E].
   - Beim Einschalten ist das ganze Original eingepasst, beim Verlassen der gültige Ausschnitt. Rückgängig und Wiederholen behalten einen gewählten Zoom [E].
-  - Enter gilt dem Rahmen auch dann, wenn ein Knopf den Fokus hat; den drückt die Leertaste. Ein unveränderter Rahmen ist kein Schritt, ein Rahmen um das ganze Bild hebt den Zuschnitt auf [E].
+  - Enter gilt dem Rahmen auch dann, wenn ein Knopf den Fokus hat; den drückt die Leertaste. Ein unberührter Rahmen ist kein Schritt, auch wenn sich der gespeicherte Zuschnitt inzwischen von außen geändert hat; die Änderung bleibt dann stehen. Ein Rahmen um das ganze Bild hebt den Zuschnitt auf [E].
   - ⌘Z und ⇧⌘Z verwerfen nur den Rahmen und beenden das Werkzeug. Erst der nächste Druck ändert den Verlauf [E].
   - Z oder der Knopf lässt einen schon offenen Rahmen stehen [E].
   - Der offene Rahmen steht für sich: Speichern, Umbenennen oder eine Änderung von außen stören ihn nicht [E].
@@ -143,14 +147,22 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 ## Weitergeben
 
 - **⌘C** und „Kopieren“ legen im Editor immer das ganze bearbeitete Bild in die Zwischenablage, auch wenn ein Objekt markiert ist. Während der Texteingabe kopiert ⌘C den markierten Text [E].
+  - Während eines Ziehens mit der Maus tut ⌘C nichts, sonst ginge ein halb fertiger Stand hinaus [E].
 - **Herausziehen** aus dem Editor geht über den Griff [⠿] in der Leiste, weil Ziehen auf dem Bild schon zeichnet und verschiebt [E].
+  - Ein Druck auf den Griff übernimmt schon, was offen ist, auch wenn danach kein Ziehen folgt [E].
+  - Ein Druck auf den gesperrten Griff zeigt den Grund, falls etwas gescheitert ist. Ließ sich die Datei nicht vorbereiten, versucht er es noch einmal [E].
 - **Überall gilt der bearbeitete Stand:** Kopieren, Herausziehen, Vorschaubild, Dateigröße in der Library und Schnellvorschau. Ist eine offene Schnellvorschau gerade bei diesem Bild, zeigt sie den neuen Stand [E].
 - Die Ausgabe hat die volle Auflösung des sichtbaren Ausschnitts und wartet, bis der neueste Stand fertig gezeichnet ist. Ein veralteter Stand wird nie ausgegeben [E].
 - Ist beim Kopieren oder Herausziehen noch ein Zuschneiderahmen oder eine Texteingabe offen, wird sie vorher übernommen. Sonst ginge hinaus, was abgedunkelt schon wie entfernt aussieht [E].
 - Der Griff im Editor ist erst benutzbar, wenn das Bild fertig ist. In der Library bleibt es bei höchstens 2 Sekunden Warten, danach bricht das Ziehen mit einer Meldung ab [E].
+  - Dafür entsteht die Datei zum Herausziehen schon beim Öffnen und nach jedem Speichern oder Umbenennen. Das Ziehen bereitet sie trotzdem neu vor, damit es auch eine fremde Änderung am Original bemerkt [E].
+  - Hat eine andere App die Datei schon bekommen, bleibt sie bis zum nächsten Ziehen, wie sie ist. Der Griff ist dann trotzdem frei [E].
+  - War beim Drücken noch etwas offen, wartet auch das Ziehen aus dem Editor bis zu 2 Sekunden auf das Speichern [E].
+  - Wird die Maustaste während dieses Wartens losgelassen, beginnt in Editor und Library kein Ziehen, und dieselbe Meldung erscheint. Schließt sich der Editor, endet sein Ziehen ebenfalls [E].
 - Solange sich ein Stand nicht speichern lässt, wird diese Aufnahme nirgends ausgegeben, auch nicht aus der Library. Eine Meldung nennt den Grund [E].
   - Vorschaubild und Schnellvorschau geben nichts weiter. Sie zeigen dann das letzte gespeicherte Bild [E].
-- Wird mehrmals kurz nacheinander kopiert, gilt das letzte Kopieren, auch wenn ein früheres länger auf das Speichern wartet [E].
+- Wird mehrmals kurz nacheinander kopiert, gilt das letzte Kopieren, auch wenn ein früheres länger auf das Speichern wartet [E]. Das gilt über Library und alle Editoren hinweg, und auch ein im Editor kopierter Text löst ein noch wartendes Bild ab [E].
+- Scheitert das Kopieren, bleibt die Zwischenablage, wie sie war. Meldungen zum Kopieren und Herausziehen stehen dort, wo es begonnen hat, im Editor bis zum Ausblenden mit ✕. Ist er schon zu oder schließt er sich von selbst, zeigt sie die Library [E].
 - Bis ein neues Vorschaubild fertig ist, bleibt das alte stehen. In der Schnellvorschau löst jeder neue Wunsch den vorigen ab, und Schließen geht immer vor [E].
 - Ausgegebene Dateien enthalten weder Weggeschnittenes noch Objektdaten.
 
@@ -161,6 +173,7 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
   - `edited.png`: das fertige Bild. Es lässt sich jederzeit neu erzeugen; fehlt es oder passt es nicht zu `edits.json`, geschieht das von selbst.
 - `original.png` wird nie geschrieben. Ohne Objekte und Zuschnitt gibt es keine der beiden Dateien, dann gilt das Original [E].
 - Gespeichert wird nach jedem abgeschlossenen Schritt im Hintergrund, geschrieben wird erst neben die Datei und dann umbenannt. Eine Texteingabe wird spätestens beim Schließen oder Beenden übernommen [E].
+  - Alle Aufnahmen teilen sich eine Reihe beim Speichern. Das Zeichnen eines 5K-Bildes dauert rund 0,1 Sekunden, mehrere Editoren warten also höchstens kurz aufeinander [E].
 - Eine Änderung, die erst während des Beendens kommt, wird nicht mehr angenommen. Die App bleibt dann offen, der Grund steht im Editor, und die Aufnahme wird bis zum nächsten gelungenen Speichern nicht ausgegeben [E].
 - Beenden wartet auf offenes Speichern wie bisher. Scheitert das Speichern, steht der Grund im Editor. Das erste Schließen lässt ihn dann offen, das zweite schließt ihn und verwirft den ungespeicherten Stand [E].
   - Schließen wartet auf offenes Speichern und sagt das im Fenster, damit es nicht hängengeblieben wirkt [E]. Ein Ziehen, das erst währenddessen beginnt, wird noch übernommen und gespeichert [E].
@@ -170,7 +183,8 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - Ist beim Beenden eine Änderung nicht gespeichert, auch von einem früheren Versuch, bleibt die App einmal offen und nennt Aufnahme und Grund. Noch einmal beenden verwirft die Änderung; ändert sich vorher etwas an einer Bearbeitung, kommt der Hinweis erneut [E].
 - **Änderungen über die Vorschau-App:** Die Schnellvorschau zeigt bei bearbeiteten Aufnahmen `edited.png`, sonst wie bisher das Original.
   - Wird `edited.png` dort verändert, verwirft Rustndrag diese Änderung und erzeugt das Bild neu aus `edits.json` [E].
-  - Hat sich das Original einer bearbeiteten Aufnahme geändert, wird das Bild neu erzeugt. Objekte behalten ihre Pixelposition, ein Zuschnitt wird auf die neue Bildgröße begrenzt. Bleibt davon nichts übrig, entfällt er, und eine Meldung sagt es [E].
+  - Hat sich das Original einer bearbeiteten Aufnahme geändert, wird das Bild neu erzeugt. Objekte behalten ihre Pixelposition, ein Zuschnitt wird auf die neue Bildgröße begrenzt. Bleibt davon nichts übrig, entfällt er, und eine Meldung sagt es [E]. Sie steht in der Library und, falls offen, im Editor der Aufnahme. Sie kann auch noch kommen, wenn schon ein neuer Zuschnitt gilt [E].
+  - Ein Farbprofil, das eine andere App in das Original geschrieben hat, wird im bearbeiteten Bild nicht beachtet. Eigene Aufnahmen haben keines [E].
   - Der begrenzte Zuschnitt ersetzt den alten in `edits.json`. Bekommt das Original später wieder seine frühere Größe, bleibt es dabei. So stimmen Datei, Anzeige und Meldung überein [E].
   - Bemerkt Rustndrag eine solche Änderung beim Anzeigen oder Weitergeben, übernimmt die Library Dateigröße und Vorschaubild. Gesucht wird danach nicht [E].
   - Ob eine Datei noch dieselbe ist, zeigen Größe und Änderungszeit, die `edits.json` für Original und Ergebnis festhält [E].
@@ -185,6 +199,8 @@ Ergebnis vom 2026-12-31 (M1 Max): Verschieben 118 Bilder pro Sekunde, großes Re
 - Natives nur in `src/platform.rs` und `src/platform/`, deutsche Texte nur in `src/ui/strings.rs`.
 
 ## Prüfung
+
+Von Hand geprüft hat der Nutzer bis zum 2027-01-01 Rechteck, Pfeil, Farbe und Linie, Rückgängig, die Bildqualität bei 5K, Text und Zuschneiden. Offen sind Kopieren und Herausziehen aus dem Editor, „Editor öffnen“, Akzent-Menü und Emoji-Palette.
 
 - **Automatisch:** Zeichnen gegen Referenzbilder bei Faktor 1 und 2, Zuschnitt ohne Reste außerhalb, Treffen und Verschieben von Objekten, Rückgängig, Speichern und Wiederöffnen, defekte und neuere `edits.json`, veraltetes oder fremd geändertes `edited.png`, geändertes Original, Weitergeben bei offenem Zuschneiderahmen und nach gescheitertem Speichern, unverändertes Original, jede Ausgabe mit bearbeitetem Stand, Löschen und Beenden bei offenem Editor.
 - **Von Hand:** flüssiges Ziehen bei einem 5K-Bild, Text mit Umlauten und Emoji, Herausziehen in Finder und Mail, Aufnehmen, Bearbeiten und Weitergeben am Stück.

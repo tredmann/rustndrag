@@ -16,7 +16,8 @@ use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, Message, class, define_class, msg_send, sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSEventModifierFlags, NSEventType, NSScreen, NSView, NSWindow, NSWindowStyleMask,
+    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSScreen, NSView, NSWindow,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{NSNumber, NSRect, NSString};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -212,6 +213,12 @@ pub fn current_key_press() -> Option<KeyPress> {
         alt: flags.contains(NSEventModifierFlags::Option),
         shift: flags.contains(NSEventModifierFlags::Shift),
     })
+}
+
+/// Ob die linke Maustaste in diesem Moment gedrückt ist, auch wenn das Loslassen noch
+/// nicht als Ereignis angekommen ist.
+pub fn is_left_mouse_pressed() -> bool {
+    NSEvent::pressedMouseButtons() & 1 != 0
 }
 
 /// `kUCKeyActionDisplay` und `kUCKeyTranslateNoDeadKeysMask`: das Zeichen für die

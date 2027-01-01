@@ -17,7 +17,7 @@ use tempfile::TempDir;
 
 use super::canvas::Area;
 use super::*;
-use crate::edit::{self, Color, Object, Rect, Shape};
+use crate::edit::{self, Color, Object, PixelRect, Rect, Shape};
 use crate::hotkeys::{Hotkeys, NoRegistrar};
 use crate::library::{CaptureMode, EDITS_FILE, Entry, Meta, NewEntry, Store, StoreError};
 use crate::platform::draw;
@@ -26,6 +26,7 @@ use crate::ui::Paths;
 use crate::ui::grid::tests::NoCapture;
 
 mod cropping;
+mod passing;
 mod tools;
 mod typing;
 

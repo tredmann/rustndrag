@@ -4,7 +4,28 @@ Screenshot-App für macOS, geschrieben in Rust mit [GPUI](https://crates.io/crat
 
 Rustndrag nimmt einen Bereich, ein einzelnes Fenster oder den ganzen Bildschirm auf. Jede Aufnahme landet ohne Nachfrage in einer Library. Dort lässt sie sich suchen, umbenennen, kopieren, löschen und als PNG-Datei in andere Apps ziehen. Die Leertaste zeigt das markierte Bild groß, die Pfeiltasten blättern dabei weiter. Für jede Aufnahmeart gibt es in den Einstellungen ein systemweites Tastenkürzel, anfangs ist keines belegt. macOS meldet nicht immer, dass eine andere App ein Kürzel schon benutzt. Auf den Hinweis „Schon von einer anderen App belegt“ ist deshalb kein Verlass: Bleibt er aus, kann das Kürzel trotzdem vergeben sein.
 
-Die App greift nicht auf das Netzwerk zu. Bearbeiten und Beschriften von Aufnahmen kommt erst später.
+Ein Doppelklick öffnet eine Aufnahme im Editor. In den Einstellungen lässt sich wählen, dass er nach jeder einzelnen Aufnahme von selbst aufgeht.
+
+Die App greift nicht auf das Netzwerk zu.
+
+## Editor
+
+Der Editor schneidet Aufnahmen zu und setzt Rechtecke, Pfeile und Text darauf. Alles bleibt auch nach dem Schließen änderbar, das Original wird nie überschrieben. Gespeichert wird nach jedem Schritt von selbst. „Original“ entfernt die ganze Bearbeitung, ⌘Z holt sie zurück, solange das Fenster offen ist.
+
+| Taste | Wirkung |
+|---|---|
+| A, Z, R, P, T | Auswahl, Zuschneiden, Rechteck, Pfeil, Text |
+| ⇧ beim Ziehen | Quadrat, beim Pfeil 45°-Schritte |
+| Enter | Zuschnitt übernehmen, im Text eine neue Zeile |
+| Esc | abbrechen, Text beenden, Markierung aufheben; schließt nie das Fenster |
+| Pfeiltasten, mit ⇧ | markiertes Objekt um 1 oder 10 Pixel verschieben |
+| Löschtaste | markiertes Objekt entfernen |
+| ⌘Z, ⇧⌘Z | Rückgängig, Wiederholen |
+| ⌘C | bearbeitetes Bild kopieren, beim Tippen den markierten Text |
+| ⌘+, ⌘−, ⌘0 | vergrößern, verkleinern, einpassen |
+| ⌘W | Fenster schließen |
+
+Ein Doppelklick auf einen Text ändert ihn. Am Griff ⠿ lässt sich das Bild in eine andere App ziehen. Kopieren und Herausziehen geben in Editor und Library immer den bearbeiteten Stand weiter. Lässt er sich nicht speichern, wird nichts weitergegeben, und eine Meldung nennt den Grund.
 
 ## Voraussetzungen
 
@@ -57,7 +78,7 @@ Die App dafür mit `open` oder im Finder starten. Startet man das Programm im Pa
 
 | Was | Wo |
 |---|---|
-| Aufnahmen | `~/Pictures/Rustndrag Library/`, pro Aufnahme ein Ordner mit `original.png` und `meta.json` |
+| Aufnahmen | `~/Pictures/Rustndrag Library/`, pro Aufnahme ein Ordner mit `original.png` und `meta.json`, nach einer Bearbeitung auch `edits.json` und `edited.png` |
 | Einstellungen | `~/Library/Application Support/Rustndrag/settings.json` |
 | Cache (Vorschaubilder, Dateien zum Herausziehen) | `~/Library/Caches/app.rustndrag.Rustndrag/` |
 

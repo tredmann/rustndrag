@@ -425,7 +425,9 @@ impl EditorWindow {
         let (index, object) = match drag.what {
             What::Object { index, now, .. } => (index, now),
             What::Frame { now, .. } => {
-                self.cropping = now.or(self.cropping);
+                if let (Some(crop), Some(now)) = (&mut self.cropping, now) {
+                    crop.frame = now;
+                }
                 return;
             }
         };

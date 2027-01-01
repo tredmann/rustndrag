@@ -1,0 +1,576 @@
+//! Kopieren und Herausziehen aus dem Editor. Zwischenablage und Ziehen sind die der
+//! Testplattform.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui::{ClipboardEntry, ExternalDragPayload, InputEvent as _};
+use image::GenericImageView as _;
+
+use super::tools::{Bench, LEFT, bench};
+use super::*;
+use crate::ui::handout;
+use crate::ui::strings::{crop_dropped, drag_failed};
+
+const UNSAVED: &str =
+    "Die letzte Änderung ist nicht gespeichert (edits.json ist ungültig (Zeile 1, Spalte 1))";
+
+fn copied(cx: &TestAppContext) -> Option<Vec<u8>> {
+    let item = cx.read_from_clipboard()?;
+    item.entries().iter().find_map(|entry| match entry {
+        ClipboardEntry::Image(image) => Some(image.bytes.clone()),
+        _ => None,
+    })
+}
+
+fn size_of(png: &[u8]) -> (u32, u32) {
+    image::load_from_memory(png).unwrap().dimensions()
+}
+
+fn copied_size(cx: &TestAppContext) -> Option<(u32, u32)> {
+    copied(cx).map(|png| size_of(&png))
+}
+
+fn library_errors(cx: &TestAppContext) -> Vec<SharedString> {
+    cx.read(|cx| AppState::model(cx).read(cx).errors().to_vec())
+}
+
+/// Ab jetzt scheitert jedes Speichern von „a“, bis die Datei wieder weg ist.
+fn block_saving(cx: &mut TestAppContext) -> PathBuf {
+    let path = entry("a", cx).dir.join(EDITS_FILE);
+    fs::write(&path, "{").unwrap();
+    path
+}
+
+fn has_drag(cx: &TestAppContext) -> bool {
+    cx.read(|cx| cx.has_active_drag())
+}
+
+impl Bench {
+    fn messages(&self) -> Vec<String> {
+        self.editor.read_with(&self.window, |editor, _| {
+            editor.messages.iter().map(|m| m.to_string()).collect()
+        })
+    }
+
+    fn is_grip_free(&self) -> bool {
+        self.editor
+            .read_with(&self.window, |editor, cx| editor.is_grip_free(cx))
+    }
+
+    fn press_grip(&mut self) -> Point<Pixels> {
+        let grip = self.window.debug_bounds("grip").unwrap().center();
+        self.window
+            .simulate_mouse_down(grip, LEFT, Modifiers::none());
+        grip
+    }
+
+    /// Drückt den Griff und zieht ein Stück, ohne loszulassen.
+    fn pull_grip(&mut self) {
+        let grip = self.press_grip();
+        let to = grip + point(px(-20.), px(10.));
+        self.window.simulate_mouse_move(to, LEFT, Modifiers::none());
+    }
+
+    fn let_go(&mut self) {
+        let beside = point(px(5.), px(5.));
+        self.window
+            .simulate_mouse_up(beside, LEFT, Modifiers::none());
+        self.window.run_until_parked();
+    }
+
+    /// Was beim Verlassen des Fensters an macOS ginge.
+    fn handed_over(&mut self) -> Option<PathBuf> {
+        let payload = self
+            .editor
+            .update_in(&mut self.window, |editor, window, cx| {
+                handout::drag_payload(editor, window, cx)
+            })?;
+        let ExternalDragPayload::Files(files) = payload;
+        assert_eq!(files.entries().len(), 1);
+        Some(files.entries()[0].0.clone())
+    }
+
+    /// Öffnet den Rahmen und zieht ihn auf 100 × 80 Pixel auf.
+    fn open_frame(&mut self) {
+        self.keys("z");
+        self.drag((100., 50.), (200., 130.));
+    }
+}
+
+fn open_library(cx: &mut TestAppContext) -> VisualTestContext {
+    let before = cx.windows();
+    cx.update(AppState::show_library);
+    cx.run_until_parked();
+    let is_new = |window: &AnyWindowHandle| !before.contains(window);
+    let window = cx.windows().into_iter().find(is_new).unwrap();
+    VisualTestContext::from_window(window, cx)
+}
+
+// ---- Kopieren
+
+#[gpui::test]
+fn copying_takes_over_the_open_text_and_frame(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.start_text((110., 90.), "Ä");
+    bench.keys("cmd-c");
+    assert_eq!(copied(cx), None, "beim Tippen gilt die Taste dem Text");
+    bench.press("copy");
+    assert_eq!(copied_size(cx), Some((400, 300)));
+    assert_eq!((bench.typed(), bench.saved().len()), (None, 1));
+
+    bench.open_frame();
+    bench.keys("cmd-c");
+    assert_eq!(copied_size(cx), Some((100, 80)));
+    assert_eq!((bench.state().0, bench.saved().len()), (Tool::Select, 1));
+    let entry = entry("a", cx);
+    assert_eq!(copied(cx), Some(fs::read(entry.shown_path()).unwrap()));
+    // Der Text ist auf dem ausgeschnittenen Bild zu sehen.
+    let image = image::open(entry.shown_path()).unwrap().into_rgba8();
+    assert!(
+        image
+            .pixels()
+            .any(|pixel| *pixel != Rgba([10, 20, 30, 255]))
+    );
+    assert_eq!(bench.messages(), [""; 0]);
+}
+
+#[gpui::test]
+fn copying_ignores_the_selected_object(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![frame(50., 50., 100., 60.)], cx);
+    bench.click((80., 50.));
+    assert_eq!(bench.state().1, Some(0));
+    bench.keys("cmd-c");
+    assert_eq!(copied_size(cx), Some((400, 300)));
+    assert_eq!(bench.state().1, Some(0));
+}
+
+#[gpui::test]
+fn nothing_is_copied_during_a_drag(cx: &mut TestAppContext) {
+    let start = vec![frame(50., 50., 100., 60.)];
+    let mut bench = bench(start.clone(), cx);
+    bench.down((80., 50.));
+    bench.drag_to((120., 50.), Modifiers::none());
+    bench.keys("cmd-c");
+    cx.run_until_parked();
+    assert_eq!((copied(cx), bench.saved()), (None, start));
+    bench.up((120., 50.), Modifiers::none());
+    bench.keys("cmd-c");
+    assert_eq!(copied_size(cx), Some((400, 300)));
+    assert_eq!(bench.saved(), [frame(90., 50., 100., 60.)]);
+}
+
+#[gpui::test]
+fn copy_after_a_failed_save_keeps_the_clipboard_and_says_why(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.keys("cmd-c");
+    let before = copied(cx);
+    let path = block_saving(cx);
+    bench.open_frame();
+    bench.keys("cmd-c");
+    assert_eq!(copied(cx), before);
+    let refused = format!("Kopieren fehlgeschlagen: {UNSAVED}");
+    assert_eq!(bench.messages(), std::slice::from_ref(&refused));
+    assert!(bench.error().is_some());
+    assert_eq!(library_errors(cx), [""; 0], "steht schon im Editor");
+    assert!(bench.window.debug_bounds("messages").is_some());
+    assert!(bench.window.debug_bounds("edits-error").is_some());
+
+    // Dieselbe Meldung steht nicht zweimal da.
+    bench.press("copy");
+    assert_eq!((copied(cx), bench.messages()), (before, vec![refused]));
+    bench.press("hide-messages");
+    assert!(bench.window.debug_bounds("messages").is_none());
+
+    fs::remove_file(path).unwrap();
+    bench.keys("z");
+    bench.drag((100., 50.), (150., 100.));
+    bench.press("copy");
+    // Gezogen hat die linke obere Ecke.
+    assert_eq!(copied_size(cx), Some((50, 30)));
+    assert_eq!(bench.messages(), [""; 0]);
+}
+
+#[gpui::test]
+fn change_refused_while_quitting_is_not_copied(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.open_frame();
+    let jobs = cx.read(|cx| AppState::model(cx).read(cx).jobs().clone());
+    jobs.close();
+    bench.keys("cmd-c");
+    assert_eq!(copied(cx), None);
+    assert!(bench.window.debug_bounds("edits-error").is_some());
+    jobs.reopen();
+    bench.keys("cmd-c");
+    assert_eq!(copied(cx), None);
+    assert_eq!(bench.messages().len(), 1);
+}
+
+/// Das frühere Kopieren wartet noch auf das Speichern.
+#[gpui::test]
+fn last_copy_wins_across_editor_and_library(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    let mut library = open_library(cx);
+    let store = bench.library.store.clone();
+    let wait = |name: &str, cx: &mut TestAppContext| store.announce(&entry(name, cx).id);
+
+    // Die Library zeigt das neueste zuerst, hier „b“.
+    let waiting = wait("a", cx);
+    bench.keys("cmd-c");
+    library.simulate_keystrokes("right cmd-c");
+    assert_eq!(copied_size(cx), Some((40, 30)));
+    let a = entry("a", cx);
+    store.save_edits(&a, &Edits::default(), waiting).unwrap();
+    cx.run_until_parked();
+    assert_eq!(copied_size(cx), Some((40, 30)));
+
+    let waiting = wait("b", cx);
+    library.simulate_keystrokes("cmd-c");
+    bench.keys("cmd-c");
+    assert_eq!(copied_size(cx), Some((400, 300)));
+    let b = entry("b", cx);
+    store.save_edits(&b, &Edits::default(), waiting).unwrap();
+    cx.run_until_parked();
+    assert_eq!(copied_size(cx), Some((400, 300)));
+
+    // Auch kopierter Text löst ein Bild ab, das noch wartet.
+    let waiting = wait("b", cx);
+    library.simulate_keystrokes("cmd-c");
+    bench.start_text((100., 60.), "Hallo");
+    bench.keys("cmd-a cmd-c");
+    store.save_edits(&b, &Edits::default(), waiting).unwrap();
+    cx.run_until_parked();
+    let text = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(text.as_deref(), Some("Hallo"));
+}
+
+#[gpui::test]
+fn dropped_crop_is_reported_in_editor_and_library(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    save("a", crop(300, 200, 50, 50), cx);
+    cx.run_until_parked();
+    RgbaImage::new(100, 90)
+        .save(entry("a", cx).original_path())
+        .unwrap();
+    bench.keys("cmd-c");
+    assert_eq!(copied_size(cx), Some((100, 90)));
+    assert_eq!(bench.messages(), [crop_dropped("a")]);
+    assert_eq!(library_errors(cx), [crop_dropped("a")]);
+}
+
+/// Der Grund kommt erst, wenn der Editor schon zu ist.
+#[gpui::test]
+fn failure_after_closing_shows_up_in_the_library(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    let _library = open_library(cx);
+    let waiting = bench.library.store.announce(&entry("a", cx).id);
+    bench.keys("cmd-c");
+    bench.keys("cmd-w");
+    assert_eq!(cx.windows().len(), 1);
+    // Sonst hielte der Test die Ansicht am Leben.
+    drop(bench.editor);
+    drop(waiting);
+    cx.run_until_parked();
+    let errors = library_errors(cx);
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].starts_with("Kopieren fehlgeschlagen"));
+}
+
+/// Die Library hat diese Meldung schon.
+#[gpui::test]
+fn dropped_crop_is_not_reported_twice_on_closing(cx: &mut TestAppContext) {
+    let bench = bench(vec![], cx);
+    cx.update(|cx| AppState::report(crop_dropped("a"), cx));
+    bench.editor.update(cx, |editor, cx| {
+        editor.show_message(crop_dropped("a").into(), cx);
+    });
+    delete("a", cx);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 0);
+    assert_eq!(library_errors(cx), [crop_dropped("a")]);
+}
+
+/// Das Fenster wartet auf das Speichern und schließt sich gleich danach.
+#[gpui::test]
+fn message_just_before_closing_moves_to_the_library(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    let _library = open_library(cx);
+    save("a", crop(0, 0, 12, 12), cx);
+    assert!(!bench.window.simulate_close());
+    bench.editor.update(cx, |editor, cx| {
+        editor.show_message("Hinweis".into(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    assert_eq!(library_errors(cx), ["Hinweis"]);
+}
+
+// ---- Griff
+
+#[gpui::test]
+fn grip_is_free_once_the_file_is_there(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    assert!(bench.is_grip_free());
+    let waiting = bench.library.store.announce(&entry("a", cx).id);
+    save("b", crop(0, 0, 12, 12), cx);
+    cx.run_until_parked();
+    assert!(
+        bench.is_grip_free(),
+        "eine andere Aufnahme ändert daran nichts"
+    );
+    drop(waiting);
+
+    save("a", crop(0, 0, 120, 110), cx);
+    assert!(!bench.is_grip_free(), "noch nicht gespeichert");
+    bench.pull_grip();
+    assert!(bench.is_grip_free(), "inzwischen schon");
+    assert!(!has_drag(cx), "beim Drücken war er gesperrt");
+    bench.let_go();
+
+    // Gespeichert, aber die Datei fehlt noch: Ihre Ausgabe wartet auf dieses Ticket.
+    save("a", crop(0, 0, 130, 110), cx);
+    let waiting = bench.library.store.announce(&entry("a", cx).id);
+    cx.run_until_parked();
+    assert_eq!(entry("a", cx).edits, Some(crop(0, 0, 130, 110)));
+    assert!(!bench.is_grip_free());
+    bench.pull_grip();
+    assert!(!has_drag(cx));
+    bench.let_go();
+    let a = entry("a", cx);
+    let edits = crop(0, 0, 130, 110);
+    bench.library.store.save_edits(&a, &edits, waiting).unwrap();
+    cx.run_until_parked();
+    assert!(bench.is_grip_free());
+}
+
+#[gpui::test]
+fn dragged_file_has_name_and_content_of_the_edited_image(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    save("a", crop(0, 0, 120, 110), cx);
+    cx.run_until_parked();
+    let id = entry("a", cx).id;
+    cx.update(|cx| AppState::model(cx).update(cx, |model, cx| model.rename(&id, "Ärger/1", cx)))
+        .unwrap();
+    cx.run_until_parked();
+    assert!(bench.is_grip_free());
+    bench.pull_grip();
+    assert!(has_drag(cx));
+    let file = bench.handed_over().unwrap();
+    assert_eq!(file.file_name().unwrap(), "Ärger-1.png");
+    let edited = fs::read(entry("Ärger/1", cx).shown_path()).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), edited);
+    assert_eq!(size_of(&edited), (120, 110));
+    bench.let_go();
+    assert!(!has_drag(cx));
+    assert_eq!(bench.messages(), [""; 0]);
+}
+
+#[gpui::test]
+fn pressing_the_grip_takes_over_what_is_open(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.start_text((110., 90.), "a");
+    bench.press_grip();
+    bench.let_go();
+    assert_eq!((bench.typed(), bench.saved().len()), (None, 1));
+    assert!(!has_drag(cx));
+
+    // In einem Zug: drücken, ziehen, hinaus.
+    bench.open_frame();
+    bench.pull_grip();
+    assert!(has_drag(cx));
+    let file = bench.handed_over().unwrap();
+    assert_eq!(size_of(&fs::read(file).unwrap()), (100, 80));
+    assert_eq!(bench.saved().len(), 1);
+    bench.let_go();
+    assert!(bench.is_grip_free());
+}
+
+/// Der Griff war beim Drücken frei, das Übernommene wird beim Ziehen noch gespeichert.
+#[gpui::test]
+fn drag_waits_for_what_the_press_took_over(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.open_frame();
+    let grip = bench.window.debug_bounds("grip").unwrap().center();
+    let model = bench.editor.read_with(cx, |editor, _| editor.model.clone());
+    let id = entry("a", cx).id;
+    // Beides, bevor das Speichern an die Reihe kommt.
+    bench.window.update(|window, cx| {
+        let down = MouseDownEvent {
+            position: grip,
+            button: LEFT,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        window.dispatch_event(down.to_platform_input(), cx);
+        window.draw(cx).clear(cx);
+        assert!(model.read(cx).edits_pending(&id));
+        let moved = gpui::MouseMoveEvent {
+            position: grip + point(px(-20.), px(10.)),
+            pressed_button: Some(LEFT),
+            modifiers: Modifiers::none(),
+        };
+        window.dispatch_event(moved.to_platform_input(), cx);
+        assert!(model.read(cx).edits_pending(&id));
+        assert!(cx.has_active_drag());
+    });
+    cx.run_until_parked();
+    let file = bench.handed_over().unwrap();
+    assert_eq!(size_of(&fs::read(file).unwrap()), (100, 80));
+}
+
+#[gpui::test]
+fn failed_save_drags_nothing_and_says_why(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    block_saving(cx);
+    bench.open_frame();
+    bench.pull_grip();
+    assert!(!has_drag(cx));
+    assert!(bench.error().is_some());
+    assert_eq!(library_errors(cx), [""; 0]);
+    bench.let_go();
+
+    // Danach ist er gesperrt. Ein Druck zeigt, warum.
+    bench.press("hide-error");
+    assert!(bench.window.debug_bounds("edits-error").is_none());
+    bench.pull_grip();
+    assert!(!has_drag(cx));
+    assert!(bench.window.debug_bounds("edits-error").is_some());
+    bench.let_go();
+}
+
+/// Ohne Ziehdatei bleibt der Griff gesperrt, und der nächste Druck versucht es neu.
+#[gpui::test]
+fn missing_file_is_explained_and_tried_again(cx: &mut TestAppContext) {
+    let library = start(&[("a", 400, 300)], cx);
+    let cache = cx.read(|cx| AppState::cache_dir(cx).to_path_buf());
+    let drag = cache.join("drag");
+    fs::create_dir_all(&cache).unwrap();
+    if drag.exists() {
+        fs::remove_dir_all(&drag).unwrap();
+    }
+    fs::write(&drag, "im Weg").unwrap();
+    let (editor, window) = open("a", cx);
+    let mut bench = Bench {
+        library,
+        editor,
+        window,
+    };
+    assert!(!bench.is_grip_free());
+    assert_eq!(bench.messages(), [""; 0], "noch wollte niemand ziehen");
+    bench.pull_grip();
+    bench.let_go();
+    assert!(!has_drag(cx));
+    let messages = bench.messages();
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].starts_with("Herausziehen von „a“ fehlgeschlagen: "));
+
+    fs::remove_file(&drag).unwrap();
+    bench.pull_grip();
+    bench.let_go();
+    assert!(bench.is_grip_free());
+    bench.pull_grip();
+    assert!(has_drag(cx));
+    assert!(bench.handed_over().is_some());
+}
+
+/// Die andere App liest die Datei vielleicht erst beim Hochladen.
+#[gpui::test]
+fn file_handed_to_another_app_stays_as_it_is(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.pull_grip();
+    let file = bench.handed_over().unwrap();
+    bench.let_go();
+    let before = fs::read(&file).unwrap();
+    save("a", crop(0, 0, 120, 110), cx);
+    cx.run_until_parked();
+    assert_eq!(fs::read(&file).unwrap(), before);
+    assert!(bench.is_grip_free());
+    bench.pull_grip();
+    let file = bench.handed_over().unwrap();
+    assert_eq!(size_of(&fs::read(file).unwrap()), (120, 110));
+}
+
+/// Die Vorbereitung im Voraus räumt Dateien mit altem Namen weg. Eine überholte darf
+/// dabei nicht die treffen, die gerade eine andere App bekommt.
+#[gpui::test(iterations = 30)]
+fn outdated_preparation_leaves_the_dragged_file_alone(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    let a = entry("a", cx);
+    let waiting = bench.library.store.announce(&a.id);
+    for name in ["b", "c"] {
+        cx.update(|cx| AppState::model(cx).update(cx, |model, cx| model.rename(&a.id, name, cx)))
+            .unwrap();
+        cx.run_until_parked();
+    }
+    let running = Rc::new(());
+    let c = cx.read(|cx| AppState::model(cx).read(cx).entry(&a.id).cloned());
+    bench
+        .editor
+        .update_in(&mut bench.window, |editor, window, cx| {
+            let running = Rc::downgrade(&running);
+            handout::begin_drag(editor, vec![c.unwrap()], running, window, cx);
+        });
+    let edits = Edits::default();
+    bench.library.store.save_edits(&a, &edits, waiting).unwrap();
+    cx.run_until_parked();
+    let file = bench.handed_over().unwrap();
+    assert_eq!(file.file_name().unwrap(), "c.png");
+    assert!(file.exists());
+}
+
+/// Wie die Library: Gültig ist, was beim Ziehen auf der Platte steht.
+#[gpui::test]
+fn drag_notices_an_original_changed_by_another_app(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    assert!(bench.is_grip_free());
+    RgbaImage::new(70, 60)
+        .save(entry("a", cx).original_path())
+        .unwrap();
+    bench.pull_grip();
+    let file = bench.handed_over().unwrap();
+    assert_eq!(size_of(&fs::read(file).unwrap()), (70, 60));
+}
+
+#[gpui::test]
+fn closing_the_editor_ends_only_its_own_drag(cx: &mut TestAppContext) {
+    for how in ["cmd-w", "knopf", "gelöscht"] {
+        let mut bench = bench(vec![], cx);
+        bench.pull_grip();
+        assert!(has_drag(cx));
+        match how {
+            "cmd-w" => bench.keys("cmd-w"),
+            "knopf" => assert!(bench.window.simulate_close()),
+            _ => delete("a", cx),
+        }
+        cx.run_until_parked();
+        assert!(!has_drag(cx), "{how}");
+        if how == "knopf" {
+            bench.window.update(|window, _| window.remove_window());
+        }
+    }
+
+    let mut bench = bench(vec![], cx);
+    let mut library = open_library(cx);
+    let cell = library.debug_bounds("cell-b").unwrap().center();
+    library.simulate_mouse_down(cell, LEFT, Modifiers::none());
+    let to = cell + point(px(20.), px(5.));
+    library.simulate_mouse_move(to, LEFT, Modifiers::none());
+    assert!(has_drag(cx));
+    bench.keys("cmd-w");
+    assert!(has_drag(cx));
+}
+
+#[gpui::test]
+fn failed_drag_after_closing_shows_up_in_the_library(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    let _library = open_library(cx);
+    let waiting = bench.library.store.announce(&entry("a", cx).id);
+    bench.pull_grip();
+    assert!(has_drag(cx));
+    bench.keys("cmd-w");
+    drop(waiting);
+    cx.run_until_parked();
+    let unsaved = drag_failed("a", &crate::library::OutputError::Unsaved(None));
+    assert_eq!(library_errors(cx), [unsaved]);
+}

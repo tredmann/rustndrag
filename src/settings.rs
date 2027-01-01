@@ -3,16 +3,19 @@ use std::io::{self, Write};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::edit::{Color, LINES, TEXT_SIZES};
 use crate::library::CaptureMode;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AfterCapture {
+    #[default]
     ShowLibrary,
+    OpenEditor,
     StayInBackground,
 }
 
@@ -29,6 +32,7 @@ pub struct Settings {
     pub dim: bool,
     pub crosshair: bool,
     pub all_displays: bool,
+    #[serde(deserialize_with = "known_value")]
     pub after_capture: AfterCapture,
     pub name_prefix: String,
     #[serde(deserialize_with = "any_number")]
@@ -38,7 +42,7 @@ pub struct Settings {
     pub hotkey_window: Option<String>,
     pub hotkey_screen: Option<String>,
     /// Zuletzt im Editor benutzt, Linie und Schrift in Punkten.
-    #[serde(deserialize_with = "known_color")]
+    #[serde(deserialize_with = "known_value")]
     pub edit_color: Color,
     #[serde(deserialize_with = "any_value")]
     pub edit_line: f64,
@@ -97,10 +101,15 @@ fn any_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Er
     f64::deserialize(deserializer).map(|number| number as usize)
 }
 
-/// Eine unbekannte Farbe soll nicht die ganze Datei ungültig machen.
-fn known_color<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Color, D::Error> {
+/// Ein unbekannter Wert, etwa aus einer neueren Version, soll nicht die ganze Datei
+/// ungültig machen. Dann gilt die Vorgabe.
+fn known_value<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned + Default,
+{
     let value = Value::deserialize(deserializer)?;
-    Ok(Color::deserialize(value).unwrap_or_default())
+    Ok(T::deserialize(value).unwrap_or_default())
 }
 
 /// Nimmt alles an. Was keine Zahl ist, wird zu einer, die `corrected` ersetzt.
@@ -293,6 +302,36 @@ mod tests {
         assert_eq!(load("\"blue\"", "8", "-1e30"), (Color::Blue, 8., 20.));
         assert_eq!(load("7", "\"8\"", "null"), (Color::Red, 3., 20.));
         assert_eq!(load("null", "[]", "{}"), (Color::Red, 3., 20.));
+    }
+
+    #[test]
+    fn what_follows_a_capture_is_kept_and_an_unknown_value_costs_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let load = |value: &str| {
+            let json = format!(r#"{{"dim": false, "after_capture": {value}}}"#);
+            fs::write(&path, &json).unwrap();
+            let (settings, problem) = Settings::load(&path);
+            assert!(problem.is_none(), "{json}: {problem:?}");
+            assert!(!settings.dim, "{json}");
+            settings.after_capture
+        };
+        assert_eq!(load("\"show_library\""), AfterCapture::ShowLibrary);
+        assert_eq!(load("\"open_editor\""), AfterCapture::OpenEditor);
+        assert_eq!(
+            load("\"stay_in_background\""),
+            AfterCapture::StayInBackground
+        );
+        for unknown in ["\"share\"", "7", "null", "{}"] {
+            assert_eq!(load(unknown), AfterCapture::ShowLibrary, "{unknown}");
+        }
+
+        let chosen = Settings {
+            after_capture: AfterCapture::OpenEditor,
+            ..Settings::default()
+        };
+        chosen.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).0, chosen);
     }
 
     #[test]

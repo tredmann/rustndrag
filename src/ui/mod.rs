@@ -3,6 +3,7 @@
 mod app;
 mod editor;
 mod grid;
+mod handout;
 mod jobs;
 mod library_window;
 mod model;

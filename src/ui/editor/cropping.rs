@@ -13,6 +13,15 @@ const DIM: f32 = 0.5;
 
 actions!(editor, [TakeCrop]);
 
+/// Ein offener Rahmen.
+#[derive(Clone, Copy)]
+pub(super) struct OpenCrop {
+    /// Wie er sich geöffnet hat. Unberührt ist er kein Schritt, auch wenn sich der
+    /// gespeicherte Zuschnitt inzwischen von außen geändert hat.
+    opened: PixelRect,
+    pub(super) frame: PixelRect,
+}
+
 pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("enter", TakeCrop, Some(CROPPING))]);
 }
@@ -75,8 +84,11 @@ impl EditorWindow {
 
     /// Öffnet den Rahmen um den bisherigen Ausschnitt und zeigt das ganze Original.
     pub(super) fn open_crop(&mut self) {
-        let crop = self.edits.crop;
-        self.cropping = self.whole().map(|whole| crop.unwrap_or(whole));
+        let frame = self.edits.crop.or(self.whole());
+        self.cropping = self.whole().and(frame).map(|frame| OpenCrop {
+            opened: frame,
+            frame,
+        });
         self.show(self.edits.clone());
         self.view.fit();
     }
@@ -96,12 +108,12 @@ impl EditorWindow {
 
     /// Übernimmt den offenen Rahmen als einen Schritt.
     pub(super) fn finish_crop(&mut self, cx: &mut Context<Self>) {
-        let (Some(frame), Some(whole)) = (self.cropping, self.whole()) else {
+        let (Some(OpenCrop { opened, frame }), Some(whole)) = (self.cropping, self.whole()) else {
             return;
         };
         self.close_crop(cx);
-        // Ein Zuschnitt kann auch ohne Zutun das ganze Bild sein, das bleibt so.
-        if frame != self.edits.crop.unwrap_or(whole) {
+        // Unberührt bleibt alles, auch ein Zuschnitt so groß wie das Bild.
+        if frame != opened {
             let mut edits = self.edits.clone();
             edits.crop = (frame != whole).then_some(frame);
             self.apply(edits, cx);
@@ -121,12 +133,12 @@ impl EditorWindow {
             What::Frame { now, .. } => now,
             What::Object { .. } => None,
         });
-        dragged.or(self.cropping)
+        dragged.or(self.cropping.map(|crop| crop.frame))
     }
 
     /// Ein Druck mit der Maus: Griff, Verschieben oder ein neuer Rahmen.
     pub(super) fn crop_mouse_down(&mut self, mut track: Track, cx: &mut Context<Self>) {
-        let (Some(frame), Some(whole)) = (self.cropping, self.whole()) else {
+        let (Some(OpenCrop { frame, .. }), Some(whole)) = (self.cropping, self.whole()) else {
             return;
         };
         let mut before = frame;

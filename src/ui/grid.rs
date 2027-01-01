@@ -1,33 +1,27 @@
-//! Das Raster der Vorschaubilder: Zeilen, Auswahl mit Maus und Tasten, Kopieren
-//! und Herausziehen.
+//! Das Raster der Vorschaubilder: Zeilen, Auswahl mit Maus und Tasten. Kopieren und
+//! Herausziehen teilt es sich mit dem Editor.
 
-use std::cell::Cell;
-use std::collections::HashSet;
 use std::ops::Range;
-use std::path::PathBuf;
-use std::rc::{Rc, Weak};
-use std::sync::mpsc;
-use std::time::Duration;
+use std::rc::Weak;
 
 use futures::StreamExt as _;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, ExternalDragPayload, FileDragPaths, FocusHandle,
-    Focusable, Hsla, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels,
-    ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, Window, actions, div, img,
-    prelude::*, px, rgb, uniform_list, white,
+    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, Hsla, KeyBinding,
+    KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels, ScrollStrategy, SharedString,
+    Subscription, UniformListScrollHandle, Window, actions, div, img, prelude::*, px, rgb,
+    uniform_list, white,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::Tooltip;
 
 use super::app::AppState;
-use super::jobs::Job;
+use super::handout::{self, DragOut, DragSource, SELECTED};
 use super::model::{Direction, LibraryEvent, LibraryModel};
 use super::preview::Target;
 use super::strings;
 use super::thumb_cache::{Slot, Thumbs};
-use crate::library::{Entry, OutputError};
-use crate::output;
+use crate::library::Entry;
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -41,15 +35,10 @@ const ASPECT: f32 = 0.7;
 /// Rand zwischen Rahmen und Bild, samt der Linie von `BORDER`.
 const FRAME: f32 = 6.;
 const BORDER: f32 = 2.;
-/// Markierung der Auswahl. Weiße Schrift bleibt darauf hell wie dunkel lesbar.
-const SELECTED: u32 = 0x0a5fd8;
 /// Platz für Name und Dateigröße unter dem Bild.
 const LABEL_HEIGHT: f32 = 46.;
 /// So viele Zeilen ober- und unterhalb der sichtbaren werden vorgeladen.
 const MARGIN_ROWS: usize = 2;
-/// Reicht zum Klonen der Dateien auf demselben Volume mit großem Abstand. Der
-/// Zeiger hat das Fenster dann schon verlassen, länger soll die App nicht stehen.
-const DRAG_WAIT: Duration = Duration::from_secs(2);
 
 actions!(
     library_grid,
@@ -90,14 +79,6 @@ impl Layout {
     }
 }
 
-/// Pfade oder die schon gemeldete Ablehnung.
-type DragFiles = Result<Vec<PathBuf>, ()>;
-
-/// Wert des laufenden Ziehens. Die Dateien dazu hält `Grid::drag_files`. GPUI
-/// verwirft ihn am Ende des Ziehens, auch außerhalb des Fensters; daran ist es
-/// zu erkennen.
-struct DraggedImages(Rc<()>);
-
 pub struct Grid {
     model: Entity<LibraryModel>,
     thumbs: Entity<Thumbs>,
@@ -105,13 +86,7 @@ pub struct Grid {
     layout: Layout,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
-    /// Nummer des letzten Kopierens.
-    copy: Rc<Cell<u64>>,
-    drag_files: Option<mpsc::Receiver<DragFiles>>,
-    /// Nummer des letzten Ziehens.
-    drag: u64,
-    /// Jedes Ziehen, dessen Dateien zu spät kamen. Das ist schon gemeldet.
-    timed_out: HashSet<u64>,
+    drag_out: DragOut,
     /// Was die Vorschau zeigt, wenn sie offen ist.
     target: Option<Target>,
     _subscriptions: [Subscription; 3],
@@ -120,6 +95,16 @@ pub struct Grid {
 impl Focusable for Grid {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+impl DragSource for Grid {
+    fn drag_out(&mut self) -> &mut DragOut {
+        &mut self.drag_out
+    }
+
+    fn show_message(&mut self, message: SharedString, cx: &mut Context<Self>) {
+        AppState::report(message, cx);
     }
 }
 
@@ -143,7 +128,9 @@ impl Grid {
                 LibraryEvent::QueryChanged => {
                     this.scroll.scroll_to_item_strict(0, ScrollStrategy::Top)
                 }
-                LibraryEvent::RenameFailed | LibraryEvent::EditsChanged(_) => {}
+                LibraryEvent::RenameFailed
+                | LibraryEvent::EditsChanged(_)
+                | LibraryEvent::CropDropped(_) => {}
             }),
         ];
         let target = Target::of(model.read(cx));
@@ -154,10 +141,7 @@ impl Grid {
             layout: Layout::new(window.viewport_size().width, thumb_size),
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle().tab_stop(true),
-            copy: Rc::default(),
-            drag_files: None,
-            drag: 0,
-            timed_out: HashSet::new(),
+            drag_out: DragOut::default(),
             target,
             _subscriptions,
         };
@@ -277,49 +261,10 @@ impl Grid {
     }
 
     fn copy(&mut self, _: &CopyImage, _: &mut Window, cx: &mut Context<Self>) {
-        let first = self.model.read(cx).selected().first().copied().cloned();
-        let store = self.model.read(cx).store().cloned();
-        let (Some(entry), Some(store)) = (first, store) else {
-            return;
-        };
-        let Some(job) = self.model.read(cx).jobs().start(Job::Copy) else {
-            return;
-        };
-        let applied = self.model.read(cx).edits_applied(&entry.id);
-        let model = self.model.clone();
-        let newest = self.copy.clone();
-        let number = newest.get() + 1;
-        newest.set(number);
-        cx.spawn(async move |_, cx| {
-            let (entry, copied) = cx
-                .background_spawn(async move {
-                    let copied = async {
-                        let output = store.output(&entry).await?;
-                        let item = output::clipboard_item(&output.path);
-                        Ok::<_, OutputError>((output, item))
-                    };
-                    let copied = copied.await;
-                    (entry, copied)
-                })
-                .await;
-            let item = copied.and_then(|(output, item)| {
-                model.update(cx, |model, cx| {
-                    model.output_ready(&entry, applied, &output, cx)
-                });
-                Ok(item?)
-            });
-            cx.update(|cx| match item {
-                // Ein späteres Kopieren war schneller, weil es nicht warten musste.
-                Ok(_) if newest.get() != number => {}
-                Ok(item) => cx.write_to_clipboard(item),
-                Err(err) => {
-                    job.fail();
-                    AppState::report(strings::copy_failed(&err), cx);
-                }
-            });
-            drop(job);
-        })
-        .detach();
+        let first = self.model.read(cx).selected().first().map(|e| e.id.clone());
+        if let Some(id) = first {
+            handout::copy(&id, AppState::report, cx);
+        }
     }
 
     /// Bereitet beim Beginn des Ziehens die Dateien im Hintergrund vor. Ein nicht
@@ -336,119 +281,14 @@ impl Grid {
                 model.select(id, false, cx);
             }
         });
-        let model = self.model.read(cx);
-        let entries: Vec<Entry> = model.selected().into_iter().cloned().collect();
-        let applied: Vec<u64> = entries.iter().map(|e| model.edits_applied(&e.id)).collect();
-        let store = model.store().cloned();
-        let ids: HashSet<String> = entries.iter().map(|entry| entry.id.clone()).collect();
-        self.model
-            .update(cx, |model, _| model.set_dragged(running, ids));
+        let selected = self.model.read(cx).selected();
+        let entries: Vec<Entry> = selected.into_iter().cloned().collect();
         let label = match &entries[..] {
             [entry] => entry.meta.name.clone(),
             entries => strings::entries(entries.len()),
         };
-        let cache = AppState::cache_dir(cx).to_path_buf();
-        let (sender, receiver) = mpsc::channel();
-        self.drag_files = Some(receiver);
-        self.drag += 1;
-        let drag = self.drag;
-        let Some(store) = store else {
-            return label.into();
-        };
-        let model = self.model.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let (outputs, failure) = cx
-                .background_spawn(async move {
-                    let mut outputs = Vec::new();
-                    let mut files = Vec::new();
-                    let mut failure = None;
-                    for entry in entries {
-                        let prepared = async {
-                            let output = store.output(&entry).await?;
-                            let file = output::prepare_drag_file(&entry, &output.path, &cache);
-                            outputs.push((entry.clone(), output));
-                            Ok::<_, OutputError>(file?)
-                        };
-                        match prepared.await {
-                            Ok(file) => files.push(file),
-                            Err(err) => {
-                                failure = Some((entry.meta.name, err));
-                                break;
-                            }
-                        }
-                    }
-                    let files = if failure.is_none() {
-                        Ok(files)
-                    } else {
-                        Err(())
-                    };
-                    // Der Empfänger fehlt, wenn schon ein neues Ziehen begonnen hat.
-                    sender.send(files).ok();
-                    (outputs, failure)
-                })
-                .await;
-            model.update(cx, |model, cx| {
-                // Bei einem Fehler fehlen die letzten.
-                for ((entry, output), applied) in outputs.iter().zip(applied) {
-                    model.output_ready(entry, applied, output, cx);
-                }
-            });
-            if let Some((name, err)) = failure {
-                let handled = this.update_in(cx, |this, window, cx| {
-                    this.drag_failed(drag, &name, &err, window, cx)
-                });
-                if let Err(err) = handled {
-                    eprintln!("Ziehen nicht beendet, das Fenster ist zu: {err:#}");
-                }
-            }
-        })
-        .detach();
+        handout::begin_drag(self, entries, running, window, cx);
         label.into()
-    }
-
-    /// Die Dateien zum Ziehen Nummer `drag` ließen sich nicht vorbereiten. Ein
-    /// neueres Ziehen läuft weiter.
-    fn drag_failed(
-        &mut self,
-        drag: u64,
-        name: &str,
-        err: &OutputError,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let message = strings::drag_failed(name, err);
-        if self.timed_out.remove(&drag) {
-            eprintln!("Nach Ablauf der Wartezeit: {message}");
-            return;
-        }
-        if drag == self.drag {
-            cx.stop_active_drag(window);
-        }
-        AppState::report(message, cx);
-    }
-
-    /// Die vorbereiteten Dateien, sobald der Zeiger das Fenster verlässt.
-    fn drag_payload(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<ExternalDragPayload> {
-        match self.drag_files.take()?.recv_timeout(DRAG_WAIT) {
-            Ok(Ok(files)) => {
-                self.model.update(cx, |model, _| model.dragged_out());
-                Some(ExternalDragPayload::Files(FileDragPaths::new(
-                    files.into_iter().map(|path| (path, false)),
-                )))
-            }
-            // Schon gemeldet.
-            Ok(Err(())) => None,
-            Err(_) => {
-                self.timed_out.insert(self.drag);
-                cx.stop_active_drag(window);
-                AppState::report(strings::DRAG_TIMEOUT, cx);
-                None
-            }
-        }
     }
 
     fn render_rows(
@@ -551,16 +391,13 @@ impl Grid {
                 }
             })
         };
-        let grid = cx.entity();
-        let start_drag = {
-            let (grid, id) = (grid.clone(), entry.id.clone());
-            move |dragged: &DraggedImages, _, window: &mut Window, cx: &mut App| {
-                let running = Rc::downgrade(&dragged.0);
-                let label = grid.update(cx, |grid, cx| grid.begin_drag(&id, running, window, cx));
-                cx.new(|_| DragLabel(label))
+        let begin = {
+            let id = entry.id.clone();
+            move |grid: &mut Grid, running, window: &mut Window, cx: &mut Context<Grid>| {
+                grid.begin_drag(&id, running, window, cx)
             }
         };
-        div()
+        let cell = div()
             .id(SharedString::from(entry.id.clone()))
             .debug_selector(|| format!("cell-{}", entry.meta.name))
             .flex_none()
@@ -569,11 +406,8 @@ impl Grid {
             .flex_col()
             .items_center()
             .on_mouse_down(MouseButton::Left, on_mouse_down)
-            .on_click(on_click)
-            .on_drag(DraggedImages(Rc::new(())), start_drag)
-            .external_drag_payload(move |_: &DraggedImages, window, cx| {
-                grid.update(cx, |grid, cx| grid.drag_payload(window, cx))
-            })
+            .on_click(on_click);
+        handout::draggable(cell, cx.weak_entity(), begin)
             .child(
                 div()
                     .w_full()
@@ -648,23 +482,5 @@ impl Render for Grid {
                     .size_full(),
             )
             .vertical_scrollbar(&self.scroll)
-    }
-}
-
-/// Hängt am Zeiger, solange er im eigenen Fenster ist.
-struct DragLabel(SharedString);
-
-impl Render for DragLabel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .max_w(px(240.))
-            .px_2()
-            .py_1()
-            .rounded(px(6.))
-            .bg(rgb(SELECTED))
-            .text_color(white())
-            .text_sm()
-            .truncate()
-            .child(self.0.clone())
     }
 }

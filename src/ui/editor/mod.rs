@@ -1,25 +1,30 @@
 //! Das Editor-Fenster einer Aufnahme.
 
+use std::rc::Weak;
+
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, KeyBinding, MouseButton,
-    ScrollEvent, SharedString, Subscription, Window, actions, div, prelude::*,
+    ScrollEvent, SharedString, Subscription, Window, actions, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Sizable as _, Theme};
 use image::ImageResult;
 
 use self::canvas::{Layers, Original, View};
-use self::cropping::TakeCrop;
+use self::cropping::{OpenCrop, TakeCrop};
+use self::passing::{CopyImage, DragFile};
 use self::tools::{Cancel, DeleteObject, Drag, Redo, Tool, Undo, UseTool};
 use self::typing::Typing;
 use super::app::AppState;
+use super::handout::{DragOut, DragSource as _};
 use super::library_window::strip;
-use super::model::LibraryModel;
+use super::model::{LibraryEvent, LibraryModel};
 use super::strings;
-use crate::edit::{Edits, History, PixelRect};
+use crate::edit::{Edits, History};
 
 mod canvas;
 mod cropping;
+mod passing;
 #[cfg(test)]
 mod tests;
 mod toolbar;
@@ -47,6 +52,7 @@ pub(super) fn bind_keys(cx: &mut App) {
     tools::bind_keys(cx);
     typing::bind_keys(cx);
     cropping::bind_keys(cx);
+    passing::bind_keys(cx);
 }
 
 enum Picture {
@@ -85,7 +91,7 @@ pub struct EditorWindow {
     typing: Option<Typing>,
     /// Der offene Zuschnittrahmen, genau solange das Werkzeug gewählt ist. Er steht für
     /// sich, `edits` ändert sich erst mit Enter.
-    cropping: Option<PixelRect>,
+    cropping: Option<OpenCrop>,
     /// Der letzte Schritt kam von einer Pfeiltaste. Wird sie gehalten, wächst er.
     nudging: bool,
     view: View,
@@ -94,8 +100,18 @@ pub struct EditorWindow {
     /// Die Meldung des Fehlers ist ausgeblendet, solange `LibraryModel::edits_asked`
     /// diesen Wert hat oder noch gespeichert wird.
     hidden_error: Option<u64>,
+    /// Was beim Weitergeben schiefging, sichtbar bis zum Ausblenden.
+    messages: Vec<SharedString>,
+    /// Die Ziehdatei, auf die der Griff wartet.
+    drag_file: DragFile,
+    drag_out: DragOut,
+    /// Der Griff ist gedrückt und war dabei frei. Dann lässt er sich auch ziehen,
+    /// während das gerade Übernommene noch gespeichert wird.
+    gripped: bool,
+    /// Lebt so lange wie ein Ziehen am Griff.
+    dragging: Weak<()>,
     focus: FocusHandle,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 impl EditorWindow {
@@ -110,6 +126,11 @@ impl EditorWindow {
             }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 Theme::sync_system_appearance(Some(window), cx);
+            }),
+            cx.subscribe(&model, |this, _, event, cx| {
+                if matches!(event, LibraryEvent::CropDropped(id) if *id == this.id) {
+                    this.show_message(strings::crop_dropped(&this.name).into(), cx);
+                }
             }),
             // Farbe und Linie gelten für alle Editoren.
             cx.observe_global::<AppState>(|_, cx| cx.notify()),
@@ -148,6 +169,11 @@ impl EditorWindow {
             layers: Layers::default(),
             closing: Closing::No,
             hidden_error: None,
+            messages: Vec::new(),
+            drag_file: DragFile::default(),
+            drag_out: DragOut::default(),
+            gripped: false,
+            dragging: Weak::new(),
             focus,
             _subscriptions,
         };
@@ -167,10 +193,10 @@ impl EditorWindow {
             .detach();
         }
         let editor = cx.weak_entity();
-        window.on_window_should_close(cx, move |_, cx| {
+        window.on_window_should_close(cx, move |window, cx| {
             // Scheitert nur, wenn die Ansicht schon weg ist.
             editor
-                .update(cx, |this, cx| this.may_close(cx))
+                .update(cx, |this, cx| this.may_close(window, cx))
                 .unwrap_or(true)
         });
         this
@@ -199,12 +225,10 @@ impl EditorWindow {
             self.selected = None;
         }
         self.edits = edits;
-        let Some(original) = self.original() else {
+        let Some(whole) = self.whole() else {
             return;
         };
-        let (w, h) = (original.width, original.height);
-        self.edits.clamp_crop(w, h);
-        let whole = PixelRect { x: 0, y: 0, w, h };
+        self.edits.clamp_crop(whole.w, whole.h);
         let crop = self.edits.crop.filter(|_| self.cropping.is_none());
         self.view.show(crop.unwrap_or(whole));
     }
@@ -232,7 +256,8 @@ impl EditorWindow {
     fn model_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let model = self.model.read(cx);
         let Some(entry) = model.entry(&self.id) else {
-            return close(window, cx);
+            self.pass_on_messages(cx);
+            return self.close(window, cx);
         };
         let name = SharedString::from(entry.meta.name.clone());
         let pending = model.edits_pending(&self.id);
@@ -265,19 +290,34 @@ impl EditorWindow {
             Closing::Waiting if pending => Closing::Waiting,
             Closing::Waiting if failed => Closing::Warned(asked),
             Closing::Waiting => {
-                close(window, cx);
+                self.pass_on_messages(cx);
+                self.close(window, cx);
                 Closing::Waiting
             }
             // Ein neuerer Stand ist unterwegs, er zählt von vorn.
             Closing::Warned(at) if !failed || at != asked => Closing::No,
             closing => closing,
         };
+        self.prepare_drag_file(cx);
         cx.notify();
+    }
+
+    /// Nicht sofort, denn das Fenster ist gerade selbst an der Reihe.
+    fn close(&self, window: &mut Window, cx: &mut App) {
+        self.stop_drag_out(window, cx);
+        let handle = window.window_handle();
+        cx.defer(move |cx| {
+            // Scheitert nur, wenn es schon zu ist.
+            handle
+                .update(cx, |_, window, _| window.remove_window())
+                .ok();
+        });
     }
 
     /// Ob das Fenster jetzt zugehen darf. Sonst schließt es sich nach dem Speichern
     /// von selbst oder zeigt, warum es offen bleibt.
-    fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.stop_drag_out(window, cx);
         self.commit(cx);
         let model = self.model.read(cx);
         if model.entry(&self.id).is_none() {
@@ -323,7 +363,7 @@ impl EditorWindow {
         let (handle, editor) = (window.window_handle(), cx.entity());
         cx.defer(move |cx| {
             let closed = handle.update(cx, |_, window, cx| {
-                if editor.update(cx, |editor, cx| editor.may_close(cx)) {
+                if editor.update(cx, |editor, cx| editor.may_close(window, cx)) {
                     window.remove_window();
                 }
             });
@@ -331,6 +371,33 @@ impl EditorWindow {
                 eprintln!("Editor-Fenster nicht erreichbar: {err:#}");
             }
         });
+    }
+
+    /// Was beim Weitergeben schiefging.
+    fn messages(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.messages.is_empty() {
+            return None;
+        }
+        let texts = self.messages.iter().cloned();
+        let messages = strip()
+            .debug_selector(|| "messages".to_string())
+            .bg(cx.theme().danger.opacity(0.12))
+            .child(
+                div()
+                    .id("message-texts")
+                    .flex_1()
+                    .min_w_0()
+                    .max_h(px(110.))
+                    .overflow_y_scroll()
+                    .children(texts.map(|text| div().child(text))),
+            )
+            .child(
+                hide_button("hide-messages").on_click(cx.listener(|this, _, _, cx| {
+                    this.messages.clear();
+                    cx.notify();
+                })),
+            );
+        Some(messages.into_any_element())
     }
 
     /// Warum der letzte Stand nicht gespeichert ist, und was das Schließen aufhält.
@@ -358,13 +425,7 @@ impl EditorWindow {
                     .children(warned.then_some(strings::CLOSE_DISCARDS)),
             )
             .child(
-                Button::new("hide-error")
-                    .debug_selector(|| "hide-error".to_string())
-                    .ghost()
-                    .xsmall()
-                    .label("✕")
-                    .accessibility_label(strings::HIDE_MESSAGE)
-                    .tooltip(strings::HIDE_MESSAGE)
+                hide_button("hide-error")
                     .on_click(cx.listener(|this, _, _, cx| this.hide_error(cx))),
             );
         Some(failed.into_any_element())
@@ -404,19 +465,23 @@ impl EditorWindow {
     }
 }
 
-/// Nicht sofort, denn das Fenster ist gerade selbst an der Reihe.
-fn close(window: &Window, cx: &mut App) {
-    let handle = window.window_handle();
-    cx.defer(move |cx| {
-        // Scheitert nur, wenn es schon zu ist.
-        handle
-            .update(cx, |_, window, _| window.remove_window())
-            .ok();
-    });
+/// Blendet eine Meldung aus.
+fn hide_button(id: &'static str) -> Button {
+    Button::new(id)
+        .debug_selector(move || id.to_string())
+        .ghost()
+        .xsmall()
+        .label("✕")
+        .accessibility_label(strings::HIDE_MESSAGE)
+        .tooltip(strings::HIDE_MESSAGE)
 }
 
 impl Render for EditorWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let notices: Vec<_> = [self.notice(cx), self.messages(cx)]
+            .into_iter()
+            .flatten()
+            .collect();
         div()
             .key_context(if self.typing.is_some() {
                 "Editor typing"
@@ -448,6 +513,7 @@ impl Render for EditorWindow {
                     this.finish_crop(cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &CopyImage, _, cx| this.copy_image(cx)))
             .on_action(cx.listener(Self::text_key))
             .on_key_down(cx.listener(|this, event, _, cx| this.key_down(event, cx)))
             .on_modifiers_changed(
@@ -465,7 +531,7 @@ impl Render for EditorWindow {
                     .flex_1()
                     .min_h_0()
                     .child(self.content(cx))
-                    .children(self.notice(cx).map(|notice| {
+                    .children((!notices.is_empty()).then(|| {
                         // Über dem Bild, damit es sich nicht unter der Maus verschiebt.
                         div()
                             .absolute()
@@ -474,7 +540,7 @@ impl Render for EditorWindow {
                             .w_full()
                             .occlude()
                             .bg(cx.theme().background)
-                            .child(notice)
+                            .children(notices)
                     })),
             )
     }

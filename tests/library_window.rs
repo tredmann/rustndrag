@@ -15,6 +15,7 @@ use gpui::{
     AnyWindowHandle, KeyDownEvent, Keystroke, Modifiers, MouseButton, Pixels, Point,
     TestAppContext, VisualTestContext, Window, point, px,
 };
+use gpui_component::Root;
 use image::RgbaImage;
 use rustndrag::capture::{CaptureBackend, CaptureError, DisplayInfo, WindowInfo};
 use rustndrag::edit::{Color, Edits, Object, PixelRect, Rect, Shape};
@@ -22,7 +23,7 @@ use rustndrag::geometry::RectF;
 use rustndrag::hotkeys::{HotKey, HotkeyError, Hotkeys, Registrar};
 use rustndrag::library::{CaptureMode, EDITS_FILE, Entry, Meta, NewEntry, Store, StoreError};
 use rustndrag::settings::{AfterCapture, Settings};
-use rustndrag::ui::{AppState, Direction, Job, Paths, Viewer, strings};
+use rustndrag::ui::{AppState, Direction, EditorWindow, Job, Paths, Viewer, strings};
 use tempfile::TempDir;
 
 struct FakeBackend {
@@ -30,6 +31,8 @@ struct FakeBackend {
     requested: AtomicUsize,
     /// Monitore; nur der erste lässt sich aufnehmen.
     displays: Mutex<Vec<DisplayInfo>>,
+    /// Auch der zweite lässt sich aufnehmen.
+    second_display: Mutex<bool>,
 }
 
 impl CaptureBackend for FakeBackend {
@@ -46,7 +49,8 @@ impl CaptureBackend for FakeBackend {
         Ok(self.displays.lock().unwrap()[0].id)
     }
     fn capture_display(&self, id: u32, _: bool) -> Result<RgbaImage, CaptureError> {
-        if id != self.displays.lock().unwrap()[0].id {
+        let works = *self.second_display.lock().unwrap();
+        if id != self.displays.lock().unwrap()[0].id && !works {
             return Err(CaptureError::DisplayGone);
         }
         Ok(RgbaImage::new(1920, 1080))
@@ -111,6 +115,7 @@ fn start_in(dir: TempDir, names: &[&str], settings: Settings, cx: &mut TestAppCo
         } else {
             vec![display(1)]
         }),
+        second_display: Mutex::new(false),
     });
     cx.update(|cx| {
         gpui_component::init(cx);
@@ -316,6 +321,65 @@ fn staying_in_background_opens_no_window(cx: &mut TestAppContext) {
     let _app = start_with(&[], settings, cx);
     capture(CaptureMode::Screen, cx);
     assert_eq!(selected(cx), ["screenshot_1"]);
+    assert_eq!(cx.windows().len(), 0);
+}
+
+/// Wie viele Editoren offen sind, und wie viele Fenster insgesamt.
+fn editors_and_windows(cx: &mut TestAppContext) -> (usize, usize) {
+    cx.update(|cx| {
+        let windows = cx.windows();
+        let is_editor = |window: &&AnyWindowHandle| {
+            let root = window.downcast::<Root>().unwrap().read(cx).unwrap();
+            root.view().clone().downcast::<EditorWindow>().is_ok()
+        };
+        (windows.iter().filter(is_editor).count(), windows.len())
+    })
+}
+
+fn open_editor_after_capture(all_displays: bool) -> Settings {
+    Settings {
+        after_capture: AfterCapture::OpenEditor,
+        all_displays,
+        ..Settings::default()
+    }
+}
+
+#[gpui::test]
+fn a_single_capture_opens_its_editor(cx: &mut TestAppContext) {
+    let _app = start_with(&["alt"], open_editor_after_capture(false), cx);
+    capture(CaptureMode::Screen, cx);
+    assert_eq!(selected(cx), ["screenshot_1"]);
+    assert_eq!(editors_and_windows(cx), (1, 1), "ohne Library");
+    capture(CaptureMode::Screen, cx);
+    assert_eq!(editors_and_windows(cx), (2, 2));
+    assert_eq!(errors(cx), [""; 0]);
+}
+
+#[gpui::test]
+fn several_captures_at_once_open_the_library_instead(cx: &mut TestAppContext) {
+    let app = start_with(&[], open_editor_after_capture(true), cx);
+    *app.backend.second_display.lock().unwrap() = true;
+    capture(CaptureMode::Screen, cx);
+    assert_eq!(names_on_disk(&app), ["screenshot_1", "screenshot_2"]);
+    assert_eq!(editors_and_windows(cx), (0, 1));
+}
+
+/// Auch wenn von mehreren Bildern schon eines gespeichert ist.
+#[gpui::test]
+fn failed_capture_opens_no_editor(cx: &mut TestAppContext) {
+    let _app = start_with(&[], open_editor_after_capture(true), cx);
+    capture(CaptureMode::Screen, cx);
+    assert_eq!(editors_and_windows(cx), (0, 1));
+    assert_eq!(errors(cx).len(), 1);
+}
+
+#[gpui::test]
+fn cancelled_capture_opens_no_editor(cx: &mut TestAppContext) {
+    let _app = start_with(&[], open_editor_after_capture(false), cx);
+    capture(CaptureMode::Region, cx);
+    let overlay = only_window(cx);
+    cx.simulate_keystrokes(overlay, "escape");
+    cx.run_until_parked();
     assert_eq!(cx.windows().len(), 0);
 }
 
@@ -909,6 +973,7 @@ fn failed_load_removes_no_cached_copies(cx: &mut TestAppContext) {
         permission: AtomicBool::new(true),
         requested: AtomicUsize::new(0),
         displays: Mutex::default(),
+        second_display: Mutex::new(false),
     });
     cx.update(|cx| {
         gpui_component::init(cx);

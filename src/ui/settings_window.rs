@@ -203,7 +203,9 @@ impl SettingsWindow {
         };
         let after = |id: &'static str, label: &'static str, value: AfterCapture| {
             choice(
-                Button::new(id).label(label),
+                Button::new(id)
+                    .debug_selector(move || id.to_string())
+                    .label(label),
                 settings.after_capture == value,
             )
             .on_click(move |_, _, cx| {
@@ -242,25 +244,38 @@ impl SettingsWindow {
                 settings.crosshair,
                 |s, on| s.crosshair = on,
             ))
-            .child(row(
-                strings::AFTER_CAPTURE,
-                None,
-                ButtonGroup::new("after-capture")
-                    .outline()
-                    .small()
-                    .disabled(quitting)
-                    .child(after(
-                        "after-show",
-                        strings::AFTER_CAPTURE_SHOW,
-                        AfterCapture::ShowLibrary,
-                    ))
-                    .child(after(
-                        "after-stay",
-                        strings::AFTER_CAPTURE_STAY,
-                        AfterCapture::StayInBackground,
-                    )),
-                cx,
-            ))
+            // Neben der Beschriftung reicht der Platz in einem schmalen Fenster nicht.
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_x_4()
+                    .gap_y_1()
+                    .child(strings::AFTER_CAPTURE)
+                    .child(
+                        ButtonGroup::new("after-capture")
+                            .outline()
+                            .small()
+                            .disabled(quitting)
+                            .child(after(
+                                "after-show",
+                                strings::AFTER_CAPTURE_SHOW,
+                                AfterCapture::ShowLibrary,
+                            ))
+                            .child(after(
+                                "after-edit",
+                                strings::AFTER_CAPTURE_EDIT,
+                                AfterCapture::OpenEditor,
+                            ))
+                            .child(after(
+                                "after-stay",
+                                strings::AFTER_CAPTURE_STAY,
+                                AfterCapture::StayInBackground,
+                            )),
+                    ),
+            )
             .into_any_element()
     }
 

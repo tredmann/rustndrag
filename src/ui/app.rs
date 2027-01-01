@@ -149,6 +149,8 @@ pub struct AppState {
     hotkeys_suspended: bool,
     /// Woher die Hotkey-Felder den Tastendruck bekommen, der gerade ankommt.
     key_press: fn() -> Option<KeyPress>,
+    /// Ob die linke Maustaste gerade gedrückt ist.
+    mouse_pressed: fn() -> bool,
     view: WeakEntity<LibraryWindow>,
     /// Fehlt in Tests, dann gibt es keine Vorschau.
     preview: Option<Rc<Preview>>,
@@ -251,6 +253,7 @@ impl AppState {
             hotkey_errors: Vec::new(),
             hotkeys_suspended: false,
             key_press: platform::current_key_press,
+            mouse_pressed: platform::is_left_mouse_pressed,
             view: WeakEntity::new_invalid(),
             preview: None,
             swept: false,
@@ -287,6 +290,16 @@ impl AppState {
 
     pub(super) fn cache_dir(cx: &App) -> &Path {
         &cx.global::<AppState>().paths.cache
+    }
+
+    /// Ob die linke Maustaste gedrückt ist, unabhängig von wartenden Ereignissen.
+    pub(super) fn is_mouse_pressed(cx: &App) -> bool {
+        (cx.global::<AppState>().mouse_pressed)()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_mouse_pressed(pressed: fn() -> bool, cx: &mut App) {
+        cx.global_mut::<AppState>().mouse_pressed = pressed;
     }
 
     /// Der einzige Einstieg für Knöpfe, Menü und Hotkeys. Läuft schon eine
@@ -337,14 +350,25 @@ impl AppState {
             // Abgebrochen, zu klein oder es lief schon eine Aufnahme.
             Ok(entries) if entries.is_empty() => {}
             Ok(entries) => {
+                let only = match &entries[..] {
+                    [entry] => Some(entry.id.clone()),
+                    _ => None,
+                };
                 model.update(cx, |model, cx| {
                     for entry in entries {
                         model.added(entry, cx);
                     }
                 });
-                let show = AppState::settings(cx).after_capture == AfterCapture::ShowLibrary;
-                if show && !leaving && !AppState::jobs(cx).is_closed() {
-                    AppState::show_library(cx);
+                if leaving || AppState::jobs(cx).is_closed() {
+                    // Die App endet gleich.
+                } else {
+                    match (AppState::settings(cx).after_capture, only) {
+                        (AfterCapture::StayInBackground, _) => {}
+                        (AfterCapture::OpenEditor, Some(id)) => AppState::show_editor(&id, cx),
+                        (AfterCapture::OpenEditor, None) | (AfterCapture::ShowLibrary, _) => {
+                            AppState::show_library(cx)
+                        }
+                    }
                 }
             }
             // Fehler zeigen das Fenster immer, sonst blieben sie unbemerkt.

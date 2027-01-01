@@ -586,3 +586,24 @@ fn settings_open_only_once(cx: &mut TestAppContext) {
     library.run_until_parked();
     assert_eq!(cx.windows().len(), 2);
 }
+
+/// Die Testschrift ist breiter als die echte, deshalb nicht bei der kleinsten Breite.
+#[gpui::test]
+fn every_choice_after_a_capture_fits_and_is_saved(cx: &mut TestAppContext) {
+    let app = Harness::new(Settings::default(), &[], cx);
+    let mut window = open(AppState::show_settings, cx);
+    for (button, chosen) in [
+        ("after-edit", AfterCapture::OpenEditor),
+        ("after-stay", AfterCapture::StayInBackground),
+        ("after-show", AfterCapture::ShowLibrary),
+    ] {
+        let bounds = window.debug_bounds(button).unwrap();
+        assert!(
+            bounds.left() >= px(16.) && bounds.right() <= px(544.),
+            "{button}: {bounds:?}"
+        );
+        click(button, &mut window);
+        window.run_until_parked();
+        assert_eq!(app.saved().after_capture, chosen);
+    }
+}

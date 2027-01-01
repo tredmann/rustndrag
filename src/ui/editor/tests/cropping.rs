@@ -410,6 +410,36 @@ fn unchanged_frame_is_no_step(cx: &mut TestAppContext) {
     }
 }
 
+/// Er zeigt noch den alten Zuschnitt, gilt aber nicht als Wunsch danach.
+#[gpui::test]
+fn untouched_frame_leaves_an_external_change_alone(cx: &mut TestAppContext) {
+    for start in [Edits::default(), crop(100, 50, 200, 100)] {
+        for keys in ["enter", "cmd-c"] {
+            let mut bench = cropped(start.clone(), cx);
+            bench.keys("z");
+            save("a", crop(10, 20, 60, 50), cx);
+            cx.run_until_parked();
+            let asked = bench.asked();
+            bench.keys(keys);
+            assert_eq!(bench.edits(), crop(10, 20, 60, 50));
+            assert_eq!((bench.asked(), bench.frame()), (asked, None));
+            assert!(!bench.has_steps());
+
+            // Verschoben gilt er.
+            save("a", start.clone(), cx);
+            cx.run_until_parked();
+            bench.keys("z");
+            save("a", crop(10, 20, 60, 50), cx);
+            cx.run_until_parked();
+            bench.drag((150., 300.), (200., 200.));
+            let moved = bench.frame();
+            bench.keys(keys);
+            assert_eq!(bench.edits().crop, moved);
+            bench.keys("cmd-w");
+        }
+    }
+}
+
 #[gpui::test]
 fn escape_ends_the_drag_then_the_frame(cx: &mut TestAppContext) {
     let start = crop(100, 50, 200, 100);
@@ -735,8 +765,13 @@ fn tool_row_fits_into_the_narrowest_window(cx: &mut TestAppContext) {
         bench.keys(keys);
         bench.window.simulate_resize(size(px(640.), px(420.)));
         let tools = bench.window.debug_bounds("tool-text").unwrap();
-        let original = bench.window.debug_bounds("original").unwrap();
-        assert_eq!(original.center().y, tools.center().y);
-        assert!(original.left() > tools.right() && original.right() <= px(628.));
+        let mut left = tools.right();
+        for control in ["original", "grip", "copy"] {
+            let bounds = bench.window.debug_bounds(control).unwrap();
+            assert_eq!(bounds.center().y, tools.center().y, "{control}");
+            assert!(bounds.left() > left, "{control}: {bounds:?}");
+            left = bounds.right();
+        }
+        assert!(left <= px(628.), "{left:?}");
     }
 }

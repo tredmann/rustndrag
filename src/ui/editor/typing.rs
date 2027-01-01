@@ -424,6 +424,8 @@ impl EditorWindow {
             Key::Copy | Key::Cut => {
                 if !edit.selection().is_empty() {
                     let text = edit.selected_text().to_string();
+                    // Ein Bild, das noch auf das Speichern wartet, käme sonst danach.
+                    self.model.update(cx, |model, _| model.next_copy());
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                     if *key == Key::Cut {
                         edit.delete();

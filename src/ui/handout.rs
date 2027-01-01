@@ -1,0 +1,334 @@
+//! Weitergeben aus Library und Editor: Kopieren und Herausziehen.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::{Rc, Weak};
+use std::sync::Mutex;
+use std::sync::mpsc::{self, TryRecvError};
+use std::time::Duration;
+
+use gpui::{
+    App, AppContext as _, AsyncApp, Context, Div, ExternalDragPayload, FileDragPaths, SharedString,
+    Stateful, Task, WeakEntity, Window, div, prelude::*, px, rgb, white,
+};
+
+use super::app::AppState;
+use super::jobs::Job;
+use super::strings;
+use crate::library::{Entry, OutputError};
+use crate::output;
+
+/// Grund der Beschriftung am Mauszeiger und Markierung der Auswahl im Raster. Weiße
+/// Schrift bleibt darauf hell wie dunkel lesbar.
+pub(super) const SELECTED: u32 = 0x0a5fd8;
+/// Reicht zum Klonen der Dateien auf demselben Volume mit großem Abstand. Der
+/// Zeiger hat das Fenster dann schon verlassen, länger soll die App nicht stehen.
+const DRAG_WAIT: Duration = Duration::from_secs(2);
+
+/// Legt das Bild dieser Aufnahme in die Zwischenablage, sobald ihr neuester Stand
+/// gespeichert ist. Klappt das nicht, bleibt sie, wie sie war, und `report` bekommt
+/// den Grund.
+pub(super) fn copy(id: &str, report: impl FnOnce(SharedString, &mut App) + 'static, cx: &mut App) {
+    let model = AppState::model(cx);
+    let (entry, store, job, applied) = {
+        let model = model.read(cx);
+        let (Some(entry), Some(store)) = (model.entry(id), model.store()) else {
+            return;
+        };
+        let Some(job) = model.jobs().start(Job::Copy) else {
+            return;
+        };
+        let applied = model.edits_applied(id);
+        (entry.clone(), store.clone(), job, applied)
+    };
+    let number = model.update(cx, |model, _| model.next_copy());
+    cx.spawn(async move |cx| {
+        let (entry, copied) = cx
+            .background_spawn(async move {
+                let copied = async {
+                    let output = store.output(&entry).await?;
+                    let item = output::clipboard_item(&output.path);
+                    Ok::<_, OutputError>((output, item))
+                };
+                let copied = copied.await;
+                (entry, copied)
+            })
+            .await;
+        let item = copied.and_then(|(output, item)| {
+            model.update(cx, |model, cx| {
+                model.output_ready(&entry, applied, &output, cx)
+            });
+            Ok(item?)
+        });
+        cx.update(|cx| match item {
+            // Ein späteres Kopieren war schneller, weil es nicht warten musste.
+            Ok(_) if !model.read(cx).is_newest_copy(number) => {}
+            Ok(item) => cx.write_to_clipboard(item),
+            Err(err) => {
+                job.fail();
+                report(strings::copy_failed(&err).into(), cx);
+            }
+        });
+        drop(job);
+    })
+    .detach();
+}
+
+/// Pfade oder die schon gemeldete Ablehnung.
+type DragFiles = Result<Vec<PathBuf>, ()>;
+
+/// Ordnet Vorbereitungen derselben Ziehdatei, denn jede räumt im Ordner der Aufnahme
+/// auf und träfe sonst die Datei, die eine andere App gerade bekommt.
+#[derive(Default)]
+pub(super) struct Preparations {
+    /// Je Id die Nummer der letzten.
+    newest: Mutex<HashMap<String, u64>>,
+    /// Gehalten, solange eine schreibt. Das geschieht nur im Hintergrund.
+    writing: Mutex<()>,
+}
+
+impl Preparations {
+    fn begin(&self, id: &str) -> u64 {
+        let mut newest = self.newest.lock().unwrap();
+        let number = newest.entry(id.to_string()).or_default();
+        *number += 1;
+        *number
+    }
+
+    fn is_newest(&self, id: &str, number: u64) -> bool {
+        self.newest.lock().unwrap().get(id) == Some(&number)
+    }
+}
+
+/// Bereitet die Datei vor, bevor jemand zieht. Beginnt inzwischen ein Ziehen oder eine
+/// neuere Vorbereitung, schreibt diese hier nichts mehr.
+pub(super) fn prepare_ahead(entry: Entry, cx: &mut App) -> Task<Option<(String, OutputError)>> {
+    prepare(vec![entry], true, |_| (), cx)
+}
+
+/// Bereitet die Ziehdateien im Hintergrund vor. `done` läuft auch dort, denn der
+/// UI-Thread wartet vielleicht darauf. Zurück kommt ein Fehler mit dem Namen der
+/// Aufnahme.
+fn prepare(
+    entries: Vec<Entry>,
+    ahead: bool,
+    done: impl FnOnce(DragFiles) + Send + 'static,
+    cx: &mut App,
+) -> Task<Option<(String, OutputError)>> {
+    let model = AppState::model(cx);
+    let cache = AppState::cache_dir(cx).to_path_buf();
+    let Some(store) = model.read(cx).store().cloned() else {
+        return Task::ready(None);
+    };
+    let (applied, numbers, preparations) = {
+        let model = model.read(cx);
+        let preparations = model.preparations().clone();
+        let applied: Vec<u64> = entries.iter().map(|e| model.edits_applied(&e.id)).collect();
+        let numbers: Vec<u64> = entries.iter().map(|e| preparations.begin(&e.id)).collect();
+        (applied, numbers, preparations)
+    };
+    cx.spawn(async move |cx| {
+        let (outputs, failure) = cx
+            .background_spawn(async move {
+                let mut outputs = Vec::new();
+                let mut files = Vec::new();
+                let mut failure = None;
+                for (entry, number) in entries.into_iter().zip(numbers) {
+                    let prepared = async {
+                        let output = store.output(&entry).await?;
+                        let file = {
+                            let _writing = preparations.writing.lock().unwrap();
+                            if ahead && !preparations.is_newest(&entry.id, number) {
+                                None
+                            } else {
+                                Some(output::prepare_drag_file(&entry, &output.path, &cache))
+                            }
+                        };
+                        outputs.push((entry.clone(), output));
+                        Ok::<_, OutputError>(file.transpose()?)
+                    };
+                    match prepared.await {
+                        Ok(file) => files.extend(file),
+                        Err(err) => {
+                            failure = Some((entry.meta.name, err));
+                            break;
+                        }
+                    }
+                }
+                done(if failure.is_none() {
+                    Ok(files)
+                } else {
+                    Err(())
+                });
+                (outputs, failure)
+            })
+            .await;
+        model.update(cx, |model, cx| {
+            // Bei einem Fehler fehlen die letzten.
+            for ((entry, output), applied) in outputs.iter().zip(applied) {
+                model.output_ready(entry, applied, output, cx);
+            }
+        });
+        failure
+    })
+}
+
+/// Wert des laufenden Ziehens. GPUI verwirft ihn am Ende des Ziehens, auch außerhalb
+/// des Fensters; daran ist es zu erkennen.
+struct DraggedImages(Rc<()>);
+
+/// Was eine Ansicht über ihr Herausziehen weiß.
+#[derive(Default)]
+pub(super) struct DragOut {
+    pub(super) files: Option<mpsc::Receiver<DragFiles>>,
+    /// Nummer des letzten Ziehens.
+    pub(super) number: u64,
+    /// Jedes Ziehen, dessen Dateien zu spät kamen. Das ist schon gemeldet.
+    timed_out: HashSet<u64>,
+}
+
+/// Eine Ansicht, aus der sich Bilder ziehen lassen.
+pub(super) trait DragSource: Sized + 'static {
+    fn drag_out(&mut self) -> &mut DragOut;
+    /// Zeigt eine Meldung dort, wo gezogen wurde.
+    fn show_message(&mut self, message: SharedString, cx: &mut Context<Self>);
+}
+
+/// Macht `element` zum Anfasser. `begin` läuft beim Beginn des Ziehens, ruft
+/// `begin_drag` auf und gibt die Beschriftung am Mauszeiger zurück.
+pub(super) fn draggable<S: DragSource>(
+    element: Stateful<Div>,
+    source: WeakEntity<S>,
+    begin: impl Fn(&mut S, Weak<()>, &mut Window, &mut Context<S>) -> SharedString + 'static,
+) -> Stateful<Div> {
+    let begun = source.clone();
+    element
+        .on_drag(
+            DraggedImages(Rc::new(())),
+            move |dragged: &DraggedImages, _, window, cx| {
+                let running = Rc::downgrade(&dragged.0);
+                let label = begun.update(cx, |source, cx| begin(source, running, window, cx));
+                // Scheitert nur, wenn die Ansicht schon weg ist.
+                cx.new(|_| DragLabel(label.unwrap_or_default()))
+            },
+        )
+        .external_drag_payload(move |_: &DraggedImages, window, cx| {
+            source
+                .update(cx, |source, cx| drag_payload(source, window, cx))
+                .ok()
+                .flatten()
+        })
+}
+
+/// Beginnt, die Dateien zu einem Ziehen vorzubereiten. `running` lebt so lange wie
+/// das Ziehen.
+pub(super) fn begin_drag<S: DragSource>(
+    source: &mut S,
+    entries: Vec<Entry>,
+    running: Weak<()>,
+    window: &mut Window,
+    cx: &mut Context<S>,
+) {
+    let ids = entries.iter().map(|entry| entry.id.clone()).collect();
+    AppState::model(cx).update(cx, |model, _| model.set_dragged(running, ids));
+    let (sender, receiver) = mpsc::channel();
+    let drag_out = source.drag_out();
+    drag_out.files = Some(receiver);
+    drag_out.number += 1;
+    let drag = drag_out.number;
+    // Der Empfänger fehlt, wenn schon ein neues Ziehen begonnen hat.
+    let done = move |files| {
+        sender.send(files).ok();
+    };
+    let prepared = prepare(entries, false, done, cx);
+    cx.spawn_in(window, async move |this, cx| {
+        let Some((name, err)) = prepared.await else {
+            return;
+        };
+        let handled = this.update_in(cx, |this, window, cx| {
+            drag_failed(this, drag, &name, &err, window, cx)
+        });
+        if handled.is_err() {
+            // Das Fenster ist zu, die Library zeigt es.
+            AsyncApp::update(cx, |cx| {
+                AppState::report(strings::drag_failed(&name, &err), cx)
+            });
+        }
+    })
+    .detach();
+}
+
+/// Die Dateien zum Ziehen Nummer `drag` ließen sich nicht vorbereiten. Ein
+/// neueres Ziehen läuft weiter.
+pub(super) fn drag_failed<S: DragSource>(
+    source: &mut S,
+    drag: u64,
+    name: &str,
+    err: &OutputError,
+    window: &mut Window,
+    cx: &mut Context<S>,
+) {
+    let message = strings::drag_failed(name, err);
+    let drag_out = source.drag_out();
+    if drag_out.timed_out.remove(&drag) {
+        eprintln!("Nach Ablauf der Wartezeit: {message}");
+        return;
+    }
+    if drag == drag_out.number {
+        cx.stop_active_drag(window);
+    }
+    source.show_message(message.into(), cx);
+}
+
+/// Die vorbereiteten Dateien, sobald der Zeiger das Fenster verlässt.
+pub(super) fn drag_payload<S: DragSource>(
+    source: &mut S,
+    window: &mut Window,
+    cx: &mut Context<S>,
+) -> Option<ExternalDragPayload> {
+    let drag_out = source.drag_out();
+    let receiver = drag_out.files.take()?;
+    let files = match receiver.try_recv() {
+        // Wer schon losgelassen hat, bekäme das Ziehen sonst ohne gedrückte Taste. Das
+        // Loslassen kommt als Ereignis erst nach dem Warten an.
+        Err(TryRecvError::Empty) => receiver
+            .recv_timeout(DRAG_WAIT)
+            .ok()
+            .filter(|files| files.is_err() || AppState::is_mouse_pressed(cx)),
+        files => files.ok(),
+    };
+    match files {
+        Some(Ok(files)) => {
+            AppState::model(cx).update(cx, |model, _| model.dragged_out());
+            Some(ExternalDragPayload::Files(FileDragPaths::new(
+                files.into_iter().map(|path| (path, false)),
+            )))
+        }
+        // Schon gemeldet.
+        Some(Err(())) => None,
+        None => {
+            drag_out.timed_out.insert(drag_out.number);
+            cx.stop_active_drag(window);
+            source.show_message(strings::DRAG_TIMEOUT.into(), cx);
+            None
+        }
+    }
+}
+
+/// Hängt am Zeiger, solange er im eigenen Fenster ist.
+struct DragLabel(SharedString);
+
+impl Render for DragLabel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(240.))
+            .px_2()
+            .py_1()
+            .rounded(px(6.))
+            .bg(rgb(SELECTED))
+            .text_color(white())
+            .text_sm()
+            .truncate()
+            .child(self.0.clone())
+    }
+}

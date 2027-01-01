@@ -1101,9 +1101,9 @@ fn drag_begun_while_waiting_to_close_is_kept(cx: &mut TestAppContext) {
     let window = bench.window.window_handle();
     let editor = bench.editor.clone();
     window
-        .update(cx, |_, _, cx| {
+        .update(cx, |_, window, cx| {
             editor.update(cx, |editor, cx| {
-                assert!(!editor.may_close(cx));
+                assert!(!editor.may_close(window, cx));
                 let modifiers = Modifiers::none();
                 editor.mouse_down(
                     &MouseDownEvent {

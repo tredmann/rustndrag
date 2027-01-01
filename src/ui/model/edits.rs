@@ -215,6 +215,7 @@ impl LibraryModel {
         }
         if let Some(message) = dropped {
             self.report(message, cx);
+            cx.emit(LibraryEvent::CropDropped(asked.id.clone()));
         }
     }
 }

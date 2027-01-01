@@ -2,10 +2,10 @@
 //! ist außerhalb von GPUI nicht lesbar, deshalb wird hier `drag_payload` geprüft.
 
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 use chrono::{Local, TimeZone as _};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
+use gpui::{ExternalDragPayload, Modifiers, TestAppContext, VisualTestContext, point};
 use image::RgbaImage;
 use tempfile::TempDir;
 
@@ -13,7 +13,7 @@ use super::*;
 use crate::capture::{CaptureBackend, CaptureError, DisplayInfo, WindowInfo};
 use crate::edit::{Edits, PixelRect};
 use crate::hotkeys::{Hotkeys, NoRegistrar};
-use crate::library::{CaptureMode, Meta, NewEntry, Store, Ticket};
+use crate::library::{CaptureMode, Meta, NewEntry, OutputError, Store, Ticket};
 use crate::settings::Settings;
 use crate::ui::Paths;
 
@@ -121,7 +121,9 @@ fn files_are_handed_over_in_display_order(cx: &mut TestAppContext) {
     model.update(cx, |model, cx| model.select_all(cx));
     start_drag("cell-c", cx);
     let payload = grid
-        .update_in(cx, |grid, window, cx| grid.drag_payload(window, cx))
+        .update_in(cx, |grid, window, cx| {
+            handout::drag_payload(grid, window, cx)
+        })
         .expect("nichts zu übergeben");
     let ExternalDragPayload::Files(files) = payload;
     let names: Vec<_> = files
@@ -139,9 +141,9 @@ fn files_are_handed_over_in_display_order(cx: &mut TestAppContext) {
 fn leaving_the_window_takes_the_files_once(cx: &mut TestAppContext) {
     let (_dir, grid, cx) = grid(&["a"], cx);
     start_drag("cell-a", cx);
-    assert!(grid.read_with(cx, |grid, _| grid.drag_files.is_some()));
+    assert!(grid.read_with(cx, |grid, _| grid.drag_out.files.is_some()));
     leave_window(cx);
-    assert!(grid.read_with(cx, |grid, _| grid.drag_files.is_none()));
+    assert!(grid.read_with(cx, |grid, _| grid.drag_out.files.is_none()));
     assert_eq!(errors(cx), [""; 0]);
 }
 
@@ -152,8 +154,8 @@ fn files_that_are_too_late_end_the_drag_and_are_reported_once(cx: &mut TestAppCo
     // Der Sender lebt weiter, liefert aber nichts.
     let (_sender, receiver) = mpsc::channel();
     let drag = grid.update(cx, |grid, _| {
-        grid.drag_files = Some(receiver);
-        grid.drag
+        grid.drag_out.files = Some(receiver);
+        grid.drag_out.number
     });
     leave_window(cx);
     assert!(!cx.update(|_, cx| cx.has_active_drag()));
@@ -161,7 +163,7 @@ fn files_that_are_too_late_end_the_drag_and_are_reported_once(cx: &mut TestAppCo
 
     let late = OutputError::Io(io::ErrorKind::NotFound.into());
     grid.update_in(cx, |grid, window, cx| {
-        grid.drag_failed(drag, "a", &late, window, cx)
+        handout::drag_failed(grid, drag, "a", &late, window, cx)
     });
     assert_eq!(errors(cx), [strings::DRAG_TIMEOUT]);
 }
@@ -170,20 +172,20 @@ fn files_that_are_too_late_end_the_drag_and_are_reported_once(cx: &mut TestAppCo
 fn late_failure_of_an_old_drag_leaves_the_new_one_alone(cx: &mut TestAppContext) {
     let (_dir, grid, cx) = grid(&["a", "b"], cx);
     start_drag("cell-a", cx);
-    let old = grid.read_with(cx, |grid, _| grid.drag);
+    let old = grid.read_with(cx, |grid, _| grid.drag_out.number);
     end_drag(cx);
     start_drag("cell-b", cx);
 
     let late = OutputError::Io(io::ErrorKind::NotFound.into());
     grid.update_in(cx, |grid, window, cx| {
-        grid.drag_failed(old, "a", &late, window, cx)
+        handout::drag_failed(grid, old, "a", &late, window, cx)
     });
     assert!(cx.update(|_, cx| cx.has_active_drag()));
     assert_eq!(errors(cx), [strings::drag_failed("a", &late)]);
 
-    let current = grid.read_with(cx, |grid, _| grid.drag);
+    let current = grid.read_with(cx, |grid, _| grid.drag_out.number);
     grid.update_in(cx, |grid, window, cx| {
-        grid.drag_failed(current, "b", &late, window, cx)
+        handout::drag_failed(grid, current, "b", &late, window, cx)
     });
     assert!(!cx.update(|_, cx| cx.has_active_drag()));
 }
@@ -198,8 +200,8 @@ fn every_drag_that_was_too_late_is_reported_once(cx: &mut TestAppContext) {
         let (sender, receiver) = mpsc::channel();
         senders.push(sender);
         drags.push(grid.update(cx, |grid, _| {
-            grid.drag_files = Some(receiver);
-            grid.drag
+            grid.drag_out.files = Some(receiver);
+            grid.drag_out.number
         }));
         leave_window(cx);
         end_drag(cx);
@@ -207,10 +209,54 @@ fn every_drag_that_was_too_late_is_reported_once(cx: &mut TestAppContext) {
     let late = OutputError::Io(io::ErrorKind::NotFound.into());
     for drag in drags {
         grid.update_in(cx, |grid, window, cx| {
-            grid.drag_failed(drag, "a", &late, window, cx)
+            handout::drag_failed(grid, drag, "a", &late, window, cx)
         });
     }
     assert_eq!(errors(cx), [strings::DRAG_TIMEOUT; 2]);
+}
+
+/// Der UI-Thread wartete, das Loslassen ist noch nicht angekommen.
+#[gpui::test]
+fn files_ready_after_the_release_start_no_drag(cx: &mut TestAppContext) {
+    let (_dir, grid, cx) = grid(&["a"], cx);
+    for (pressed, messages) in [(true, 0), (false, 1)] {
+        let is_pressed: fn() -> bool = if pressed { || true } else { || false };
+        cx.update(|_, cx| AppState::set_mouse_pressed(is_pressed, cx));
+        start_drag("cell-a", cx);
+        let (sender, receiver) = mpsc::channel();
+        grid.update(cx, |grid, _| grid.drag_out.files = Some(receiver));
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            sender.send(Ok(vec!["/a.png".into()])).unwrap();
+        });
+        let payload = grid.update_in(cx, |grid, window, cx| {
+            handout::drag_payload(grid, window, cx)
+        });
+        late.join().unwrap();
+        assert_eq!(payload.is_some(), pressed);
+        assert_eq!(cx.update(|_, cx| cx.has_active_drag()), pressed);
+        assert_eq!(errors(cx), vec![strings::DRAG_TIMEOUT; messages]);
+        end_drag(cx);
+    }
+}
+
+/// Das Fenster ging zu, bevor die Dateien fertig waren.
+#[gpui::test]
+fn failure_after_closing_the_window_is_still_reported(cx: &mut TestAppContext) {
+    let (_dir, grid, cx) = grid(&["a"], cx);
+    let id = only_entry(&grid, cx).id;
+    let waiting = announce(&grid, &id, cx);
+    start_drag("cell-a", cx);
+    drop(grid);
+    cx.update(|window, _| window.remove_window());
+    cx.cx.run_until_parked();
+    drop(waiting);
+    cx.cx.run_until_parked();
+    let errors = cx
+        .cx
+        .read(|cx| AppState::model(cx).read(cx).errors().to_vec());
+    let unsaved = strings::drag_failed("a", &OutputError::Unsaved(None));
+    assert_eq!(errors, [unsaved]);
 }
 
 /// Breite des Vorschaubilds; `Err` bei „Keine Vorschau“, `None` ohne beides.
