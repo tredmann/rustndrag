@@ -11,7 +11,7 @@
 	<key>SUFeedURL</key>
 	<string>https://github.com/tredmann/rustndrag/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string></string>
+	<string>S2ZBV9fMF5yEEjmIMXycvZPQfgDmTKi/OcE8LrOQ9Bw=</string>
 	<key>SUScheduledCheckInterval</key>
 	<integer>86400</integer>
 </dict>
