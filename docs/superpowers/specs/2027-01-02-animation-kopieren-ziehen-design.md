@@ -1,6 +1,6 @@
 # Animation beim Kopieren und Herausziehen: Design
 
-Stand: 2027-01-02. Status: vom Nutzer freigegeben und umgesetzt, Prüfung von Hand in der echten App offen.
+Stand: 2027-01-02. Status: umgesetzt, vom Nutzer in der echten App ausprobiert und für gut befunden.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** Vorschlag, **[E]** Entscheidung des Autors.
 
