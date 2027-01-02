@@ -10,7 +10,7 @@ use rustndrag::library::{
     CaptureMode, EDITED_FILE, EDITS_FILE, Entry, Meta, NewEntry, Store, StoreError,
 };
 use rustndrag::ui::language::{Language, set_language};
-use rustndrag::ui::{Direction, LibraryEvent, LibraryModel};
+use rustndrag::ui::{Direction, Gone, LibraryEvent, LibraryModel};
 use tempfile::TempDir;
 
 fn at(secs: i64) -> DateTime<Local> {
@@ -232,6 +232,68 @@ fn deleting_selects_a_neighbour(cx: &mut TestAppContext) {
     library.delete_selected(cx);
     assert!(library.visible(cx).is_empty());
     assert!(library.selected(cx).is_empty());
+}
+
+/// Sammelt, was als gelöscht gemeldet wird: Name, alte Stelle, ob ausgewählt.
+type Reported = Rc<RefCell<Vec<Vec<(String, usize, bool)>>>>;
+
+fn reported(library: &Fixture, cx: &mut TestAppContext) -> Reported {
+    let reported = Reported::default();
+    let seen = reported.clone();
+    cx.update(|cx| {
+        cx.subscribe(&library.model, move |_, event, _| {
+            if let LibraryEvent::Deleted(gone) = event {
+                let name = |gone: &Gone| gone.entry.meta.name.clone();
+                let gone = gone.iter().map(|g| (name(g), g.position, g.selected));
+                seen.borrow_mut().push(gone.collect());
+            }
+        })
+        .detach();
+    });
+    reported
+}
+
+#[gpui::test]
+fn deleting_reports_the_old_positions(cx: &mut TestAppContext) {
+    // Der letzte steht vorn.
+    let library = library(&["e", "d", "c", "b", "a"], cx);
+    let reported = reported(&library, cx);
+    library.select("d", false, cx);
+    library.select("b", true, cx);
+    library.delete_selected(cx);
+    let expected = vec![("b".to_string(), 1, true), ("d".to_string(), 3, true)];
+    assert_eq!(*reported.borrow(), [expected]);
+}
+
+#[gpui::test]
+fn a_failed_deletion_is_not_reported(cx: &mut TestAppContext) {
+    let library = library_with_delete(&["d", "c", "b", "a"], cx, |entry| {
+        match entry.meta.name.as_str() {
+            "b" => Ok(()),
+            _ => Err(StoreError::EmptyName),
+        }
+    });
+    let reported = reported(&library, cx);
+    library.select("d", false, cx);
+    library.delete_selected(cx);
+    assert!(reported.borrow().is_empty());
+    library.select("b", true, cx);
+    library.delete_selected(cx);
+    assert_eq!(*reported.borrow(), [vec![("b".to_string(), 1, true)]]);
+}
+
+#[gpui::test]
+fn deleting_outside_the_hits_is_not_reported(cx: &mut TestAppContext) {
+    let library = library(&["c", "b", "a"], cx);
+    let reported = reported(&library, cx);
+    library.select("b", false, cx);
+    library.model.update(cx, |model, cx| {
+        model.delete_selected(cx).unwrap();
+        model.set_query("a".to_string(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(library.visible(cx), ["a"]);
+    assert!(reported.borrow().is_empty());
 }
 
 #[gpui::test]

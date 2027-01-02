@@ -23,6 +23,6 @@ pub use app::{AppState, Paths, launch};
 pub use editor::EditorWindow;
 pub use jobs::{Job, Jobs};
 pub use library_window::LibraryWindow;
-pub use model::{Direction, LibraryEvent, LibraryModel};
+pub use model::{Direction, Gone, LibraryEvent, LibraryModel};
 pub use preview::Viewer;
 pub use updates::{UpdateGate, Updater};

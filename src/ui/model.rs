@@ -34,7 +34,16 @@ pub enum Direction {
     Down,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Eine gelöschte Aufnahme, die in der Anzeige war.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gone {
+    pub entry: Entry,
+    /// Ihre Stelle in der Anzeige vor dem Löschen.
+    pub position: usize,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum LibraryEvent {
     /// Der zuletzt ausgewählte Eintrag soll sichtbar sein.
     Reveal,
@@ -48,6 +57,9 @@ pub enum LibraryEvent {
     /// Der Zuschnitt des Eintrags mit dieser Id passte nicht mehr zum Original. Steht
     /// auch in `errors`.
     CropDropped(String),
+    /// Diese Aufnahmen sind gelöscht, aufsteigend nach ihrer Stelle. Kommt an, bevor
+    /// Beobachter vom neuen Stand erfahren.
+    Deleted(Vec<Gone>),
 }
 
 pub struct LibraryModel {
@@ -466,13 +478,23 @@ impl LibraryModel {
         if self.loading {
             self.deleted_while_loading.extend(gone.iter().cloned());
         }
-        let first_gone = self
-            .visible
-            .iter()
-            .position(|&index| gone.contains(&self.entries[index].id));
+        let shown = self.visible.iter().enumerate();
+        let reported: Vec<Gone> = shown
+            .map(|(position, &index)| (position, &self.entries[index]))
+            .filter(|(_, entry)| gone.contains(&entry.id))
+            .map(|(position, entry)| Gone {
+                entry: entry.clone(),
+                position,
+                selected: self.selected.contains(&entry.id),
+            })
+            .collect();
+        let first_gone = reported.first().map(|gone| gone.position);
         let selection_affected = self.selected.iter().any(|id| gone.contains(id));
         self.entries.retain(|entry| !gone.contains(&entry.id));
         self.saves.retain(|id, _| !gone.contains(id));
+        if !reported.is_empty() {
+            cx.emit(LibraryEvent::Deleted(reported));
+        }
         self.entries_changed(cx);
         // Ist sonst nichts mehr ausgewählt, rückt der Nachbar an die Stelle des
         // ersten gelöschten Eintrags.

@@ -208,7 +208,8 @@ impl Grid {
                 }
                 LibraryEvent::RenameFailed
                 | LibraryEvent::EditsChanged(_)
-                | LibraryEvent::CropDropped(_) => {}
+                | LibraryEvent::CropDropped(_)
+                | LibraryEvent::Deleted(_) => {}
             }),
         ];
         let target = Target::of(model.read(cx));
