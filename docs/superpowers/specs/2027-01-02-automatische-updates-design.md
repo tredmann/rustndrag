@@ -1,6 +1,6 @@
 # Automatische Updates: Design
 
-Stand: 2027-01-02. Status: vom Nutzer freigegeben, noch nicht umgesetzt.
+Stand: 2027-01-02. Status: vom Nutzer freigegeben, umgesetzt. Das erste echte Update steht noch aus.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** unwidersprochener Vorschlag, **[E]** Entscheidung des Autors.
 
@@ -37,7 +37,7 @@ Der Nutzer entwickelt Rustndrag auf einem Mac und benutzt es auch auf anderen. B
 - **Von Hand:** Menüpunkt „Nach Updates suchen …“ im App-Menü über „Einstellungen…“ [V]. Hier wird jedes Ergebnis gezeigt, auch „Sie haben die neueste Version“ und Fehler [E].
 - **Neue Version:** Das Standardfenster von Sparkle zeigt Version und Neuerungen und bietet Installieren, Später und Überspringen an [V].
 - **Ganz automatisch:** auf Wunsch, ab Werk aus [V]. Das Update wird dann im Hintergrund geladen und beim nächsten Beenden eingespielt [E].
-- **Aufnahme:** Solange eine Aufnahme läuft, erscheint kein Update-Fenster. Es kommt danach [E].
+- **Aufnahme:** Solange eine Aufnahme läuft, erscheint kein Update-Fenster. Es kommt danach, beim Beenden gar nicht [E]. Umgekehrt startet keine Aufnahme, solange ein modaler Hinweis von Sparkle offen ist [E].
 - **Letztes Fenster:** Schließt der Nutzer das letzte Fenster der App, endet sie wie bisher, auch bei offenem Update-Fenster oder laufendem Download. Das Update wird beim nächsten Mal wieder angeboten [E].
 
 ### Einstellungen
@@ -85,6 +85,7 @@ Die Texte in Menü und Einstellungen stehen wie alle in `locales/*.yml`. Die Fen
 
 - Jedes Release enthält zusätzlich `appcast.xml` mit genau dieser Version: Nummer, Mindestversion von macOS, Neuerungen, Signatur und die feste Adresse des Zips unter seinem Tag [E].
 - Die App fragt immer `https://github.com/tredmann/rustndrag/releases/latest/download/appcast.xml`. Ein Entwurf ist dort nicht sichtbar. Erst das Veröffentlichen bietet die Version an, und das geschieht weiter nur nach Zustimmung [V].
+- `scripts/check-appcast.sh` prüft Appcast und Zip so, wie es eine installierte App täte, mit dem öffentlichen Schlüssel aus der App. Damit lässt sich auch ein schon veröffentlichtes Release prüfen [E].
 - `release.sh` bekommt die Datei mit den Neuerungen als Eingabe, erzeugt den Appcast nach dem endgültigen Zip und prüft, ob die Signatur zum öffentlichen Schlüssel in `Info.plist` passt. Sonst bricht es ab [E].
 - Die Checkliste in `DEVELOPMENT.md` kommt auf diesen Stand. Neu darin: Ein Release ohne `appcast.xml` darf nie das neueste sein, sonst scheitert die Suche bei allen.
 

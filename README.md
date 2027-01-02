@@ -9,7 +9,7 @@ Capture a region, a single window or the whole screen. Every capture goes straig
 - **Quick preview:** The space bar shows the selected image large, and the arrow keys move on to the next one.
 - **Editor:** Double-click a capture to crop it or to add rectangles, arrows and text. In the settings you can have the editor open after every single capture.
 - **Keyboard shortcuts:** Each kind of capture can have a system-wide shortcut. None is set at first.
-- **Private:** The app never accesses the network.
+- **Private:** No telemetry. The app only goes online to look for updates on GitHub once a day, sends nothing about you or your images, and you can turn that off.
 - **Languages:** English and German. At launch, Rustndrag follows the language of your Mac, or the one you chose for it in System Settings. If neither is available, it uses English.
 
 macOS doesn’t always report that another app already uses a shortcut. If the message “Already taken by another app” doesn’t appear, the shortcut may still be in use elsewhere.
@@ -23,7 +23,13 @@ You need a Mac with Apple Silicon and macOS 14 or later.
 1. Download the zip file from the [latest release](https://github.com/tredmann/rustndrag/releases/latest) and open it.
 2. Move `Rustndrag.app` to your Applications folder and start it.
 
-The app is signed and notarized by Apple. It doesn’t update itself; new versions appear on the release page.
+The app is signed and notarized by Apple.
+
+## Updates
+
+Once a day, Rustndrag asks GitHub whether there is a new version and offers to install it. You can also choose “Check for Updates…” in the Rustndrag menu. In the settings you can turn the daily check off, or have new versions installed automatically when you quit. Before the app restarts for an update, it saves your edits.
+
+As with any download, GitHub sees your IP address and the name and version of the app. Version 1.0.0 doesn’t have this feature yet, so replace it by hand once. Updates are handled by [Sparkle](https://sparkle-project.org).
 
 To build it yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
@@ -58,6 +64,7 @@ Copying and dragging always pass on the edited image, from the editor and from t
 |---|---|
 | Captures | `~/Pictures/Rustndrag Library/`, one folder per capture with `original.png` and `meta.json`, plus `edits.json` and `edited.png` once edited |
 | Settings | `~/Library/Application Support/Rustndrag/settings.json` |
+| Update settings | `~/Library/Preferences/app.rustndrag.Rustndrag.plist` |
 | Cache (thumbnails, files for dragging) | `~/Library/Caches/app.rustndrag.Rustndrag/` |
 
 You can delete the cache at any time while the app isn’t running.

@@ -41,12 +41,13 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 | German and English UI, chosen from the language of the Mac | done | `2027-01-01-mehrsprachigkeit-design.md` |
 | Integrated title bar and floating bars in the library | done | `2027-01-01-integrierte-titelleiste-design.md` |
 | Distribution with the user's own Developer ID and notarisation, releases on GitHub | done, follow “Checklist for a new version” in `DEVELOPMENT.md` | main design |
+| Automatic updates with Sparkle from the GitHub releases, from 1.1.0 | done, first real update still to come | `2027-01-02-automatische-updates-design.md` |
 | Stage 2b: oval, highlighter, blur, emoji tool, PNG/JPEG export | on hold, the user is happy with the current features | none yet |
 | Stage 3: folders, own trash, list view, batch rename, timer, last selection, scaling, sharing, printing, menu bar icon, floating window, login item | not started | main design |
 
 Do not start or push parts that are on hold. The main design describes the full vision, so a feature mentioned there is not necessarily built; this table and the code decide. The plans in `docs/superpowers/plans/` are historical.
 
-The repository is public at `github.com/tredmann/rustndrag` under the MIT licence (`2027-01-01-veroeffentlichung-design.md`). Everything pushed is public: no company names, private paths or secrets in files or commit messages. The user's everyday copy is `/Applications/Rustndrag.app`; it does not update itself.
+The repository is public at `github.com/tredmann/rustndrag` under the MIT licence (`2027-01-01-veroeffentlichung-design.md`). Everything pushed is public: no company names, private paths or secrets in files or commit messages. The user's everyday copy is `/Applications/Rustndrag.app`; from 1.1.0 on it updates itself from the published releases, development builds never do.
 
 ## Commands
 
@@ -60,7 +61,8 @@ cargo +stable fmt
 cargo clippy --all-targets    # three known hints: capture/macos.rs (2), geometry.rs (1); add none
 scripts/bundle.sh             # builds, signs and verifies dist/Rustndrag.app
 scripts/licenses.sh           # after every change to Cargo.lock: renews THIRD-PARTY-LICENSES
-scripts/release.sh            # Developer ID, notarisation, zip; uploads to Apple, ask first
+scripts/release.sh            # Developer ID, notarisation, zip, appcast; uploads to Apple, ask first
+scripts/update-trial.sh <dir> # two local trial versions to test updates; opens nothing, uploads nothing
 ```
 
 Try the app with a separate library, never with the user's real one:
@@ -79,7 +81,7 @@ Library, settings and cache then all live in that folder. Start the app with `op
 | `src/overlay/` | selection on a frozen image, one window per display; `selection.rs` is the pure state |
 | `src/library/` | on-disk store, entries, search; `edits.rs` saves edits and renders the output |
 | `src/edit/` | editor document, geometry, text model, undo history; free of GPUI and macOS |
-| `src/platform.rs`, `src/platform/` | narrow native calls; `draw.rs` draws annotations, `quick_look.rs` wraps the preview panel |
+| `src/platform.rs`, `src/platform/` | narrow native calls; `draw.rs` draws annotations, `quick_look.rs` wraps the preview panel, `sparkle.rs` loads Sparkle at launch |
 | `src/output.rs`, `src/thumbs.rs`, `src/cache_dir.rs` | drag files, clipboard, thumbnails, cache cleanup |
 | `src/hotkeys.rs`, `src/settings.rs` | global hotkeys, settings file |
 | `src/ui/app.rs`, `src/ui/app/` | `AppState`: paths, windows, preferences, the only way to start a capture, quitting |
@@ -88,6 +90,7 @@ Library, settings and cache then all live in that folder. Start the app with `op
 | `src/ui/title_row.rs`, `src/ui/icons.rs` | top row that replaces the title bar in all windows (wrap its controls in `control`), line icons |
 | `src/ui/library_window/bars.rs` | title row, fade, selection bar, hits and zoom of the library |
 | `src/ui/editor/` | editor window: `canvas` (view and layers), `tools`, `typing`, `cropping`, `passing` (copy and drag), `toolbar` |
+| `src/ui/updates.rs`, `src/ui/app/updates.rs` | `Updater` trait, when it runs, keeping captures and update windows apart |
 | `src/ui/handout.rs` | copy and drag, shared by library and editor |
 | `src/ui/jobs.rs` | accepted work that must finish before the app quits |
 | `locales/*.yml` | all visible texts, one file per language |
@@ -117,10 +120,10 @@ On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.jso
 
 - One drawing path: `platform::draw` draws for the window and for the file, so both look the same.
 - Native code only in `src/capture/`, `src/platform.rs` and `src/platform/`, each `unsafe` with a SAFETY comment.
-- User-facing text only in `locales/*.yml`, used only through `src/ui/strings.rs`. Every language is complete; tests compare the files. Adding one is described in `DEVELOPMENT.md`.
+- User-facing text only in `locales/*.yml`, used only through `src/ui/strings.rs`. Sparkle's own windows are the one exception. Every language is complete; tests compare the files. Adding one is described in `DEVELOPMENT.md`.
 - `rust-i18n` stays at the version `gpui-component` uses, otherwise each has its own language setting.
 - Unit tests run in German, `with_language` switches one test. Tests in `tests/` call `set_language` themselves.
-- No network access, no telemetry. No graphics, sounds or files from SnapNDrag.
+- No network access except for updates (only Sparkle, only GitHub, can be turned off), no telemetry. No graphics, sounds or files from SnapNDrag.
 - Minimum macOS 14, Apple Silicon only. `gpui` and `gpui-component` are pinned to exact versions and are updated together.
 - Never block the UI thread. The one exception is the wait of at most 2 seconds for drag files.
 
@@ -134,6 +137,7 @@ On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.jso
 
 - Sign only with the self-signed certificate "Rustndrag Dev", releases with the user's own Developer ID. Never use the company certificates in the keychain, and never let a script choose an identity on its own. Blocked names are listed in the git-ignored `scripts/identity.local`; keep that file.
 - Do not delete or recreate "Rustndrag Dev": macOS ties the screen recording permission to it.
+- Updates are signed with the Sparkle key `rustndrag` in the login keychain. Never read, export or replace its private part; the public part is in `resources/updates.plist`.
 - Ask before changing the keychain, before uploading anything to Apple and before pushing anywhere.
 - Work on a branch; merge into `main` only when the user says so.
 - Tests and experiments never touch `~/Pictures`, `~/Library`, the real Trash or the real clipboard. Announce windows, captures and permission dialogs before triggering them.
@@ -141,6 +145,7 @@ On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.jso
 ## Known gaps
 
 - Not checked in the real app: settings and editor in English, the per-app language in System Settings, the translated permission prompt, several displays, time until the overlay appears, revoked permission, restoring an entry from the Trash.
+- Updates: a real update between two releases, whether the screen recording permission survives it, and an update while an edit cannot be saved. No capture starts while a modal Sparkle alert is open.
 - No log file; technical causes only go to stderr.
 - Two running instances on the same library are not protected against each other.
 - Changing the display arrangement during a selection is not noticed.
