@@ -1,6 +1,6 @@
 # Automatische Updates: Design
 
-Stand: 2027-01-02. Status: vom Nutzer freigegeben, umgesetzt. Das erste echte Update steht noch aus.
+Stand: 2027-01-02. Status: vom Nutzer freigegeben, umgesetzt. Das erste echte Update, auf 1.1.2, hat geklappt.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** unwidersprochener Vorschlag, **[E]** Entscheidung des Autors.
 
@@ -108,7 +108,7 @@ Der Versuch läuft mit eigener Library und ersetzt nicht `/Applications/Rustndra
 - Sparkle lädt aus dem Rust-Programm, das Update-Fenster erscheint auf Deutsch, Update und Neustart gelingen.
 - Ein im Editor noch offener Text war nach dem Update gespeichert. Sparkle schickt je Klick genau eine Bitte zu beenden; sie läuft über denselben Weg wie „Beenden“ im Dock. Ein eigener Weg für Updates ist deshalb nicht nötig [E].
 - Automatisch geladen, wird das Update beim Beenden eingespielt. Ein Zip mit einem veränderten Byte wird abgelehnt, die alte Version bleibt.
-- **Nicht geprüft:** ob die Berechtigung zur Bildschirmaufnahme ein Update übersteht. Der Versuch kam nicht so weit, und der Nutzer hat entschieden, trotzdem weiterzumachen [N]. Dafür spricht, dass beide Versionen für macOS dieselbe Signaturanforderung haben. Das erste echte Update zeigt es.
+- **Vor 1.1.0 nicht geprüft:** ob die Berechtigung zur Bildschirmaufnahme ein Update übersteht. Der Versuch kam nicht so weit, und der Nutzer hat entschieden, trotzdem weiterzumachen [N]. Dafür spricht, dass beide Versionen für macOS dieselbe Signaturanforderung haben. Nachtrag 2027-01-02: Nach dem ersten echten Update, auf 1.1.2, gingen Aufnahmen ohne neue Nachfrage [N].
 - **Nicht geprüft:** eine Aufnahme per Hotkey, während ein Hinweis von Sparkle wie „neueste Version“ offen ist. Solche Hinweise sind modal, und macOS gäbe der Auswahl dann weder Maus noch Tasten. Solange einer offen ist, startet deshalb keine Aufnahme [E].
 - Der Versuch hat eine eigene Kennung und trägt den Ordner seiner Library fest in sich: Sparkle startet die App ohne die Umgebungsvariablen neu, und sie öffnete sonst die echte Library [E].
 

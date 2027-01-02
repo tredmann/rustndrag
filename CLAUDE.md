@@ -42,7 +42,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 | German and English UI, chosen from the language of the Mac | done | `2027-01-01-mehrsprachigkeit-design.md` |
 | Integrated title bar and floating bars in the library | done | `2027-01-01-integrierte-titelleiste-design.md` |
 | Distribution with the user's own Developer ID and notarisation, releases on GitHub | done, follow “Checklist for a new version” in `DEVELOPMENT.md` | main design |
-| Automatic updates with Sparkle from the GitHub releases, from 1.1.0 | done, first real update still to come | `2027-01-02-automatische-updates-design.md` |
+| Automatic updates with Sparkle from the GitHub releases, from 1.1.0 | done, first real update to 1.1.2 worked | `2027-01-02-automatische-updates-design.md` |
 | Smaller releases with the Cargo profile `dist` | done, released with 1.1.1 | `2027-01-02-kleinere-app-design.md` |
 | New app icon | done, released with 1.1.1 | `2027-01-02-app-icon-design.md` |
 | Lighter dark mode, floating bars with their own colours | done, released with 1.1.2 | `2027-01-02-hellerer-hintergrund-design.md` |
@@ -152,7 +152,7 @@ On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.jso
 ## Known gaps
 
 - Not checked in the real app: settings and editor in English, the per-app language in System Settings, the translated permission prompt, several displays, time until the overlay appears, revoked permission, restoring an entry from the Trash.
-- Updates: a real update between two releases, whether the screen recording permission survives it, and an update while an edit cannot be saved. No capture starts during a manual search or while a modal Sparkle alert is open, and such an alert ends a running selection; not seen in the real app.
+- Updates: an update while an edit cannot be saved. (A real update to 1.1.2 worked and kept the screen recording permission.) No capture starts during a manual search or while a modal Sparkle alert is open, and such an alert ends a running selection; not seen in the real app.
 - No log file; technical causes only go to stderr. Crash reports of releases built with `dist` show addresses instead of function names.
 - Two running instances on the same library are not protected against each other.
 - Changing the display arrangement during a selection is not noticed.
