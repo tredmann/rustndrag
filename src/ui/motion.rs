@@ -13,6 +13,17 @@ const HOME: Duration = Duration::from_millis(220);
 /// Ein- und Ausblenden des Häkchens bei reduzierter Bewegung.
 const CHECK_IN: f32 = 0.12;
 const CHECK_OUT: f32 = 0.22;
+/// Bis ein gelöschtes Bild ganz zerfallen ist. Einzelne Stücke sind um bis zu
+/// `SHATTER_SPREAD` früher weg.
+pub(super) const SHATTER: Duration = Duration::from_millis(450);
+const SHATTER_SPREAD: f32 = 0.12;
+/// Abstand zwischen mehreren Bildern, zusammen höchstens `SHATTER_STAGGER`.
+const SHATTER_STEP: Duration = Duration::from_millis(40);
+const SHATTER_STAGGER: Duration = Duration::from_millis(160);
+/// So lange warten die übrigen Kacheln, bevor sie in die Lücke gleiten.
+const GLIDE_WAIT: Duration = Duration::from_millis(60);
+/// Das ganze Nachrücken, samt Warten.
+pub(super) const GLIDE: Duration = Duration::from_millis(280);
 const FADE: Duration = Duration::from_millis(120);
 /// So lange steht das Häkchen, das Zeichnen am Anfang eingeschlossen.
 pub(super) const CHECK: Duration = Duration::from_millis(1240);
@@ -39,6 +50,20 @@ pub(super) const STACK: usize = 3;
 /// Deckkraft der Bilder im Raster, die gerade gezogen werden.
 pub(super) const DRAGGED_OPACITY: f32 = 0.35;
 
+/// So viele Stücke liegen in einem Bild höchstens nebeneinander.
+const SHARD_COLUMNS: f32 = 12.;
+/// So viele Stücke gibt es bei einem Löschen höchstens, sonst ruckelt es.
+const MAX_SHARDS: usize = 480;
+const SHARD_END_SIZE: f32 = 0.5;
+/// Ab diesem Anteil des Wegs blendet ein Stück aus.
+const SHARD_SOLID: f32 = 0.35;
+/// So weit treiben die Stücke je nach ihrer Lage im Bild auseinander, von Rand zu Rand.
+const SPREAD_X: f32 = 90.;
+const SPREAD_Y: f32 = 70.;
+/// So weit sinken sie, und so weit streut jedes für sich.
+const SINK: f32 = 24.;
+const SCATTER: f32 = 50.;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Pose {
     pub bounds: Bounds<Pixels>,
@@ -50,6 +75,8 @@ enum Ease {
     /// Kommt schnell und bremst lange.
     Out,
     InOut,
+    /// Bremst gleichmäßiger als `Out`.
+    Drift,
 }
 
 impl Ease {
@@ -57,6 +84,7 @@ impl Ease {
         match self {
             Ease::Out => cubic_bezier(0.16, 1., 0.3, 1.)(t),
             Ease::InOut => cubic_bezier(0.5, 0., 0.2, 1.)(t),
+            Ease::Drift => cubic_bezier(0.3, 0.6, 0.6, 1.)(t),
         }
     }
 }
@@ -196,6 +224,115 @@ impl Track {
 pub(super) fn check_opacity(elapsed: Duration) -> f32 {
     let (now, end) = (elapsed.as_secs_f32(), CHECK.as_secs_f32());
     (now / CHECK_IN).min((end - now) / CHECK_OUT).clamp(0., 1.)
+}
+
+/// Ein Stück eines gelöschten Bilds.
+#[derive(Debug, Clone)]
+pub(super) struct Shard {
+    /// Wo das Bild liegt.
+    origin: Point<Pixels>,
+    part: Bounds<Pixels>,
+    drift: Point<Pixels>,
+    duration: Duration,
+}
+
+impl Shard {
+    /// Der Ausschnitt des Bilds, ab dessen linker oberer Ecke.
+    pub fn part(&self) -> Bounds<Pixels> {
+        self.part
+    }
+
+    /// Wo das Stück liegt, in denselben Koordinaten wie das Bild.
+    pub fn pose(&self, elapsed: Duration) -> Pose {
+        let time = (elapsed.as_secs_f32() / self.duration.as_secs_f32()).min(1.);
+        // Die Kurve trifft ihr Ende nur ungefähr.
+        let way = if time < 1. {
+            Ease::Drift.apply(time)
+        } else {
+            1.
+        };
+        let center = self.origin + self.part.center() + self.drift * way;
+        let scale = 1. + (SHARD_END_SIZE - 1.) * way;
+        let bounds = Bounds::centered_at(center, self.part.size.map(|side| side * scale));
+        let opacity = ((1. - way) / (1. - SHARD_SOLID)).clamp(0., 1.);
+        Pose { bounds, opacity }
+    }
+}
+
+/// Zerlegt ein Bild in etwa quadratische Stücke. `pictures` zerfallen zusammen, `seed`
+/// unterscheidet sie.
+pub(super) fn shatter(picture: Bounds<Pixels>, pictures: usize, seed: usize) -> Vec<Shard> {
+    let (width, height) = (
+        f32::from(picture.size.width),
+        f32::from(picture.size.height),
+    );
+    if width <= 0. || height <= 0. {
+        return Vec::new();
+    }
+    let most = (MAX_SHARDS / pictures.max(1)).max(2);
+    let columns = (most as f32 * width / height).sqrt().floor();
+    let columns = columns.clamp(2., SHARD_COLUMNS);
+    let rows = (columns * height / width).round();
+    let rows = rows.clamp(1., (most as f32 / columns).floor().max(1.));
+    let part = size(px(width / columns), px(height / rows));
+    let (columns, rows) = (columns as usize, rows as usize);
+    let shard = |column: usize, row: usize| {
+        let random = |which| scattered([seed, column, row, which]);
+        // Von -0,5 am linken oder oberen Rand bis 0,5 am anderen.
+        let side = |index: usize, count: usize| (index as f32 + 0.5) / count as f32 - 0.5;
+        let drift = point(
+            px(side(column, columns) * SPREAD_X + (random(0) - 0.5) * SCATTER),
+            px(side(row, rows) * SPREAD_Y + (random(1) - 0.5) * SCATTER + SINK),
+        );
+        Shard {
+            origin: picture.origin,
+            part: Bounds {
+                origin: point(part.width * column as f32, part.height * row as f32),
+                size: part,
+            },
+            drift,
+            duration: SHATTER - Duration::from_secs_f32(random(2) * SHATTER_SPREAD),
+        }
+    };
+    (0..rows)
+        .flat_map(|row| (0..columns).map(move |column| (column, row)))
+        .map(|(column, row)| shard(column, row))
+        .collect()
+}
+
+/// Ein unregelmäßiger Wert von 0 bis 1, zu denselben Zahlen immer derselbe.
+fn scattered(numbers: [usize; 4]) -> f32 {
+    let mut mixed: u32 = 0x9e37_79b9;
+    for number in numbers {
+        mixed = (mixed ^ number as u32).wrapping_mul(0x85eb_ca6b);
+        mixed ^= mixed >> 13;
+        mixed = mixed.wrapping_mul(0xc2b2_ae35);
+        mixed ^= mixed >> 16;
+    }
+    (mixed >> 16) as f32 / 65536.
+}
+
+/// So viel später beginnt das Bild `index`, wenn mehrere zusammen zerfallen.
+pub(super) fn shatter_delay(index: usize, pictures: usize) -> Duration {
+    let step = SHATTER_STEP.min(SHATTER_STAGGER / pictures.max(1) as u32);
+    step * index as u32
+}
+
+/// Deckkraft der Kachel, aus der ein Bild gelöscht ist.
+pub(super) fn tile_opacity(elapsed: Duration) -> f32 {
+    (1. - elapsed.as_secs_f32() / FADE.as_secs_f32()).max(0.)
+}
+
+/// Anteil des Wegs in die Lücke, der einer Kachel noch fehlt.
+pub(super) fn glide_left(elapsed: Duration) -> f32 {
+    if elapsed >= GLIDE {
+        return 0.;
+    }
+    let gliding = elapsed.saturating_sub(GLIDE_WAIT).as_secs_f32();
+    if gliding == 0. {
+        return 1.;
+    }
+    1. - Ease::Out.apply(gliding / (GLIDE - GLIDE_WAIT).as_secs_f32())
 }
 
 fn between(from: Bounds<Pixels>, to: Bounds<Pixels>, t: f32) -> Bounds<Pixels> {
@@ -396,5 +533,115 @@ mod tests {
         assert_eq!(rest(picture, 0).origin, point(px(12.), px(12.)));
         assert_eq!(rest(picture, 2).origin, point(px(26.), px(26.)));
         assert_eq!(rest(picture, 2).size, size(px(110.), px(68.75)));
+    }
+
+    fn picture() -> Bounds<Pixels> {
+        bounds(point(px(30.), px(50.)), size(px(148.), px(100.)))
+    }
+
+    fn mean(values: impl Iterator<Item = f32>) -> f32 {
+        let all: Vec<f32> = values.collect();
+        all.iter().sum::<f32>() / all.len() as f32
+    }
+
+    #[test]
+    fn shards_cover_the_picture() {
+        let shards = shatter(picture(), 1, 0);
+        assert_eq!(shards.len(), 12 * 8);
+        let area = |b: Bounds<Pixels>| f32::from(b.size.width) * f32::from(b.size.height);
+        let covered: f32 = shards.iter().map(|shard| area(shard.part())).sum();
+        assert!((covered - 14800.).abs() < 1., "{covered}");
+        for (index, shard) in shards.iter().enumerate() {
+            let pose = shard.pose(ms(0));
+            assert_near(pose.bounds, shard.part() + picture().origin);
+            assert_eq!(pose.opacity, 1.);
+            for other in &shards[index + 1..] {
+                let shared = shard.part().intersect(&other.part()).size;
+                assert!(shared.width < px(0.01) || shared.height < px(0.01));
+            }
+        }
+    }
+
+    #[test]
+    fn shards_end_half_as_big_and_invisible() {
+        for shard in shatter(picture(), 1, 3) {
+            let end = shard.pose(SHATTER);
+            assert_eq!(end.opacity, 0.);
+            let half = shard.part().size.map(|side| side * 0.5);
+            assert!((end.bounds.size.width - half.width).abs() < px(0.01));
+            assert!((end.bounds.size.height - half.height).abs() < px(0.01));
+            assert!(shard.pose(ms(329)).opacity > 0.);
+        }
+    }
+
+    #[test]
+    fn shards_drift_apart_and_down() {
+        let shards = shatter(picture(), 1, 0);
+        let moved =
+            |shard: &Shard| shard.pose(SHATTER).bounds.center() - shard.pose(ms(0)).bounds.center();
+        let down = mean(shards.iter().map(|shard| f32::from(moved(shard).y)));
+        assert!((down - 24.).abs() < 10., "{down}");
+        let side = |left: bool| {
+            let part = |shard: &&Shard| (shard.part().left() < px(1.)) == left;
+            let edge =
+                |shard: &&Shard| shard.part().left() < px(1.) || shard.part().right() > px(147.);
+            let side = shards.iter().filter(edge).filter(part);
+            mean(side.map(|shard| f32::from(moved(shard).x)))
+        };
+        assert!(side(true) < -20., "{}", side(true));
+        assert!(side(false) > 20., "{}", side(false));
+    }
+
+    #[test]
+    fn many_pictures_make_coarser_shards() {
+        let counts = [1, 5, 24, 200].map(|pictures| shatter(picture(), pictures, 0).len());
+        assert!(counts.is_sorted_by(|a, b| a >= b), "{counts:?}");
+        assert!(counts[2] * 24 <= 480, "{counts:?}");
+        for (width, height) in [(2., 300.), (300., 2.), (148., 100.)] {
+            let narrow = bounds(Point::default(), size(px(width), px(height)));
+            for pictures in [1, 200] {
+                let shards = shatter(narrow, pictures, 0);
+                assert!((2..=480).contains(&shards.len()), "{}", shards.len());
+                let end = shards[0].pose(ms(200));
+                assert!(f32::from(end.bounds.center().x + end.bounds.center().y).is_finite());
+            }
+        }
+        assert!(shatter(Bounds::default(), 1, 0).is_empty());
+    }
+
+    #[test]
+    fn later_pictures_wait_at_most_160_ms() {
+        assert_eq!(shatter_delay(0, 2), ms(0));
+        assert_eq!(shatter_delay(1, 2), ms(40));
+        assert!(shatter_delay(23, 24) > ms(140));
+        assert!(shatter_delay(23, 24) < ms(160));
+    }
+
+    #[test]
+    fn shards_are_the_same_every_time() {
+        let poses = |seed| -> Vec<Pose> {
+            let shards = shatter(picture(), 1, seed);
+            shards.iter().map(|shard| shard.pose(ms(200))).collect()
+        };
+        assert_eq!(poses(1), poses(1));
+        assert_ne!(poses(1), poses(2));
+    }
+
+    #[test]
+    fn tiles_wait_and_then_glide() {
+        assert_eq!([0, 60].map(|at| glide_left(ms(at))), [1., 1.]);
+        let on_the_way = [70, 100, 150, 220].map(|at| glide_left(ms(at)));
+        assert!(on_the_way.is_sorted_by(|a, b| a > b), "{on_the_way:?}");
+        assert!(on_the_way[0] < 1. && on_the_way[3] > 0.);
+        assert_eq!(glide_left(GLIDE), 0.);
+        assert_eq!(GLIDE, ms(280));
+    }
+
+    #[test]
+    fn a_deleted_tile_fades() {
+        let opacity = [0, 60, 120, 500].map(|at| tile_opacity(ms(at)));
+        assert_eq!(opacity[0], 1.);
+        assert!((opacity[1] - 0.5).abs() < 0.01);
+        assert_eq!(opacity[2..], [0., 0.]);
     }
 }
