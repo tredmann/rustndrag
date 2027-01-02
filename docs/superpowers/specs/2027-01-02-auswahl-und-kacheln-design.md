@@ -1,6 +1,6 @@
 # Markierung aufheben und Kacheln ohne Rahmen: Design
 
-Stand: 2027-01-02. Status: vom Nutzer freigegeben, umgesetzt.
+Stand: 2027-01-02. Status: vom Nutzer freigegeben, umgesetzt, veröffentlicht mit 1.4.0.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** unwidersprochener Vorschlag, **[E]** Entscheidung des Autors.
 
