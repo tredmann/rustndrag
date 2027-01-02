@@ -242,6 +242,23 @@ The top 68 of the library fade evenly from the table colour to transparent, so s
 
 **The Floating Means Shadow Rule.** Only elements that lie over pictures get a shadow. Tiles, sections and strips stay flat.
 
+## Motion
+
+Only passing a picture on moves: copying and dragging out. Motion says what happened to the picture, it never decorates the rest of the window. All times, sizes and curves are in `src/ui/motion.rs`.
+
+- **Copy, library (520 ms):** a sheet of the thumbnail lifts 8 to the upper right and flies, shrinking, into the copy icon. The icon turns into a check mark for about a second.
+- **Copy, editor (560 ms):** a sheet with a longer side of 180 appears over the middle of the picture and flies into the copy button. The button keeps its width while it shows the check mark.
+- **Lift (260 ms):** a dragged picture leaves its tile, or grows out of the grip, and shrinks to a longer side of 110 beside the pointer, above the blue label. Several pictures form a stack of at most three. The originals stay in the grid at 35 % opacity.
+- **Home (220 ms):** released inside the window, the pictures return to their place or to the grip. Outside the window macOS shows its own icon.
+
+### Named Rules
+
+**The Nothing Waits Rule.** An animation takes no clicks and delays nothing. Copying again starts over.
+
+**The Only What Happened Rule.** The copy flight starts after the picture is on the clipboard. A failed copy shows its message and no motion.
+
+**The Reduced Motion Rule.** With “Reduce motion” on in macOS, nothing flies or shrinks. A check mark fades in and out on the picture and in the icon, in the editor only in the button; a dragged picture is at the pointer at once. The app reads the setting when it starts.
+
 ## Shapes
 
 - **Controls and tiles** have gently rounded corners (6). The name under a tile has 4.
