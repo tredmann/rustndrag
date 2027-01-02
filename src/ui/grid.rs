@@ -14,18 +14,19 @@ use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, DispatchPhase, Div, Entity, FocusHandle,
     Focusable, KeyBinding, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ObjectFit, Pixels, Point, RenderImage, ScrollStrategy, SharedString, Size,
-    Subscription, UniformListScrollHandle, WeakEntity, Window, actions, canvas, div, img,
+    Subscription, Task, UniformListScrollHandle, WeakEntity, Window, actions, canvas, div, img,
     prelude::*, px, uniform_list, white,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::scroll::{ScrollableElement as _, ScrollbarHandle};
 use gpui_component::tooltip::Tooltip;
 
+use self::glide::Glide;
 use super::app::AppState;
 use super::flights::{self, CopyFrom, Flights, Place};
 use super::handout::{self, Copied, DragLook, DragOut, DragPicture, DragSource, Start};
 use super::icons;
-use super::model::{Direction, LibraryEvent, LibraryModel};
+use super::model::{Direction, Gone, LibraryEvent, LibraryModel};
 use super::motion::{self, Track};
 use super::preview::Target;
 use super::strings;
@@ -34,6 +35,7 @@ use super::thumb_cache::{Slot, Thumbs};
 use crate::library::Entry;
 use crate::settings::THUMB_SIZES;
 
+mod glide;
 #[cfg(test)]
 pub(super) mod tests;
 
@@ -100,6 +102,20 @@ impl Layout {
             row_height: row_height(thumb_size),
         }
     }
+
+    /// Wo die Kachel an dieser Stelle im ungescrollten Raster liegt.
+    fn place(&self, position: usize, thumb_size: f32) -> Point<Pixels> {
+        let (row, column) = (position / self.columns, position % self.columns);
+        Point::new(
+            px(PADDING + column as f32 * (thumb_size + self.gap)),
+            px(GAP + row as f32 * self.row_height),
+        )
+    }
+}
+
+fn shown_ids(model: &LibraryModel) -> impl Iterator<Item = &str> {
+    let shown = model.visible().iter();
+    shown.map(|&index| model.entries()[index].id.as_str())
 }
 
 /// Ein Druck auf ein Bild. Er gilt, bis eine neue Folge von Klicks beginnt.
@@ -153,6 +169,8 @@ pub struct Grid {
     flights: Entity<Flights>,
     /// Wo die zuletzt gezeichneten Bilder liegen, auch die unter den Leisten.
     places: RefCell<HashMap<String, Place>>,
+    /// Die übrigen Kacheln rücken nach dem Löschen nach, der Zeitgeber beendet das.
+    glide: Option<(Glide, Task<()>)>,
     press: Option<Press>,
     /// Was die Vorschau zeigt, wenn sie offen ist.
     target: Option<Target>,
@@ -208,8 +226,8 @@ impl Grid {
                 }
                 LibraryEvent::RenameFailed
                 | LibraryEvent::EditsChanged(_)
-                | LibraryEvent::CropDropped(_)
-                | LibraryEvent::Deleted(_) => {}
+                | LibraryEvent::CropDropped(_) => {}
+                LibraryEvent::Deleted(gone) => this.close_gap(gone, cx),
             }),
         ];
         let target = Target::of(model.read(cx));
@@ -224,6 +242,7 @@ impl Grid {
             drag_out: DragOut::default(),
             flights: cx.new(Flights::new),
             places: RefCell::default(),
+            glide: None,
             press: None,
             target,
             _subscriptions,
@@ -296,6 +315,62 @@ impl Grid {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn is_gliding(&self) -> bool {
+        self.glide.is_some()
+    }
+
+    /// Die übrigen Kacheln gleiten von dort los, wo sie gerade zu sehen sind.
+    fn close_gap(&mut self, gone: &[Gone], cx: &mut Context<Self>) {
+        if cx.reduce_motion() {
+            return;
+        }
+        let now = cx.background_executor().now();
+        let carried = self.glide.take().map(|(glide, _)| {
+            glide.offsets(|position| self.layout.place(position, self.thumb_size), now)
+        });
+        let glide = Glide::new(
+            gone.iter().map(|gone| gone.position).collect(),
+            carried.unwrap_or_default(),
+            shown_ids(self.model.read(cx)).map(String::from).collect(),
+            self.scroll.offset().y,
+            now,
+        );
+        let timer = cx.background_executor().timer(motion::GLIDE);
+        let end = cx.spawn(async move |this, cx| {
+            timer.await;
+            // Scheitert nur, wenn das Fenster inzwischen geschlossen ist.
+            this.update(cx, |this, cx| {
+                this.glide = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.glide = Some((glide, end));
+        cx.notify();
+    }
+
+    /// Jede andere Änderung der Anzeige beendet das Gleiten.
+    fn continue_gliding(&mut self, window: &Window, cx: &App) {
+        let Some((glide, _)) = &mut self.glide else {
+            return;
+        };
+        if glide.is_for(shown_ids(self.model.read(cx))) {
+            glide.begin_frame();
+            window.request_animation_frame();
+        } else {
+            self.glide = None;
+        }
+    }
+
+    fn offset(&self, id: &str, position: usize, cx: &App) -> Point<Pixels> {
+        let Some((glide, _)) = &self.glide else {
+            return Point::default();
+        };
+        let place = |position| self.layout.place(position, self.thumb_size);
+        glide.offset(id, position, place, cx.background_executor().now())
+    }
+
     pub(super) fn flights(&self) -> &Entity<Flights> {
         &self.flights
     }
@@ -346,6 +421,7 @@ impl Grid {
             return;
         }
         let old = std::mem::replace(&mut self.layout, layout);
+        self.glide = None;
         let state = self.scroll.0.borrow();
         let scrolled = -f32::from(state.base_handle.offset().y);
         // Ein angeforderter Sprung zu einem Eintrag hat Vorrang.
@@ -548,6 +624,9 @@ impl Grid {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let columns = self.layout.columns;
+        if let Some((glide, _)) = &mut self.glide {
+            glide.scrolled(self.scroll.offset().y);
+        }
         let model = self.model.read(cx);
         let count = model.visible().len();
         let wanted = rows.start.saturating_sub(MARGIN_ROWS) * columns
@@ -558,11 +637,13 @@ impl Grid {
             .collect();
         // `uniform_list` lässt Zeilen weg, die erst im unteren Innenabstand beginnen.
         // Dort hat höchstens eine Platz, sie hängt an der letzten.
-        let shown: Vec<Vec<(Entry, bool)>> = (rows.start..rows.end + 1)
+        let shown: Vec<Vec<(usize, Entry, bool)>> = (rows.start..rows.end + 1)
             .map(|row| {
                 (row * columns..((row + 1) * columns).min(count))
-                    .filter_map(|position| model.visible_entry(position))
-                    .map(|entry| (entry.clone(), model.is_selected(&entry.id)))
+                    .filter_map(|position| Some((position, model.visible_entry(position)?)))
+                    .map(|(position, entry)| {
+                        (position, entry.clone(), model.is_selected(&entry.id))
+                    })
                     .collect()
             })
             .collect();
@@ -572,7 +653,10 @@ impl Grid {
             .map(|row| {
                 let cells = row
                     .iter()
-                    .map(|(entry, selected)| self.cell(entry, *selected, cx))
+                    .map(|(position, entry, selected)| {
+                        let offset = self.offset(&entry.id, *position, cx);
+                        self.cell(entry, *selected, offset, cx)
+                    })
                     .collect::<Vec<_>>();
                 div()
                     .h(px(self.layout.row_height))
@@ -591,7 +675,13 @@ impl Grid {
         shown.into_iter().map(Div::into_any_element).collect()
     }
 
-    fn cell(&self, entry: &Entry, selected: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn cell(
+        &self,
+        entry: &Entry,
+        selected: bool,
+        offset: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (theme, accent) = (cx.theme(), theme::selected(cx));
         let muted = theme.muted_foreground;
         let border = if selected { accent } else { theme.border };
@@ -648,6 +738,9 @@ impl Grid {
         let cell = div()
             .id(SharedString::from(entry.id.clone()))
             .debug_selector(|| format!("cell-{}", entry.meta.name))
+            .relative()
+            .left(offset.x)
+            .top(offset.y)
             .flex_none()
             .w(px(self.thumb_size))
             .flex()
@@ -782,6 +875,7 @@ fn watch_mouse(grid: WeakEntity<Grid>) -> impl IntoElement {
 impl Render for Grid {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_layout(window);
+        self.continue_gliding(window, cx);
         self.places.borrow_mut().clear();
         let rows = self
             .model

@@ -18,6 +18,8 @@ use crate::ui::grid::tests::start;
 use crate::ui::language::{Language, with_language};
 use crate::ui::theme;
 
+mod deleting;
+
 /// Das offene Library-Fenster mit den Einträgen `names`.
 pub(super) fn library(names: &[&str], cx: &mut TestAppContext) -> (TempDir, VisualTestContext) {
     let dir = start(names, cx);
@@ -75,6 +77,15 @@ fn title_row_leaves_room_for_the_traffic_lights(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(cx.debug_bounds("region").unwrap().left(), px(12.));
+}
+
+fn grid(cx: &mut VisualTestContext) -> Entity<Grid> {
+    cx.update(|window, cx| {
+        let root = window.root::<gpui_component::Root>().flatten().unwrap();
+        let view = root.read(cx).view().clone();
+        let library = view.downcast::<LibraryWindow>().unwrap();
+        library.read(cx).grid.clone()
+    })
 }
 
 /// Genug Bilder, um darin zu scrollen: „01“ steht vorn, in jeder Zeile vier.
@@ -211,12 +222,7 @@ fn jumping_keeps_the_picture_between_the_bars(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_row_taller_than_the_free_space_shows_its_top(cx: &mut TestAppContext) {
     let (_dir, mut cx) = long_library(cx);
-    let grid = cx.update(|window, cx| {
-        let root = window.root::<gpui_component::Root>().flatten().unwrap();
-        let view = root.read(cx).view().clone();
-        let library = view.downcast::<LibraryWindow>().unwrap();
-        library.read(cx).grid.clone()
-    });
+    let grid = grid(&mut cx);
     cx.update(|window, cx| grid.update(cx, |grid, cx| grid.set_thumb_size(400., window, cx)));
     cx.simulate_resize(size(px(960.), px(440.)));
     // Je zwei Bilder in einer Zeile, am Anfang, mittendrin und am Ende.

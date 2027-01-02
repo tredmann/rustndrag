@@ -16,7 +16,7 @@ use super::*;
 use crate::capture::{CaptureBackend, CaptureError, DisplayInfo, WindowInfo};
 use crate::edit::{Edits, PixelRect};
 use crate::hotkeys::{Hotkeys, NoRegistrar};
-use crate::library::{CaptureMode, Meta, NewEntry, OutputError, Store, Ticket};
+use crate::library::{CaptureMode, Meta, NewEntry, OutputError, Store, StoreError, Ticket};
 use crate::settings::Settings;
 use crate::ui::Paths;
 
@@ -80,6 +80,15 @@ pub(in crate::ui) fn start(names: &[&str], cx: &mut TestAppContext) -> TempDir {
             cx,
         );
         AppState::set_mouse_pressed(|| true, cx);
+        AppState::model(cx).update(cx, |model, _| {
+            // Endgültig im Temp-Ordner, nie in den echten Papierkorb.
+            model.set_delete(|entry| {
+                std::fs::remove_dir_all(&entry.dir).map_err(|source| StoreError::Io {
+                    path: entry.dir.clone(),
+                    source,
+                })
+            });
+        });
         AppState::load_library(cx);
     });
     cx.run_until_parked();
