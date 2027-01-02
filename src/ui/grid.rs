@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::iter;
 use std::ops::Range;
 use std::rc::Weak;
 use std::slice;
@@ -22,9 +23,10 @@ use gpui_component::tooltip::Tooltip;
 
 use super::app::AppState;
 use super::flights::{self, CopyFrom, Flights, Place};
-use super::handout::{self, Copied, DragOut, DragSource};
+use super::handout::{self, Copied, DragLook, DragOut, DragPicture, DragSource, Start};
 use super::icons;
 use super::model::{Direction, LibraryEvent, LibraryModel};
+use super::motion::{self, Track};
 use super::preview::Target;
 use super::strings;
 use super::theme;
@@ -447,6 +449,9 @@ impl Grid {
     }
 
     fn any_mouse_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Left {
+            self.send_home(event.position, cx);
+        }
         if event.button == MouseButton::Left
             && let Some(press) = &mut self.press
             && press.over_bar.take().is_some()
@@ -484,7 +489,7 @@ impl Grid {
         running: Weak<()>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> SharedString {
+    ) -> DragLook {
         self.model.update(cx, |model, cx| {
             if !model.is_selected(id) {
                 model.select(id, false, cx);
@@ -499,8 +504,40 @@ impl Grid {
             [entry] => entry.meta.name.clone(),
             entries => strings::entries(entries.len()),
         };
+        let pictures = self.stack(id, &entries, cx);
         handout::begin_drag(self, entries, running, window, cx);
-        label.into()
+        DragLook {
+            label: label.into(),
+            pictures,
+        }
+    }
+
+    /// Das gezogene Bild und dahinter die nächsten ausgewählten.
+    fn stack(&self, dragged: &str, entries: &[Entry], cx: &App) -> Vec<DragPicture> {
+        let ids = entries.iter().map(|entry| entry.id.as_str());
+        let others = ids.filter(|id| *id != dragged);
+        let pictures = iter::once(dragged).chain(others).filter_map(|id| {
+            Some(DragPicture {
+                id: id.to_string(),
+                image: self.thumbnail(id, cx)?,
+                start: self.shown_picture(id).map_or(Start::Pointer, Start::Place),
+            })
+        });
+        pictures.take(motion::STACK).collect()
+    }
+
+    /// Im Fenster losgelassen: Die Bilder fliegen an ihre Plätze, soweit man sie sieht.
+    fn send_home(&self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+        let pictures = self.drag_out.at_pointer(pointer, cx).into_iter();
+        let sheets: Vec<_> = pictures
+            .filter_map(|(id, image, from)| {
+                Some((image, Track::home(from, self.shown_picture(&id)?)))
+            })
+            // Das oberste zuletzt, es bleibt oben.
+            .rev()
+            .collect();
+        self.flights
+            .update(cx, |flights, cx| flights.send_home(sheets, cx));
     }
 
     fn render_rows(
@@ -567,6 +604,11 @@ impl Grid {
                     (self.thumb_size - 2. * FRAME) / (self.thumb_size * ASPECT - 2. * FRAME),
                 )
                 .object_fit(ObjectFit::Contain)
+                .when(self.drag_out.is_dragging(&entry.id), |picture| {
+                    picture
+                        .debug_selector(|| format!("pale-{}", entry.meta.name))
+                        .opacity(motion::DRAGGED_OPACITY)
+                })
                 .into_any_element(),
             Some(Slot::Failed { cause, .. }) => {
                 let cause = cause.clone();

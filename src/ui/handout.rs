@@ -4,16 +4,19 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::mpsc::{self, TryRecvError};
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, AsyncApp, Context, Div, ExternalDragPayload, FileDragPaths, SharedString,
-    Stateful, Task, WeakEntity, Window, div, prelude::*, px, white,
+    App, AppContext as _, AsyncApp, Bounds, Context, Div, ExternalDragPayload, FileDragPaths,
+    Pixels, Point, RenderImage, SharedString, Stateful, Task, WeakEntity, Window, div, prelude::*,
+    px, white,
 };
 
 use super::app::AppState;
+use super::flights;
 use super::jobs::Job;
+use super::motion::{self, Track};
 use super::strings;
 use super::theme;
 use crate::library::{Entry, Output, OutputError};
@@ -250,6 +253,112 @@ pub(super) struct DragOut {
     pub(super) number: u64,
     /// Jedes Ziehen, dessen Dateien zu spät kamen. Das ist schon gemeldet.
     timed_out: HashSet<u64>,
+    /// Lebt so lange wie das letzte Ziehen.
+    running: Weak<()>,
+    /// Alle Aufnahmen des letzten Ziehens.
+    ids: HashSet<String>,
+    /// Was davon am Zeiger hängt. Gehört der Ansicht, die es zeichnet.
+    lifted: Weak<Lifted>,
+}
+
+impl DragOut {
+    /// Ob `id` gerade aus dieser Ansicht gezogen wird, auch außerhalb des Fensters.
+    pub fn is_dragging(&self, id: &str) -> bool {
+        self.running.strong_count() > 0 && self.ids.contains(id)
+    }
+
+    /// Die Bilder am Zeiger und wo sie im Fenster liegen, leer ohne laufendes Ziehen.
+    pub fn at_pointer(
+        &self,
+        pointer: Point<Pixels>,
+        cx: &App,
+    ) -> Vec<(String, Arc<RenderImage>, Bounds<Pixels>)> {
+        if self.running.strong_count() == 0 || !cx.has_active_drag() {
+            return Vec::new();
+        }
+        let Some(lifted) = self.lifted.upgrade() else {
+            return Vec::new();
+        };
+        let elapsed = lifted.elapsed(cx);
+        let placed = lifted.pictures.iter().map(|raised| {
+            let bounds = raised.track.pose(elapsed).bounds + pointer;
+            (raised.id.clone(), raised.image.clone(), bounds)
+        });
+        placed.collect()
+    }
+}
+
+/// Woher ein gezogenes Bild kommt, in Koordinaten des Fensters.
+pub(super) enum Start {
+    Place(Bounds<Pixels>),
+    Grip(Point<Pixels>),
+    /// Sein Platz ist nicht zu sehen.
+    Pointer,
+}
+
+pub(super) struct DragPicture {
+    pub id: String,
+    pub image: Arc<RenderImage>,
+    pub start: Start,
+}
+
+/// Was beim Ziehen am Zeiger hängt.
+#[derive(Default)]
+pub(super) struct DragLook {
+    pub label: SharedString,
+    /// Das gezogene Bild zuerst, höchstens `motion::STACK`.
+    pub pictures: Vec<DragPicture>,
+}
+
+/// Ein `DragLook` in Bewegung. Die Bahnen zählen ab dem Zeiger.
+struct Lifted {
+    label: SharedString,
+    started: Instant,
+    pictures: Vec<Raised>,
+}
+
+struct Raised {
+    id: String,
+    image: Arc<RenderImage>,
+    rest: Bounds<Pixels>,
+    track: Track,
+}
+
+impl Lifted {
+    fn new(look: DragLook, pointer: Point<Pixels>, cx: &App) -> Lifted {
+        let pictures = look.pictures.into_iter().enumerate();
+        let pictures = pictures.map(|(index, picture)| {
+            let size = picture.image.size(0).map(|side| px(i32::from(side) as f32));
+            let rest = motion::rest(size, index);
+            let track = match picture.start {
+                _ if cx.reduce_motion() => Track::lift(rest, rest),
+                Start::Place(place) => Track::lift(place - pointer, rest),
+                Start::Grip(grip) => Track::grow(grip - pointer, rest),
+                Start::Pointer => Track::lift(rest, rest),
+            };
+            Raised {
+                id: picture.id,
+                image: picture.image,
+                rest,
+                track,
+            }
+        });
+        Lifted {
+            label: look.label,
+            started: cx.background_executor().now(),
+            pictures: pictures.collect(),
+        }
+    }
+
+    fn elapsed(&self, cx: &App) -> Duration {
+        cx.background_executor().now() - self.started
+    }
+
+    fn is_moving(&self, cx: &App) -> bool {
+        let elapsed = self.elapsed(cx);
+        let mut tracks = self.pictures.iter().map(|raised| &raised.track);
+        !cx.reduce_motion() && tracks.any(|track| elapsed < track.duration())
+    }
 }
 
 /// Eine Ansicht, aus der sich Bilder ziehen lassen.
@@ -266,21 +375,29 @@ pub(super) trait DragSource: Sized + 'static {
 }
 
 /// Macht `element` zum Anfasser. `begin` läuft beim Beginn des Ziehens, ruft
-/// `begin_drag` auf und gibt die Beschriftung am Mauszeiger zurück.
+/// `begin_drag` auf und gibt zurück, was am Mauszeiger hängt.
 pub(super) fn draggable<S: DragSource>(
     element: Stateful<Div>,
     source: WeakEntity<S>,
-    begin: impl Fn(&mut S, Weak<()>, &mut Window, &mut Context<S>) -> SharedString + 'static,
+    begin: impl Fn(&mut S, Weak<()>, &mut Window, &mut Context<S>) -> DragLook + 'static,
 ) -> Stateful<Div> {
     let begun = source.clone();
     element
         .on_drag(
             DraggedImages(Rc::new(())),
-            move |dragged: &DraggedImages, _, window, cx| {
+            move |dragged: &DraggedImages, offset, window, cx| {
                 let running = Rc::downgrade(&dragged.0);
-                let label = begun.update(cx, |source, cx| begin(source, running, window, cx));
-                // Scheitert nur, wenn die Ansicht schon weg ist.
-                cx.new(|_| DragLabel(label.unwrap_or_default()))
+                let lifted = begun.update(cx, |source, cx| {
+                    let look = begin(source, running, window, cx);
+                    let lifted = Rc::new(Lifted::new(look, window.mouse_position(), cx));
+                    source.drag_out().lifted = Rc::downgrade(&lifted);
+                    lifted
+                });
+                let lifted = lifted.unwrap_or_else(|_| {
+                    // Die Ansicht ist schon weg.
+                    Rc::new(Lifted::new(DragLook::default(), Point::default(), cx))
+                });
+                cx.new(|cx| AtPointer::new(lifted, offset, cx))
             },
         )
         .external_drag_payload(move |_: &DraggedImages, window, cx| {
@@ -301,6 +418,9 @@ pub(super) fn begin_drag<S: DragSource>(
     cx: &mut Context<S>,
 ) {
     let ids = entries.iter().map(|entry| entry.id.clone()).collect();
+    let drag_out = source.drag_out();
+    drag_out.running = running.clone();
+    drag_out.ids = entries.iter().map(|entry| entry.id.clone()).collect();
     AppState::model(cx).update(cx, |model, _| model.set_dragged(running, ids));
     let (sender, receiver) = mpsc::channel();
     let drag_out = source.drag_out();
@@ -396,11 +516,46 @@ pub(super) fn drag_payload<S: DragSource>(
 }
 
 /// Hängt am Zeiger, solange er im eigenen Fenster ist.
-struct DragLabel(SharedString);
+struct AtPointer {
+    lifted: Rc<Lifted>,
+    /// Wo der Zeiger in dieser Ansicht ist.
+    pointer: Point<Pixels>,
+}
 
-impl Render for DragLabel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+impl AtPointer {
+    fn new(lifted: Rc<Lifted>, pointer: Point<Pixels>, cx: &mut Context<Self>) -> AtPointer {
+        cx.on_release(|this, cx| {
+            for raised in &this.lifted.pictures {
+                cx.drop_image(raised.image.clone(), None);
+            }
+        })
+        .detach();
+        AtPointer { lifted, pointer }
+    }
+}
+
+impl Render for AtPointer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Lifted {
+            label, pictures, ..
+        } = &*self.lifted;
+        if self.lifted.is_moving(cx) {
+            window.request_animation_frame();
+        }
+        let elapsed = self.lifted.elapsed(cx);
+        // Das gezogene Bild liegt oben, wird also zuletzt gezeichnet.
+        let sheets = pictures.iter().enumerate().rev().map(|(index, raised)| {
+            let mut pose = raised.track.pose(elapsed);
+            pose.bounds = pose.bounds + self.pointer;
+            flights::sheet(raised.image.clone(), pose)
+                .debug_selector(move || format!("drag-picture-{index}"))
+        });
+        let place = motion::label(pictures.iter().map(|raised| raised.rest)) + self.pointer;
+        let label = div()
+            .debug_selector(|| "drag-label".to_string())
+            .absolute()
+            .left(place.x)
+            .top(place.y)
             .max_w(px(240.))
             .px_2()
             .py_1()
@@ -409,7 +564,8 @@ impl Render for DragLabel {
             .text_color(white())
             .text_sm()
             .truncate()
-            .child(self.0.clone())
+            .child(label.clone());
+        div().children(sheets).child(label)
     }
 }
 

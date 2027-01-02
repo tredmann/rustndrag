@@ -1058,3 +1058,162 @@ fn flights_do_not_take_clicks(cx: &mut TestAppContext) {
     cx.simulate_click(at, Modifiers::none());
     assert_eq!(selected(&mut cx), under);
 }
+
+// ---- Herausziehen
+
+const AT_REST: Duration = Duration::from_millis(260);
+
+/// Zieht „name“ um (20, 5), die Uhr steht dabei still. Zurück kommt der Zeiger.
+fn start_drag(name: &str, cx: &mut VisualTestContext) -> Point<Pixels> {
+    let from = cx.debug_bounds(format!("cell-{name}").leak()).unwrap();
+    let from = point(from.center().x, from.top() + px(60.));
+    let to = from + point(px(20.), px(5.));
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    to
+}
+
+fn move_to(position: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_move(position, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn let_go(position: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_up(position, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn is_pale(name: &str, cx: &mut VisualTestContext) -> bool {
+    shows(format!("pale-{name}").leak(), cx)
+}
+
+#[gpui::test]
+fn a_dragged_picture_lifts_off_its_place(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a", "b"], cx);
+    let place = cx.debug_bounds("picture-a").expect("picture-a");
+    let pointer = start_drag("a", &mut cx);
+    assert_eq!(cx.debug_bounds("drag-picture-0"), Some(place));
+    wait(260, &mut cx);
+    let rest = cx.debug_bounds("drag-picture-0").expect("drag-picture-0");
+    assert_eq!(rest.origin, pointer + point(px(12.), px(12.)));
+    assert_eq!(rest.size.width.max(rest.size.height), px(110.));
+    let label = cx.debug_bounds("drag-label").expect("drag-label");
+    assert_eq!(label.origin, point(rest.left(), rest.bottom() + px(6.)));
+
+    // Danach folgt es dem Zeiger ohne Verzögerung.
+    move_to(pointer + point(px(50.), px(30.)), &mut cx);
+    let moved = cx.debug_bounds("drag-picture-0").expect("drag-picture-0");
+    assert_eq!(moved, rest + point(px(50.), px(30.)));
+}
+
+#[gpui::test]
+fn several_pictures_form_a_stack_of_three(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a", "b", "c", "d", "e"], cx);
+    cx.simulate_keystrokes("cmd-a");
+    let place = cx.debug_bounds("picture-c").expect("picture-c");
+    start_drag("c", &mut cx);
+    assert_eq!(cx.debug_bounds("drag-picture-0"), Some(place));
+    wait(260, &mut cx);
+    let all: Vec<_> = ["drag-picture-0", "drag-picture-1", "drag-picture-2"]
+        .map(|picture| cx.debug_bounds(picture).expect(picture))
+        .into();
+    assert_eq!(all[2].origin, all[0].origin + point(px(14.), px(14.)));
+    assert!(!shows("drag-picture-3", &mut cx));
+    let label = cx.debug_bounds("drag-label").expect("drag-label");
+    assert_eq!(label.top(), all[2].bottom() + px(6.));
+}
+
+#[gpui::test]
+fn without_a_thumbnail_only_the_label_shows(cx: &mut TestAppContext) {
+    let dir = start(&["a"], cx);
+    let original = cx.update(|cx| AppState::model(cx).read(cx).entries()[0].original_path());
+    std::fs::write(original, "kein Bild").unwrap();
+    cx.update(AppState::show_library);
+    cx.run_until_parked();
+    let mut cx = VisualTestContext::from_window(cx.windows()[0], cx);
+    start_drag("a", &mut cx);
+    assert!(shows("drag-label", &mut cx));
+    assert!(!shows("drag-picture-0", &mut cx));
+    drop(dir);
+}
+
+#[gpui::test]
+fn dragged_tiles_are_pale_until_the_end(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a", "b"], cx);
+    let pointer = start_drag("a", &mut cx);
+    cx.run_until_parked();
+    assert!(is_pale("a", &mut cx));
+    assert!(!is_pale("b", &mut cx));
+    let_go(pointer, &mut cx);
+    assert!(!is_pale("a", &mut cx));
+
+    start_drag("a", &mut cx);
+    cx.run_until_parked();
+    move_to(point(px(-5.), px(50.)), &mut cx);
+    assert!(is_pale("a", &mut cx));
+    let_go(point(px(-5.), px(50.)), &mut cx);
+    assert!(!is_pale("a", &mut cx));
+}
+
+#[gpui::test]
+fn a_drag_coming_back_does_not_lift_off_again(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a", "b"], cx);
+    start_drag("a", &mut cx);
+    cx.run_until_parked();
+    wait(300, &mut cx);
+    move_to(point(px(-5.), px(50.)), &mut cx);
+    let position = point(px(200.), px(300.));
+    move_to(position, &mut cx);
+    let picture = cx.debug_bounds("drag-picture-0").expect("drag-picture-0");
+    assert_eq!(picture.origin, position + point(px(12.), px(12.)));
+}
+
+#[gpui::test]
+fn released_inside_the_pictures_fly_home(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a", "b"], cx);
+    let place = cx.debug_bounds("picture-a").expect("picture-a");
+    start_drag("a", &mut cx);
+    wait(AT_REST.as_millis() as u64, &mut cx);
+    let position = point(px(500.), px(400.));
+    move_to(position, &mut cx);
+    let last = cx.debug_bounds("drag-picture-0").expect("drag-picture-0");
+    let_go(position, &mut cx);
+    assert!(!shows("drag-picture-0", &mut cx));
+    assert_eq!(cx.debug_bounds("flight-0"), Some(last));
+    wait(219, &mut cx);
+    let arrived = cx.debug_bounds("flight-0").expect("flight-0");
+    assert!((arrived.center() - place.center()).magnitude() < 1.);
+    wait(1, &mut cx);
+    assert!(!shows("flight-0", &mut cx));
+    assert!(!shows("copy-check", &mut cx));
+}
+
+#[gpui::test]
+fn no_flight_home_to_a_place_out_of_sight(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = long_library(cx);
+    let pointer = start_drag("01", &mut cx);
+    cx.run_until_parked();
+    scroll(pointer, 1500., &mut cx);
+    cx.run_until_parked();
+    assert!(cell(1, &mut cx).is_none());
+    let_go(pointer, &mut cx);
+    assert!(!shows("flight-0", &mut cx));
+
+    let (number, _) = topmost(px(68.), &mut cx);
+    start_drag(&format!("{number:02}"), &mut cx);
+    cx.run_until_parked();
+    cx.update(|window, cx| cx.stop_active_drag(window));
+    let_go(pointer, &mut cx);
+    assert!(!shows("flight-0", &mut cx));
+}
+
+#[gpui::test]
+fn reduced_motion_shows_the_small_picture_at_once(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a", "b"], cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let pointer = start_drag("a", &mut cx);
+    let picture = cx.debug_bounds("drag-picture-0").expect("drag-picture-0");
+    assert_eq!(picture.origin, pointer + point(px(12.), px(12.)));
+    let_go(pointer, &mut cx);
+    assert!(!shows("flight-0", &mut cx));
+}

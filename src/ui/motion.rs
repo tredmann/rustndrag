@@ -30,6 +30,8 @@ const IN_BUTTON: f32 = 22.;
 /// Abstand des Bilds vom Zeiger und der Bilder im Stapel.
 const BESIDE_POINTER: f32 = 12.;
 const STACK_OFFSET: f32 = 7.;
+/// Abstand des Namensschilds vom untersten Bild.
+const LABEL_GAP: f32 = 6.;
 /// Anteil der Größe, mit dem ein Bild im Griff verschwindet.
 const IN_GRIP: f32 = 0.2;
 /// So viele Bilder zeigt ein Stapel höchstens.
@@ -227,6 +229,15 @@ pub(super) fn rest(picture: Size<Pixels>, index: usize) -> Bounds<Pixels> {
         origin: point(offset, offset),
         size: fit(picture, AT_POINTER),
     }
+}
+
+/// Wo das Namensschild unter den ruhenden Bildern steht, vom Zeiger aus gemessen.
+pub(super) fn label(rests: impl Iterator<Item = Bounds<Pixels>>) -> Point<Pixels> {
+    let below = rests.map(|rest| rest.bottom() + px(LABEL_GAP));
+    point(
+        px(BESIDE_POINTER),
+        below.fold(px(BESIDE_POINTER), |lowest, below| lowest.max(below)),
+    )
 }
 
 #[cfg(test)]

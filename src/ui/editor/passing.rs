@@ -9,7 +9,7 @@ use gpui_component::tooltip::Tooltip;
 use super::{EditorWindow, NOT_TYPING};
 use crate::library::{OutputError, Stamp};
 use crate::ui::app::AppState;
-use crate::ui::handout::{self, Copied, DragOut, DragSource};
+use crate::ui::handout::{self, Copied, DragLook, DragOut, DragSource};
 use crate::ui::strings;
 
 actions!(editor, [CopyImage]);
@@ -172,14 +172,17 @@ impl EditorWindow {
         running: Weak<()>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> SharedString {
+    ) -> DragLook {
         self.gripped = false;
         self.dragging = running.clone();
         // Ohne Eintrag ist die Aufnahme gelöscht, und das Fenster schließt sich gleich.
         if let Some(entry) = self.model.read(cx).entry(&self.id).cloned() {
             handout::begin_drag(self, vec![entry], running, window, cx);
         }
-        self.name.clone()
+        DragLook {
+            label: self.name.clone(),
+            pictures: Vec::new(),
+        }
     }
 
     /// Vor dem Schließen: Aus einem Fenster, das es nicht mehr gibt, beginnt kein
