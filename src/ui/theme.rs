@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Hsla, rgb};
+use gpui::{App, BoxShadow, Hsla, black, point, px, rgb};
 use gpui_component::{ActiveTheme as _, Theme};
 
 /// Farben der schwebenden Leisten. Sie hängen nicht an der Farbe der Kacheln, damit
@@ -69,6 +69,17 @@ pub(super) fn bar(cx: &App) -> BarColors {
             count: rgb(0x666666).into(),
         }
     }
+}
+
+/// Der Schatten unter allem, was über Bildern schwebt.
+pub(super) fn floating_shadow() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: black().opacity(0.4),
+        offset: point(px(0.), px(6.)),
+        blur_radius: px(20.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
 }
 
 #[cfg(test)]

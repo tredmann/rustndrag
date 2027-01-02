@@ -9,6 +9,7 @@ mod jobs;
 pub mod language;
 mod library_window;
 mod model;
+mod motion;
 mod preview;
 mod settings_window;
 pub mod strings;

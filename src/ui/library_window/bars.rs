@@ -2,8 +2,8 @@
 //! gescrollte Bilder darunter verschwinden, und unten die schwebenden Leisten.
 
 use gpui::{
-    App, BoxShadow, Context, Div, SharedString, Window, black, div, linear_color_stop,
-    linear_gradient, point, prelude::*, px,
+    App, Context, Div, SharedString, Window, div, linear_color_stop, linear_gradient, prelude::*,
+    px,
 };
 use gpui_component::button::{Button, ButtonCustomVariant, ButtonGroup, ButtonVariants as _};
 use gpui_component::input::Input;
@@ -239,13 +239,7 @@ fn bar(name: &'static str, height: f32, cx: &App) -> Div {
         .border_1()
         .border_color(colors.border)
         .bg(colors.fill)
-        .shadow(vec![BoxShadow {
-            color: black().opacity(0.4),
-            offset: point(px(0.), px(6.)),
-            blur_radius: px(20.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
+        .shadow(theme::floating_shadow())
         .text_sm()
 }
 
