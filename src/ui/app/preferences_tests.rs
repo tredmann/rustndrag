@@ -6,14 +6,15 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyWindowHandle, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
-    px,
+    AnyWindowHandle, MenuItem, Modifiers, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, point, px,
 };
 use tempfile::TempDir;
 
 use super::tests::OneDisplay;
 use super::*;
 use crate::hotkeys::{HotKey, Registrar, notation, parse_hotkey};
+use crate::ui::Updater;
 use crate::ui::language::{Language, with_language};
 
 const A: u16 = 0x00;
@@ -48,6 +49,38 @@ impl Registrar for Fake {
         self.0.borrow_mut().now.retain(|other| *other != name);
         Ok(())
     }
+}
+
+/// Steht für Sparkle. `checks` zählt die Suchen von Hand.
+#[derive(Default)]
+struct FakeUpdater {
+    checks: Cell<usize>,
+    checks_automatically: Cell<bool>,
+    installs_automatically: Cell<bool>,
+}
+
+impl Updater for FakeUpdater {
+    fn check(&self) {
+        self.checks.set(self.checks.get() + 1);
+    }
+    fn checks_automatically(&self) -> bool {
+        self.checks_automatically.get()
+    }
+    fn set_checks_automatically(&self, on: bool) {
+        self.checks_automatically.set(on);
+    }
+    fn installs_automatically(&self) -> bool {
+        self.installs_automatically.get()
+    }
+    fn set_installs_automatically(&self, on: bool) {
+        self.installs_automatically.set(on);
+    }
+}
+
+fn with_updater(cx: &mut TestAppContext) -> Rc<FakeUpdater> {
+    let updater = Rc::new(FakeUpdater::default());
+    cx.update(|cx| AppState::set_updater(updater.clone(), cx));
+    updater
 }
 
 struct Harness {
@@ -669,4 +702,47 @@ fn choices_after_a_capture_fit(cx: &mut TestAppContext) {
         window.run_until_parked();
         assert_eq!(app.saved().after_capture, chosen);
     }
+}
+
+#[test]
+fn menu_offers_updates_only_with_an_updater() {
+    let names = |has_updater| -> Vec<SharedString> {
+        let items = menus::app_menu(has_updater).items.into_iter();
+        let name = |item| match item {
+            MenuItem::Action { name, .. } => Some(name),
+            _ => None,
+        };
+        items.filter_map(name).collect()
+    };
+    let usual = [strings::menu_settings(), strings::menu_quit()];
+    assert_eq!(names(false), usual);
+    assert_eq!(names(true)[0], strings::menu_check_updates());
+    assert_eq!(names(true)[1..], usual);
+}
+
+#[gpui::test]
+fn checking_from_the_menu_asks_the_updater(cx: &mut TestAppContext) {
+    let _app = Harness::new(Settings::default(), &[], cx);
+    let mut library = open(AppState::show_library, cx);
+    library.dispatch_action(menus::CheckForUpdates);
+    library.run_until_parked();
+    let updater = with_updater(cx);
+    assert_eq!(updater.checks.get(), 0);
+    library.dispatch_action(menus::CheckForUpdates);
+    library.run_until_parked();
+    assert_eq!(updater.checks.get(), 1);
+}
+
+#[gpui::test]
+fn updater_that_fails_to_start_is_reported(cx: &mut TestAppContext) {
+    let _app = Harness::new(Settings::default(), &[], cx);
+    cx.update(|cx| AppState::updater_started(Err("kaputt".to_string()), cx));
+    cx.read(|cx| {
+        assert!(AppState::updater(cx).is_none());
+        let model = AppState::model(cx);
+        assert_eq!(
+            model.read(cx).errors(),
+            ["Die Suche nach Updates ist nicht verfügbar: kaputt"]
+        );
+    });
 }

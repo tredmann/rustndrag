@@ -46,6 +46,7 @@ plain_texts! {
     window,
     screen,
     menu_capture,
+    menu_check_updates,
     menu_quit,
     menu_settings,
     search,
@@ -336,6 +337,10 @@ pub fn settings_problem(problem: &SettingsProblem) -> String {
 
 pub fn settings_not_saved(err: &io::Error) -> String {
     text!("settings_not_saved", cause = io_error(err))
+}
+
+pub fn updater_failed(cause: &str) -> String {
+    text!("updater_failed", cause = cause)
 }
 
 pub fn quit_timeout(pending: &[Job]) -> String {

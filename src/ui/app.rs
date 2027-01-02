@@ -23,6 +23,7 @@ use super::model::LibraryModel;
 use super::preview::{Preview, Viewer};
 use super::strings;
 use super::title_row;
+use super::updates::Updater;
 use crate::capture::{CaptureBackend, CaptureError, CaptureFlow, Captured, Frozen, Selection};
 use crate::hotkeys::{HotkeyError, Hotkeys, SystemRegistrar};
 use crate::library::{CaptureMode, Store, StoreError};
@@ -40,6 +41,7 @@ mod preferences_tests;
 mod quit;
 #[cfg(test)]
 mod tests;
+mod updates;
 
 use editors::Editor;
 use quit::Quitting;
@@ -153,6 +155,8 @@ pub struct AppState {
     /// Ob die linke Maustaste gerade gedrückt ist.
     mouse_pressed: fn() -> bool,
     view: WeakEntity<LibraryWindow>,
+    /// Nur in Releases, siehe `start_updater`.
+    updater: Option<Rc<dyn Updater>>,
     /// Fehlt in Tests, dann gibt es keine Vorschau.
     preview: Option<Rc<Preview>>,
     /// Ob die Kopien fehlender Einträge schon aufgeräumt sind.
@@ -208,6 +212,7 @@ pub fn launch(paths: Paths, backend: Arc<dyn CaptureBackend>, cx: &mut App) {
             AppState::show_library(cx);
             AppState::load_library(cx);
             AppState::clean_drag_files(cx);
+            AppState::start_updater(cx);
         });
     })
     .detach();
@@ -256,6 +261,7 @@ impl AppState {
             key_press: platform::current_key_press,
             mouse_pressed: platform::is_left_mouse_pressed,
             view: WeakEntity::new_invalid(),
+            updater: None,
             preview: None,
             swept: false,
             keeps_settings: true,

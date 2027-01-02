@@ -2,6 +2,7 @@ region: "Region"
 window: "Window"
 screen: "Screen"
 menu_capture: "Capture"
+menu_check_updates: "Check for Updates…"
 menu_quit: "Quit Rustndrag"
 menu_settings: "Settings…"
 
@@ -158,6 +159,7 @@ settings_problem:
   reset: "The settings were damaged and have been reset. The old file is at %{path}."
   unreadable: "The settings couldn’t be read: %{cause}. Until you quit, the defaults and your changes apply, and nothing is saved. The file %{path} stays as it is."
   not_backed_up: "The settings are damaged and couldn’t be backed up: %{cause}. Until you quit, the defaults and your changes apply, and nothing is saved. The file %{path} stays as it is."
+updater_failed: "Checking for updates is not available: %{cause}"
 settings_not_saved: "The settings couldn’t be saved: %{cause}"
 quit_timeout: "Rustndrag is still open because this is still running after 10 seconds: %{jobs}. Quitting again cancels it."
 quit_unsaved:

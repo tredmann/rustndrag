@@ -2,6 +2,7 @@ region: "Bereich"
 window: "Fenster"
 screen: "Bildschirm"
 menu_capture: "Aufnahme"
+menu_check_updates: "Nach Updates suchen…"
 menu_quit: "Rustndrag beenden"
 menu_settings: "Einstellungen…"
 
@@ -158,6 +159,7 @@ settings_problem:
   reset: "Die Einstellungen waren defekt und wurden zurückgesetzt. Die alte Datei liegt unter %{path}."
   unreadable: "Die Einstellungen konnten nicht gelesen werden: %{cause}. Bis zum Beenden gelten die Vorgaben und deine Änderungen, gespeichert wird nichts. Die Datei %{path} bleibt, wie sie ist."
   not_backed_up: "Die Einstellungen sind defekt und konnten nicht gesichert werden: %{cause}. Bis zum Beenden gelten die Vorgaben und deine Änderungen, gespeichert wird nichts. Die Datei %{path} bleibt, wie sie ist."
+updater_failed: "Die Suche nach Updates ist nicht verfügbar: %{cause}"
 settings_not_saved: "Die Einstellungen konnten nicht gespeichert werden: %{cause}"
 quit_timeout: "Rustndrag ist noch offen, nach 10 Sekunden läuft noch: %{jobs}. Noch einmal beenden bricht das ab."
 quit_unsaved:

@@ -2,6 +2,7 @@
 
 pub mod draw;
 pub mod quick_look;
+pub mod sparkle;
 
 use std::ffi::c_void;
 

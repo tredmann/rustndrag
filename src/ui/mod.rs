@@ -14,6 +14,7 @@ mod settings_window;
 pub mod strings;
 mod thumb_cache;
 mod title_row;
+mod updates;
 
 pub use app::{AppState, Paths, launch};
 pub use editor::EditorWindow;
@@ -21,3 +22,4 @@ pub use jobs::{Job, Jobs};
 pub use library_window::LibraryWindow;
 pub use model::{Direction, LibraryEvent, LibraryModel};
 pub use preview::Viewer;
+pub use updates::Updater;
