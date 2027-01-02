@@ -9,7 +9,7 @@ use gpui_component::tooltip::Tooltip;
 use super::{EditorWindow, NOT_TYPING};
 use crate::library::{OutputError, Stamp};
 use crate::ui::app::AppState;
-use crate::ui::handout::{self, DragOut, DragSource};
+use crate::ui::handout::{self, Copied, DragOut, DragSource};
 use crate::ui::strings;
 
 actions!(editor, [CopyImage]);
@@ -40,6 +40,8 @@ impl DragSource for EditorWindow {
     fn drag_out(&mut self) -> &mut DragOut {
         &mut self.drag_out
     }
+
+    fn copied(&mut self, _: Copied, _: &mut Context<Self>) {}
 
     fn show_message(&mut self, message: SharedString, cx: &mut Context<Self>) {
         if self.closed {

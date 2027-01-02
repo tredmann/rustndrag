@@ -9,14 +9,14 @@ use gpui_component::button::{Button, ButtonCustomVariant, ButtonGroup, ButtonVar
 use gpui_component::input::Input;
 use gpui_component::slider::Slider;
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{ActiveTheme as _, Icon, Sizable as _};
+use gpui_component::{ActiveTheme as _, Sizable as _};
 
 use super::{LibraryWindow, text_menu};
 use crate::library::CaptureMode;
 use crate::ui::app::AppState;
 use crate::ui::model::LibraryModel;
 use crate::ui::title_row::{self, control, title_row};
-use crate::ui::{icons, strings, theme};
+use crate::ui::{flights, icons, strings, theme};
 
 /// Der Verlauf endet, wo ungescrollt die ersten Bilder beginnen.
 const FADE_HEIGHT: f32 = 68.;
@@ -114,13 +114,15 @@ impl LibraryWindow {
 
     fn render_left_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let narrow = window.viewport_size().width < px(NARROW);
+        let flights = self.grid.read(cx).flights().read(cx);
         let copy = icon_button(
             "copy-icon",
-            icons::copy(),
+            flights::copy_sign(flights.mark(), cx),
             strings::copy(),
             strings::tool(&strings::copy(), "⌘C"),
             cx,
         )
+        .child(flights::record(flights.target()))
         .on_click(cx.listener(|this, _, window, cx| this.copy_selected(window, cx)));
         let small = |text: SharedString| bar("hits-bar", SMALL_HEIGHT, cx).child(text);
         let selection = || bar("selection-bar", SELECTION_HEIGHT, cx).pr(px(8.));
@@ -131,7 +133,7 @@ impl LibraryWindow {
             LeftBar::One { total } => {
                 let edit = icon_button(
                     "edit-icon",
-                    icons::edit(),
+                    icons::edit().size_4(),
                     strings::edit(),
                     strings::edit(),
                     cx,
@@ -251,7 +253,7 @@ fn divider(cx: &App) -> Div {
 /// Runder Knopf, der nur aus einem Symbol besteht.
 fn icon_button(
     id: &'static str,
-    icon: Icon,
+    icon: impl IntoElement,
     name: SharedString,
     tooltip: impl Into<SharedString>,
     cx: &App,
@@ -264,7 +266,8 @@ fn icon_button(
     Button::new(id)
         .debug_selector(move || id.to_string())
         .custom(colors)
-        .icon(icon)
+        .child(icon)
+        .p_0()
         .size(px(ICON_BUTTON))
         .rounded(px(ICON_BUTTON / 2.))
         .accessibility_label(name)

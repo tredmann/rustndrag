@@ -57,7 +57,7 @@ pub struct LibraryWindow {
     name_target: Option<NameTarget>,
     zoom: Entity<SliderState>,
     asking_permission: bool,
-    _subscriptions: [Subscription; 7],
+    _subscriptions: [Subscription; 8],
 }
 
 impl LibraryWindow {
@@ -82,10 +82,12 @@ impl LibraryWindow {
                 .step(1.)
                 .default_value(thumb_size)
         });
+        let flights = grid.read(cx).flights().clone();
         let _subscriptions = [
             cx.observe_in(&model, window, |this, _, window, cx| {
                 this.model_changed(window, cx)
             }),
+            cx.observe(&flights, |_, _, cx| cx.notify()),
             cx.subscribe_in(&model, window, Self::on_library_event),
             cx.subscribe_in(&search, window, Self::on_search_event),
             cx.subscribe_in(&name, window, Self::on_name_event),
@@ -486,6 +488,8 @@ pub(super) fn text_menu(menu: NativeMenu, _: &mut Window, _: &mut App) -> Native
 
 impl Render for LibraryWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let flights = self.grid.read(cx).flights().clone();
+        flights.read(cx).target().set(None);
         let notice = self.notice(cx);
         let fade = notice.is_none().then(|| bars::fade(cx));
         div()
@@ -511,5 +515,6 @@ impl Render for LibraryWindow {
             .children(fade)
             .child(self.top_row(window, cx))
             .child(self.bottom_bars(window, cx).tab_group().tab_index(1))
+            .child(flights)
     }
 }

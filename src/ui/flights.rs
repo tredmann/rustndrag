@@ -49,6 +49,18 @@ pub(super) struct Mark {
     /// Jedes Häkchen hat eine neue, damit es sich neu zeichnet.
     pub number: u64,
     pub id: String,
+    started: Instant,
+}
+
+impl Mark {
+    /// Bei reduzierter Bewegung blendet das Häkchen ein und aus.
+    pub fn opacity(&self, cx: &App) -> f32 {
+        if cx.reduce_motion() {
+            motion::check_opacity(cx.background_executor().now() - self.started)
+        } else {
+            1.
+        }
+    }
 }
 
 struct Sheet {
@@ -166,6 +178,7 @@ impl Flights {
         self.mark = Some(Mark {
             number: self.marks,
             id,
+            started: cx.background_executor().now(),
         });
         let timer = cx.background_executor().timer(motion::CHECK);
         self.end = cx.spawn(async move |this, cx| {
@@ -233,7 +246,7 @@ pub(super) fn sheet(image: Arc<RenderImage>, pose: Pose) -> Div {
 
 /// Das Kopiersymbol oder, mit `mark`, das Häkchen. Es wird von links aufgedeckt, als
 /// zöge es jemand.
-pub(super) fn copy_sign(mark: Option<&Mark>) -> AnyElement {
+pub(super) fn copy_sign(mark: Option<&Mark>, cx: &App) -> AnyElement {
     let Some(mark) = mark else {
         return icons::copy().size(px(SIGN)).into_any_element();
     };
@@ -241,6 +254,7 @@ pub(super) fn copy_sign(mark: Option<&Mark>) -> AnyElement {
     div()
         .debug_selector(|| "copy-check".to_string())
         .size(px(SIGN))
+        .opacity(mark.opacity(cx))
         .child(
             div()
                 .h_full()
@@ -256,7 +270,7 @@ pub(super) fn copy_sign(mark: Option<&Mark>) -> AnyElement {
 impl Render for Flights {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let elapsed = cx.background_executor().now() - self.started;
-        if !self.sheets.is_empty() {
+        if !self.sheets.is_empty() || (self.mark.is_some() && cx.reduce_motion()) {
             window.request_animation_frame();
         }
         let watch = self.arriving.is_some().then(|| self.watch_target(cx));

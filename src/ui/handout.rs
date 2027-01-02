@@ -54,12 +54,23 @@ pub(super) fn copy<S: DragSource>(source: WeakEntity<S>, id: &str, cx: &mut App)
             .await;
         let item = copied.and_then(|(output, item)| {
             cx.update(|cx| output_ready(&source, &entry, applied, &output, cx));
-            Ok(item?)
+            Ok((item?, output.path))
         });
         cx.update(|cx| match item {
             // Ein späteres Kopieren war schneller, weil es nicht warten musste.
             Ok(_) if !model.read(cx).is_newest_copy(number) => {}
-            Ok(item) => cx.write_to_clipboard(item),
+            Ok((item, path)) => {
+                cx.write_to_clipboard(item);
+                let copied = Copied {
+                    entry,
+                    path,
+                    number,
+                };
+                // Ohne Ansicht gibt es auch nichts zu zeigen.
+                source
+                    .update(cx, |source, cx| source.copied(copied, cx))
+                    .ok();
+            }
             Err(err) => {
                 job.fail();
                 show_message(&source, strings::copy_failed(&err).into(), cx);
@@ -68,6 +79,15 @@ pub(super) fn copy<S: DragSource>(source: WeakEntity<S>, id: &str, cx: &mut App)
         drop(job);
     })
     .detach();
+}
+
+/// Eine gelungene Kopie.
+pub(super) struct Copied {
+    pub entry: Entry,
+    /// Die kopierte Datei.
+    pub path: PathBuf,
+    /// Für `LibraryModel::is_newest_copy`.
+    pub number: u64,
 }
 
 /// Übergibt das Bild dem Modell. Einen entfallenen Zuschnitt meldet es selbst, zu
@@ -235,6 +255,8 @@ pub(super) struct DragOut {
 /// Eine Ansicht, aus der sich Bilder ziehen lassen.
 pub(super) trait DragSource: Sized + 'static {
     fn drag_out(&mut self) -> &mut DragOut;
+    /// Das Bild liegt jetzt in der Zwischenablage.
+    fn copied(&mut self, copied: Copied, cx: &mut Context<Self>);
     /// Zeigt eine Meldung dort, wo gezogen wurde.
     fn show_message(&mut self, message: SharedString, cx: &mut Context<Self>);
     /// Ob das Fenster zugeht oder schon zu ist, auch wenn es die Ansicht noch gibt.

@@ -20,7 +20,7 @@ impl Render for Stage {
         self.renders.set(self.renders.get() + 1);
         let flights = self.flights.read(cx);
         flights.target().set(None);
-        let sign = copy_sign(flights.mark());
+        let sign = copy_sign(flights.mark(), cx);
         let target = self.shows_target.then(|| {
             div()
                 .absolute()

@@ -938,3 +938,123 @@ fn tab_goes_from_the_grid_through_the_bars(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("right");
     assert_eq!(selected(&mut cx), ["Karte"]);
 }
+
+/// Lässt die Uhr der Animationen weiterlaufen und zeichnet neu.
+fn wait(ms: u64, cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
+fn shows(selector: &'static str, cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds(selector).is_some()
+}
+
+#[gpui::test]
+fn a_copied_picture_flies_into_the_icon(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library_with_a_wide_first_picture(cx);
+    cx.simulate_keystrokes("right");
+    for by_icon in [false, true] {
+        // Die erste Kopie bemerkt das ausgetauschte Original, das Bild ist dann ein anderes.
+        let picture = cx.debug_bounds("picture-b").expect("picture-b");
+        let tile = cx.debug_bounds("cell-b").expect("cell-b");
+        assert!(tile.contains(&picture.center()));
+        if by_icon {
+            click("copy-icon", &mut cx);
+        } else {
+            cx.simulate_keystrokes("cmd-c");
+        }
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("flight-0"), Some(picture), "{by_icon}");
+        let icon = cx.debug_bounds("copy-icon").expect("copy-icon");
+        wait(480, &mut cx);
+        let flying = cx.debug_bounds("flight-0").expect("flight-0");
+        assert!(icon.contains(&flying.center()), "{by_icon}");
+        assert!(!shows("copy-check", &mut cx));
+        wait(40, &mut cx);
+        assert!(!shows("flight-0", &mut cx));
+        assert!(shows("copy-check", &mut cx));
+        assert!(!shows("tile-check", &mut cx));
+        assert_eq!(cx.debug_bounds("copy-icon"), Some(icon));
+        wait(1240, &mut cx);
+        assert!(!shows("copy-check", &mut cx));
+    }
+}
+
+#[gpui::test]
+fn with_several_selected_the_copied_one_flies(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library_with_a_wide_first_picture(cx);
+    let first = cx.debug_bounds("picture-b").expect("picture-b");
+    cx.simulate_keystrokes("cmd-a cmd-c");
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("flight-0"), Some(first));
+    assert!(!shows("flight-1", &mut cx));
+}
+
+#[gpui::test]
+fn a_failed_copy_shows_no_flight(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a"], cx);
+    let original = with_model(&mut cx, |model, _| model.entries()[0].original_path());
+    std::fs::remove_file(original).unwrap();
+    cx.simulate_keystrokes("right cmd-c");
+    cx.run_until_parked();
+    assert!(!shows("flight-0", &mut cx));
+    assert!(!shows("copy-check", &mut cx));
+}
+
+#[gpui::test]
+fn a_picture_out_of_sight_only_gets_the_check(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = long_library(cx);
+    cx.simulate_keystrokes("right");
+    scroll(point(px(400.), px(300.)), 1500., &mut cx);
+    cx.run_until_parked();
+    assert!(cell(1, &mut cx).is_none());
+    cx.simulate_keystrokes("cmd-c");
+    cx.run_until_parked();
+    assert!(!shows("flight-0", &mut cx));
+    assert!(shows("copy-check", &mut cx));
+}
+
+#[gpui::test]
+fn losing_the_selection_ends_the_flight(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a"], cx);
+    cx.simulate_keystrokes("right cmd-c");
+    cx.run_until_parked();
+    wait(200, &mut cx);
+    deselect(&mut cx);
+    cx.run_until_parked();
+    assert!(!shows("copy-icon", &mut cx));
+    assert!(shows("flight-0", &mut cx));
+    wait(120, &mut cx);
+    assert!(!shows("flight-0", &mut cx));
+}
+
+#[gpui::test]
+fn reduced_motion_marks_the_picture(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a", "b"], cx);
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    cx.simulate_keystrokes("right cmd-c");
+    cx.run_until_parked();
+    assert!(!shows("flight-0", &mut cx));
+    assert!(shows("copy-check", &mut cx));
+    let check = cx.debug_bounds("tile-check").expect("tile-check");
+    let copied = selected(&mut cx).remove(0);
+    let picture = cx.debug_bounds(format!("cell-{copied}").leak()).unwrap();
+    assert!(picture.contains(&check.center()));
+    wait(1240, &mut cx);
+    assert!(!shows("tile-check", &mut cx));
+}
+
+#[gpui::test]
+fn flights_do_not_take_clicks(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a", "b"], cx);
+    cx.simulate_keystrokes("right right cmd-c");
+    cx.run_until_parked();
+    let under = selected(&mut cx);
+    let at = cx.debug_bounds("flight-0").expect("flight-0").center();
+    deselect(&mut cx);
+    assert!(shows("flight-0", &mut cx));
+    cx.simulate_click(at, Modifiers::none());
+    assert_eq!(selected(&mut cx), under);
+}

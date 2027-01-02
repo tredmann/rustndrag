@@ -1,24 +1,29 @@
 //! Das Raster der Vorschaubilder: Zeilen, Auswahl mit Maus und Tasten. Kopieren und
 //! Herausziehen teilt es sich mit dem Editor.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Weak;
 use std::slice;
+use std::sync::Arc;
 
 use futures::StreamExt as _;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, DispatchPhase, Div, Entity, FocusHandle,
     Focusable, KeyBinding, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Size, Subscription,
-    UniformListScrollHandle, WeakEntity, Window, actions, canvas, div, img, prelude::*, px,
-    uniform_list, white,
+    MouseUpEvent, ObjectFit, Pixels, Point, RenderImage, ScrollStrategy, SharedString, Size,
+    Subscription, UniformListScrollHandle, WeakEntity, Window, actions, canvas, div, img,
+    prelude::*, px, uniform_list, white,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::scroll::{ScrollableElement as _, ScrollbarHandle};
 use gpui_component::tooltip::Tooltip;
 
 use super::app::AppState;
-use super::handout::{self, DragOut, DragSource};
+use super::flights::{self, CopyFrom, Flights, Place};
+use super::handout::{self, Copied, DragOut, DragSource};
+use super::icons;
 use super::model::{Direction, LibraryEvent, LibraryModel};
 use super::preview::Target;
 use super::strings;
@@ -143,6 +148,9 @@ pub struct Grid {
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     drag_out: DragOut,
+    flights: Entity<Flights>,
+    /// Wo die zuletzt gezeichneten Bilder liegen, auch die unter den Leisten.
+    places: RefCell<HashMap<String, Place>>,
     press: Option<Press>,
     /// Was die Vorschau zeigt, wenn sie offen ist.
     target: Option<Target>,
@@ -158,6 +166,15 @@ impl Focusable for Grid {
 impl DragSource for Grid {
     fn drag_out(&mut self) -> &mut DragOut {
         &mut self.drag_out
+    }
+
+    fn copied(&mut self, copied: Copied, cx: &mut Context<Self>) {
+        let id = &copied.entry.id;
+        let start = self
+            .shown_picture(id)
+            .and_then(|place| Some((self.thumbnail(id, cx)?, CopyFrom::Tile(place))));
+        self.flights
+            .update(cx, |flights, cx| flights.copied(id, start, cx));
     }
 
     fn show_message(&mut self, message: SharedString, cx: &mut Context<Self>) {
@@ -202,6 +219,8 @@ impl Grid {
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle().tab_stop(true),
             drag_out: DragOut::default(),
+            flights: cx.new(Flights::new),
+            places: RefCell::default(),
             press: None,
             target,
             _subscriptions,
@@ -271,6 +290,31 @@ impl Grid {
         if self.top_inset != inset {
             self.top_inset = inset;
             cx.notify();
+        }
+    }
+
+    pub(super) fn flights(&self) -> &Entity<Flights> {
+        &self.flights
+    }
+
+    fn thumbnail(&self, id: &str, cx: &App) -> Option<Arc<RenderImage>> {
+        match self.thumbs.read(cx).slot(id)? {
+            Slot::Ready { image, .. } => Some(image.clone()),
+            Slot::Loading | Slot::Failed { .. } => None,
+        }
+    }
+
+    /// Wo das Bild dieser Aufnahme liegt, wenn wenigstens ein Teil davon zu sehen ist.
+    fn shown_picture(&self, id: &str) -> Option<Bounds<Pixels>> {
+        let place = self.places.borrow().get(id)?.get()?;
+        let visible = self.below_inset().viewport_bounds();
+        visible.intersects(&place).then_some(place)
+    }
+
+    fn below_inset(&self) -> BelowInset {
+        BelowInset {
+            list: self.scroll.clone(),
+            top_inset: px(self.top_inset),
         }
     }
 
@@ -576,9 +620,12 @@ impl Grid {
                     .p(px(FRAME - BORDER))
                     .rounded(px(6.))
                     .border(px(BORDER))
+                    .relative()
                     .border_color(border)
                     .bg(background)
-                    .child(picture),
+                    .child(picture)
+                    .children(self.mark_place(entry, cx))
+                    .children(self.reduced_check(&entry.id, cx)),
             )
             .child(
                 div()
@@ -598,6 +645,65 @@ impl Grid {
                     .child(strings::file_size(entry.file_size)),
             )
             .into_any_element()
+    }
+}
+
+/// Häkchen auf dem kopierten Bild, wenn kein Abzug fliegt.
+const BADGE: f32 = 26.;
+
+impl Grid {
+    /// Merkt sich, wo das Bild in seinem Rahmen liegt. Zu sehen ist davon nichts.
+    fn mark_place(&self, entry: &Entry, cx: &App) -> Option<Div> {
+        let image = self.thumbnail(&entry.id, cx)?;
+        let inner = Bounds {
+            origin: Point::new(px(FRAME - BORDER), px(FRAME - BORDER)),
+            size: Size::new(
+                px(self.thumb_size - 2. * FRAME),
+                px(self.thumb_size * ASPECT - 2. * FRAME),
+            ),
+        };
+        let bounds = ObjectFit::Contain.get_bounds(inner, image.size(0));
+        let place = Place::default();
+        self.places
+            .borrow_mut()
+            .insert(entry.id.clone(), place.clone());
+        let name = entry.meta.name.clone();
+        Some(
+            div()
+                .debug_selector(move || format!("picture-{name}"))
+                .absolute()
+                .left(bounds.origin.x)
+                .top(bounds.origin.y)
+                .w(bounds.size.width)
+                .h(bounds.size.height)
+                .child(flights::record(&place)),
+        )
+    }
+
+    fn reduced_check(&self, id: &str, cx: &App) -> Option<Div> {
+        let mark = self.flights.read(cx).mark()?;
+        if mark.id != id || !cx.reduce_motion() {
+            return None;
+        }
+        let colors = theme::bar(cx);
+        Some(
+            div()
+                .debug_selector(|| "tile-check".to_string())
+                .absolute()
+                .right(px(FRAME))
+                .bottom(px(FRAME))
+                .size(px(BADGE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.fill)
+                .shadow(theme::floating_shadow())
+                .opacity(mark.opacity(cx))
+                .child(icons::check().size_4()),
+        )
     }
 }
 
@@ -633,6 +739,7 @@ fn watch_mouse(grid: WeakEntity<Grid>) -> impl IntoElement {
 impl Render for Grid {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_layout(window);
+        self.places.borrow_mut().clear();
         let rows = self
             .model
             .read(cx)
@@ -681,10 +788,7 @@ impl Render for Grid {
                     .bottom_0()
                     .left_0()
                     .right_0()
-                    .vertical_scrollbar(&BelowInset {
-                        list: self.scroll.clone(),
-                        top_inset: px(self.top_inset),
-                    }),
+                    .vertical_scrollbar(&self.below_inset()),
             )
     }
 }

@@ -10,6 +10,9 @@ const COPY: Duration = Duration::from_millis(520);
 const COPY_OPEN: Duration = Duration::from_millis(560);
 const LIFT: Duration = Duration::from_millis(260);
 const HOME: Duration = Duration::from_millis(220);
+/// Ein- und Ausblenden des Häkchens bei reduzierter Bewegung.
+const CHECK_IN: f32 = 0.12;
+const CHECK_OUT: f32 = 0.22;
 const FADE: Duration = Duration::from_millis(120);
 /// So lange steht das Häkchen, das Zeichnen am Anfang eingeschlossen.
 pub(super) const CHECK: Duration = Duration::from_millis(1240);
@@ -187,6 +190,12 @@ impl Track {
     }
 }
 
+/// Deckkraft des Häkchens bei reduzierter Bewegung.
+pub(super) fn check_opacity(elapsed: Duration) -> f32 {
+    let (now, end) = (elapsed.as_secs_f32(), CHECK.as_secs_f32());
+    (now / CHECK_IN).min((end - now) / CHECK_OUT).clamp(0., 1.)
+}
+
 fn between(from: Bounds<Pixels>, to: Bounds<Pixels>, t: f32) -> Bounds<Pixels> {
     let mix = |from: Pixels, to: Pixels| from + (to - from) * t;
     Bounds {
@@ -358,6 +367,16 @@ mod tests {
             );
             assert_eq!((end.bounds, end.opacity), (later.bounds, later.opacity));
         }
+    }
+
+    #[test]
+    fn the_check_fades_in_and_out() {
+        for (at, expected) in [(0, 0.), (60, 0.5), (120, 1.), (1020, 1.), (1130, 0.5)] {
+            let opacity = check_opacity(ms(at));
+            assert!((opacity - expected).abs() < 0.01, "{at}: {opacity}");
+        }
+        assert_eq!(check_opacity(CHECK), 0.);
+        assert_eq!(check_opacity(CHECK * 2), 0.);
     }
 
     #[test]
