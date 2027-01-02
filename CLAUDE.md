@@ -30,7 +30,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 - Decisions made during implementation are added to the spec before the work is finished.
 - If a spec replaces an earlier decision, the old passage gets a pointer to the new spec. Old specs are never deleted.
 
-## Status (2027-01-01)
+## Status (2027-01-02, latest release 1.1.0)
 
 | Part | State | Spec |
 |---|---|---|
@@ -42,7 +42,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 | Integrated title bar and floating bars in the library | done | `2027-01-01-integrierte-titelleiste-design.md` |
 | Distribution with the user's own Developer ID and notarisation, releases on GitHub | done, follow “Checklist for a new version” in `DEVELOPMENT.md` | main design |
 | Automatic updates with Sparkle from the GitHub releases, from 1.1.0 | done, first real update still to come | `2027-01-02-automatische-updates-design.md` |
-| Smaller releases with the Cargo profile `dist` | done, from the version after 1.1.0 | `2027-01-02-kleinere-app-design.md` |
+| Smaller releases with the Cargo profile `dist` | done, not released yet, comes with the version after 1.1.0 | `2027-01-02-kleinere-app-design.md` |
 | Stage 2b: oval, highlighter, blur, emoji tool, PNG/JPEG export | on hold, the user is happy with the current features | none yet |
 | Stage 3: folders, own trash, list view, batch rename, timer, last selection, scaling, sharing, printing, menu bar icon, floating window, login item | not started | main design |
 
@@ -61,8 +61,9 @@ cargo test --lib editor       # one area
 cargo +stable fmt
 cargo clippy --all-targets    # three known hints: capture/macos.rs (2), geometry.rs (1); add none
 scripts/bundle.sh             # builds, signs and verifies dist/Rustndrag.app
-scripts/licenses.sh           # after every change to Cargo.lock: renews THIRD-PARTY-LICENSES
-scripts/release.sh            # Developer ID, notarisation, zip, appcast; uploads to Apple, ask first
+scripts/licenses.sh           # after every change to Cargo.lock or Sparkle's version: renews THIRD-PARTY-LICENSES
+scripts/release.sh            # Developer ID, notarisation, zip, appcast; profile `dist`, takes minutes; uploads to Apple, ask first
+scripts/check-appcast.sh      # checks appcast and zip the way an installed app would
 scripts/update-trial.sh <dir> # two local trial versions to test updates; opens nothing, uploads nothing
 ```
 
@@ -98,7 +99,7 @@ Library, settings and cache then all live in that folder. Start the app with `op
 | `src/ui/strings.rs` | the only access to these texts; which message belongs to which error |
 | `src/ui/language.rs` | supported languages, plural rules, the language in use |
 
-On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.json` and, once edited, `edits.json` and `edited.png`. Settings are in `~/Library/Application Support/Rustndrag/`, the cache in `~/Library/Caches/app.rustndrag.Rustndrag/`.
+On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.json` and, once edited, `edits.json` and `edited.png`. Settings are in `~/Library/Application Support/Rustndrag/`, Sparkle's in `~/Library/Preferences/app.rustndrag.Rustndrag.plist`, the cache in `~/Library/Caches/app.rustndrag.Rustndrag/`.
 
 ## Rules that must hold
 
@@ -147,7 +148,7 @@ On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.jso
 
 - Not checked in the real app: settings and editor in English, the per-app language in System Settings, the translated permission prompt, several displays, time until the overlay appears, revoked permission, restoring an entry from the Trash.
 - Updates: a real update between two releases, whether the screen recording permission survives it, and an update while an edit cannot be saved. No capture starts during a manual search or while a modal Sparkle alert is open, and such an alert ends a running selection; not seen in the real app.
-- No log file; technical causes only go to stderr.
+- No log file; technical causes only go to stderr. Crash reports of releases built with `dist` show addresses instead of function names.
 - Two running instances on the same library are not protected against each other.
 - Changing the display arrangement during a selection is not noticed.
 - An open editor does not reload the original if another app changes it. A hand-edited `edits.json` is only noticed at the next save.
