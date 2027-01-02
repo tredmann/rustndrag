@@ -1,14 +1,15 @@
 //! Die Leiste des Editors: Werkzeuge in der oberen Zeile und darunter die Eigenschaften.
 
 use gpui::{App, Context, Div, SharedString, Window, div, prelude::*, px, rgb};
-use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
-use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{ActiveTheme as _, Disableable as _, Sizable as _};
 
 use super::EditorWindow;
 use super::tools::Tool;
 use crate::edit::{Color, LINES, Shape, TEXT_SIZES};
 use crate::platform::draw;
 use crate::ui::app::AppState;
+use crate::ui::choice::one_of;
 use crate::ui::flights;
 use crate::ui::strings;
 use crate::ui::title_row::{self, control, title_row, with_title};
@@ -36,16 +37,15 @@ impl EditorWindow {
             };
             let hint = strings::tool(&name, &tool.key().to_uppercase());
             let label = symbol.map_or_else(|| name.clone(), SharedString::from);
-            choice(id, label, self.tool == tool)
+            let button = labelled(id, label)
                 .accessibility_label(name)
                 .tooltip(hint)
                 .disabled(!self.can_use(tool))
-                .on_click(cx.listener(move |this, _, _, cx| this.use_tool(tool, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.use_tool(tool, cx)));
+            (button, self.tool == tool)
         });
         let row = title_row(title_row::HEIGHT, window)
-            .child(
-                control("tools-control").child(ButtonGroup::new("tools").outline().children(tools)),
-            )
+            .child(control("tools-control").child(one_of("tools", tools)))
             .child(
                 div()
                     .flex()
@@ -185,37 +185,30 @@ impl EditorWindow {
         };
         let (name, group) = if let Some(line) = line {
             let lines = LINES.map(|points| {
-                choice(format!("line-{points}"), points.to_string(), points == line)
+                let button = labelled(format!("line-{points}"), points.to_string())
                     .tooltip(strings::line_hint(points))
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_line(points, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_line(points, cx)));
+                (button, points == line)
             });
-            (strings::line(), ButtonGroup::new("line").children(lines))
+            (strings::line(), one_of("line", lines))
         } else {
             let sizes = TEXT_SIZES.map(|points| {
-                choice(format!("size-{points}"), points.to_string(), points == size)
+                let button = labelled(format!("size-{points}"), points.to_string())
                     .tooltip(strings::text_size_hint(points))
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_text_size(points, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_text_size(points, cx)));
+                (button, points == size)
             });
-            (
-                strings::text_size(),
-                ButtonGroup::new("size").children(sizes),
-            )
+            (strings::text_size(), one_of("size", sizes))
         };
-        [
-            name.into_any_element(),
-            group.outline().small().into_any_element(),
-        ]
+        [name.into_any_element(), group.small().into_any_element()]
     }
 }
 
-/// Ein Knopf einer Gruppe, in der genau einer gilt.
-fn choice(id: impl Into<SharedString>, label: impl Into<SharedString>, chosen: bool) -> Button {
+/// Ein Knopf für `one_of`, im Test unter seiner ID zu finden.
+fn labelled(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
     let id = id.into();
     let selector = id.to_string();
-    // `selected` allein hebt sich im dunklen Modus kaum ab.
     Button::new(id)
         .debug_selector(move || selector)
         .label(label)
-        .selected(chosen)
-        .when(chosen, |button| button.primary())
 }

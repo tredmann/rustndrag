@@ -278,7 +278,7 @@ Quiet and outlined.
 
 - **Shape:** 32 high with 10 padding, small ones 24 high with 8 padding, corners of 6.
 - **Default:** outline. Related choices are joined into one group, such as Region, Window, Screen.
-- **Chosen:** in a group where exactly one applies, the chosen button is both selected and primary. Selected alone is hardly visible in dark mode.
+- **Chosen:** in a group where exactly one applies, the chosen button is both selected and primary. Selected alone is hardly visible in dark mode. Its edge runs all the way round: on the left it covers the grey divider, and nothing moves (`src/ui/choice.rs`).
 - **Disabled:** half opacity, in place. Buttons do not disappear.
 - **Focus:** a grey ring, only after keyboard input.
 - **Ghost:** for small side actions such as hiding a message or clearing a shortcut.

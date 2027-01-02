@@ -7,12 +7,13 @@ use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, SharedString, Subscription, Window, div,
     prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, Theme};
 
 use super::app::AppState;
+use super::choice::one_of;
 use super::library_window::{error_strip, text_menu};
 use super::model::LibraryModel;
 use super::strings;
@@ -204,15 +205,13 @@ impl SettingsWindow {
             row(label, hint, marked(id, switch), cx)
         };
         let after = |id: &'static str, label: SharedString, value: AfterCapture| {
-            choice(
-                Button::new(id)
-                    .debug_selector(move || id.to_string())
-                    .label(label),
-                settings.after_capture == value,
-            )
-            .on_click(move |_, _, cx| {
-                AppState::change_settings(Duration::ZERO, |s| s.after_capture = value, cx)
-            })
+            let button = Button::new(id)
+                .debug_selector(move || id.to_string())
+                .label(label)
+                .on_click(move |_, _, cx| {
+                    AppState::change_settings(Duration::ZERO, |s| s.after_capture = value, cx)
+                });
+            (button, settings.after_capture == value)
         };
         section(strings::settings_capture(), cx)
             .child(toggle(
@@ -261,25 +260,28 @@ impl SettingsWindow {
                     .gap_y_1()
                     .child(strings::after_capture())
                     .child(
-                        ButtonGroup::new("after-capture")
-                            .outline()
-                            .small()
-                            .disabled(quitting)
-                            .child(after(
-                                "after-show",
-                                strings::after_capture_show(),
-                                AfterCapture::ShowLibrary,
-                            ))
-                            .child(after(
-                                "after-edit",
-                                strings::after_capture_edit(),
-                                AfterCapture::OpenEditor,
-                            ))
-                            .child(after(
-                                "after-stay",
-                                strings::after_capture_stay(),
-                                AfterCapture::StayInBackground,
-                            )),
+                        one_of(
+                            "after-capture",
+                            [
+                                after(
+                                    "after-show",
+                                    strings::after_capture_show(),
+                                    AfterCapture::ShowLibrary,
+                                ),
+                                after(
+                                    "after-edit",
+                                    strings::after_capture_edit(),
+                                    AfterCapture::OpenEditor,
+                                ),
+                                after(
+                                    "after-stay",
+                                    strings::after_capture_stay(),
+                                    AfterCapture::StayInBackground,
+                                ),
+                            ],
+                        )
+                        .small()
+                        .disabled(quitting),
                     ),
             )
             .into_any_element()
@@ -288,10 +290,12 @@ impl SettingsWindow {
     fn name_section(&self, settings: &Settings, quitting: bool, cx: &App) -> AnyElement {
         let example = next_name(&[], &settings.name_prefix, settings.name_digits);
         let digits = NAME_DIGITS.map(|digits| {
-            let button = Button::new(("digits", digits)).label(digits.to_string());
-            choice(button, settings.name_digits == digits).on_click(move |_, _, cx| {
-                AppState::change_settings(Duration::ZERO, |s| s.name_digits = digits, cx)
-            })
+            let button = Button::new(("digits", digits))
+                .label(digits.to_string())
+                .on_click(move |_, _, cx| {
+                    AppState::change_settings(Duration::ZERO, |s| s.name_digits = digits, cx)
+                });
+            (button, settings.name_digits == digits)
         });
         let empty = !is_valid_prefix(&self.prefix.read(cx).value());
         section(strings::settings_names(), cx)
@@ -313,11 +317,7 @@ impl SettingsWindow {
             .child(row(
                 strings::name_digits(),
                 None,
-                ButtonGroup::new("name-digits")
-                    .outline()
-                    .small()
-                    .disabled(quitting)
-                    .children(digits),
+                one_of("name-digits", digits).small().disabled(quitting),
                 cx,
             ))
             .child(hint_line(strings::name_example(&example), cx))
@@ -480,14 +480,6 @@ fn section(title: SharedString, cx: &App) -> gpui::Div {
         .border_b_1()
         .border_color(cx.theme().border)
         .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-}
-
-/// Ein Knopf einer Gruppe, in der genau einer gilt.
-fn choice(button: Button, chosen: bool) -> Button {
-    // `selected` allein hebt sich im dunklen Modus kaum ab.
-    button
-        .selected(chosen)
-        .when(chosen, |button| button.primary())
 }
 
 /// Eine Zeile mit Name und Erklärung links und dem Bedienelement rechts.

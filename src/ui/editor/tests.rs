@@ -1038,3 +1038,23 @@ fn replaced_and_closed_images_are_released(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(last.iter().all(|image| image.upgrade().is_none()));
 }
+
+#[gpui::test]
+fn chosen_button_covers_the_divider_and_moves_nothing(cx: &mut TestAppContext) {
+    let _library = start(&[("a", 40, 30)], cx);
+    let (editor, mut window) = open("a", cx);
+    let mut bounds = |tool: Tool| {
+        editor.update(&mut window, |editor, cx| editor.use_tool(tool, cx));
+        window.run_until_parked();
+        ["tool-select", "tool-crop", "tool-rect", "tool-arrow"]
+            .map(|id| window.debug_bounds(id).unwrap())
+    };
+    let first = bounds(Tool::Select);
+    let middle = bounds(Tool::Rect);
+
+    assert_eq!(middle[2].left(), middle[1].right() - px(1.), "Trennlinie");
+    assert_eq!(middle[2].right(), first[2].right());
+    for other in [0, 1, 3] {
+        assert_eq!(middle[other], first[other], "Knopf {other} bleibt stehen");
+    }
+}

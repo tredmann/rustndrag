@@ -51,6 +51,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 | Animation for copying and dragging out, in the library and the editor | done, released with 1.2.0 | `2027-01-02-animation-kopieren-ziehen-design.md` |
 | Animation for deleting in the library | done, released with 1.3.0 | `2027-01-02-animation-loeschen-design.md` |
 | Deselecting in the library, tiles without a frame unless selected | done, released with 1.4.0 | `2027-01-02-auswahl-und-kacheln-design.md` |
+| Chosen buttons in a group have their edge on the left too | done, not released yet | `2027-01-02-kante-aktiver-knopf-design.md` |
 | Stage 2b: oval, highlighter, blur, emoji tool, PNG/JPEG export | on hold, the user is happy with the current features | none yet |
 | Stage 3: folders, own trash, list view, batch rename, timer, last selection, scaling, sharing, printing, menu bar icon, floating window, login item | not started | main design |
 
@@ -101,6 +102,7 @@ Library, settings and cache then all live in that folder. Start the app with `op
 | `src/ui/library_window/bars.rs` | title row, fade, selection bar, hits and zoom of the library |
 | `src/ui/editor/` | editor window: `canvas` (view and layers), `tools`, `typing`, `cropping`, `passing` (copy and drag), `toolbar` |
 | `src/ui/theme.rs` | the colours that differ from `gpui-component`: dark mode, selection, floating bars; call its `init` instead of `gpui_component::init` |
+| `src/ui/choice.rs` | button groups where exactly one applies; use `one_of` instead of `ButtonGroup` for them |
 | `src/ui/updates.rs`, `src/ui/app/updates.rs` | `Updater` trait, when it runs, keeping captures and update windows apart |
 | `src/ui/handout.rs` | copy and drag, shared by library and editor |
 | `src/ui/motion.rs` | paths, times and sizes of all animations, without windows |
