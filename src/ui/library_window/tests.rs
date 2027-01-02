@@ -1217,3 +1217,24 @@ fn reduced_motion_shows_the_small_picture_at_once(cx: &mut TestAppContext) {
     let_go(pointer, &mut cx);
     assert!(!shows("flight-0", &mut cx));
 }
+
+#[gpui::test]
+fn the_label_at_the_pointer_is_as_wide_as_its_text(cx: &mut TestAppContext) {
+    let long = "ein ziemlich langer Name";
+    let longest = "ein wirklich viel zu langer Name, der nie ganz auf das Schild passt";
+    let (_dir, mut cx) = library(&["a", long, longest], cx);
+    let [short, long, longest] = ["a", long, longest].map(|name| {
+        let pointer = start_drag(name, &mut cx);
+        let width = cx
+            .debug_bounds("drag-label")
+            .expect("drag-label")
+            .size
+            .width;
+        let_go(pointer, &mut cx);
+        wait(300, &mut cx);
+        width
+    });
+    assert!(short < px(40.), "{short:?}");
+    assert!(long > px(150.) && long < px(240.), "{long:?}");
+    assert!(longest > px(200.) && longest <= px(240.), "{longest:?}");
+}

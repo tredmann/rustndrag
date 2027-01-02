@@ -515,6 +515,9 @@ pub(super) fn drag_payload<S: DragSource>(
     }
 }
 
+/// So breit wird das Namensschild höchstens.
+const LABEL_WIDTH: f32 = 240.;
+
 /// Hängt am Zeiger, solange er im eigenen Fenster ist.
 struct AtPointer {
     lifted: Rc<Lifted>,
@@ -553,10 +556,7 @@ impl Render for AtPointer {
         let place = motion::label(pictures.iter().map(|raised| raised.rest)) + self.pointer;
         let label = div()
             .debug_selector(|| "drag-label".to_string())
-            .absolute()
-            .left(place.x)
-            .top(place.y)
-            .max_w(px(240.))
+            .max_w_full()
             .px_2()
             .py_1()
             .rounded(px(6.))
@@ -565,6 +565,14 @@ impl Render for AtPointer {
             .text_sm()
             .truncate()
             .child(label.clone());
+        // Ohne feste Breite außen herum bliebe für den Text kein Platz.
+        let label = div()
+            .absolute()
+            .left(place.x)
+            .top(place.y)
+            .w(px(LABEL_WIDTH))
+            .flex()
+            .child(label);
         div().children(sheets).child(label)
     }
 }

@@ -232,7 +232,7 @@ Depth comes from tone: in dark mode tiles are one step lighter than the table an
 
 ### Shadow Vocabulary
 
-- **Floating bar** (`0 6px 20px rgba(0, 0, 0, 0.4)`): selection bar, hits and zoom. The same in both modes.
+- **Floating bar** (`0 6px 20px rgba(0, 0, 0, 0.4)`): selection bar, hits and zoom, and pictures in flight or at the pointer. The same in both modes.
 
 ### The Fade
 
@@ -244,7 +244,7 @@ The top 68 of the library fade evenly from the table colour to transparent, so s
 
 ## Motion
 
-Only passing a picture on moves: copying and dragging out. Motion says what happened to the picture, it never decorates the rest of the window. All times, sizes and curves are in `src/ui/motion.rs`.
+Only passing a picture on moves: copying and dragging out. Motion says what happened to the picture, it never decorates the rest of the window. Paths, times and curves are in `src/ui/motion.rs`.
 
 - **Copy, library (520 ms):** a sheet of the thumbnail lifts 8 to the upper right and flies, shrinking, into the copy icon. The icon turns into a check mark for about a second.
 - **Copy, editor (560 ms):** a sheet with a longer side of 180 appears over the middle of the picture and flies into the copy button. The button keeps its width while it shows the check mark.

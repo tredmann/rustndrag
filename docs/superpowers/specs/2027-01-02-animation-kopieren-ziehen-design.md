@@ -1,6 +1,6 @@
 # Animation beim Kopieren und Herausziehen: Design
 
-Stand: 2027-01-02. Status: vom Nutzer freigegeben, noch nicht umgesetzt.
+Stand: 2027-01-02. Status: vom Nutzer freigegeben und umgesetzt, Prüfung von Hand in der echten App offen.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** Vorschlag, **[E]** Entscheidung des Autors.
 
@@ -64,6 +64,14 @@ Ist die Einstellung in macOS an, fliegt und schrumpft nichts [V]:
 - Nach dem Ende einer Animation fordert die App keine weiteren Bilder an [E].
 - Ein Vorschaubild, das gerade fliegt, kann aus dem Zwischenspeicher fallen. Es muss sichtbar bleiben und danach mit `drop_image` freigegeben werden [E].
 - Unit-Tests prüfen, wann eine Animation beginnt und wann nicht, Abbruch und Neubeginn, das Zurückfliegen und den reduzierten Ablauf. Wie flüssig es wirkt, prüft der Nutzer in der echten App mit einer Test-Library, auch hell und auf Englisch [E].
+
+## Bei der Umsetzung entschieden
+
+- Das Häkchen bei reduzierter Bewegung blendet in 120 ms ein und in 220 ms aus [E].
+- Liegt in einem Stapel ein Bild, dessen Platz nicht zu sehen ist, steht es gleich am Zeiger [E].
+- Hat der Editor sein Bild noch nie gezeichnet, erscheint beim Kopieren nur das Häkchen [E].
+- Wird gleich nach dem Kopieren gezogen und im Fenster losgelassen, ersetzt der Rückflug den laufenden Flug und das Häkchen [E].
+- Ob ein Ziehen aus dem Fenster und zurück richtig weiterläuft, können die Tests nicht nachstellen. Es ist nur am Quelltext von GPUI geprüft [E].
 
 ## Nicht enthalten
 
