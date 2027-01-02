@@ -6,7 +6,8 @@
 #   RUSTNDRAG_KEYCHAIN        nur dieser Schlüsselbund (Vorgabe: die Suchliste)
 #   RUSTNDRAG_UPDATES         1 legt Sparkle und die Update-Adresse dazu, nur für
 #                             Releases: Ein Entwicklungs-Build ersetzte sich sonst
-#                             durch das veröffentlichte.
+#                             durch das veröffentlichte. Gebaut wird dann mit dem
+#                             Profil „dist“, kleiner und langsamer.
 #
 # Fehlt die Identität, bricht das Skript ab. Es weicht nie auf eine andere aus.
 # Ein vorhandenes Paket wird erst ersetzt, wenn das neue signiert und geprüft ist.
@@ -73,7 +74,9 @@ subject=$(certificate_subject "$hashes" "$keychain") ||
     fail "Der Inhaber des Zertifikats „${name}“ lässt sich nicht lesen."
 reject_foreign_identity "$subject"
 
+profile=release
 if [ -n "$updates" ]; then
+    profile=dist
     sparkle=$("$root/scripts/sparkle.sh")
 fi
 
@@ -84,8 +87,8 @@ export MACOSX_DEPLOYMENT_TARGET=$minimum
 # Ohne das stünden die Pfade dieses Macs samt Benutzername im Programm. Getrennt wird
 # mit dem Zeichen 0x1f, damit auch Pfade mit Leerzeichen gehen.
 export CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=$HOME=/home$'\x1f'--remap-path-prefix=$root=/rustndrag
-(cd "$root" && cargo build --release --target "$target" --target-dir "$root/target")
-binary=$root/target/$target/release/rustndrag
+(cd "$root" && cargo build --profile "$profile" --target "$target" --target-dir "$root/target")
+binary=$root/target/$target/$profile/rustndrag
 built_for=$(vtool -show-build "$binary" | /usr/bin/awk '$1 == "minos" { print $2 }')
 [ "$built_for" = "$minimum" ] ||
     fail "Das Programm verlangt macOS ${built_for}, in Info.plist steht ${minimum}. Vermutlich stammt es aus einem Build ohne MACOSX_DEPLOYMENT_TARGET. Abhilfe: „rm -r ${root}/target/${target}“ und noch einmal bauen."

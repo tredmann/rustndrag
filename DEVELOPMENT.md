@@ -57,7 +57,7 @@ macOS ties the screen recording permission to the signature. Every build is ther
 |---|---|---|
 | `RUSTNDRAG_SIGN_IDENTITY` | exact name of the identity | `Rustndrag Dev` |
 | `RUSTNDRAG_CODESIGN_FLAGS` | more options for `codesign` (`bundle.sh` only) | empty |
-| `RUSTNDRAG_UPDATES` | `1` adds Sparkle and the update address (`bundle.sh` only). `release.sh` sets it; a development build would otherwise replace itself with the release. | empty |
+| `RUSTNDRAG_UPDATES` | `1` adds Sparkle and the update address (`bundle.sh` only). `release.sh` sets it; a development build would otherwise replace itself with the release. It also selects the Cargo profile `dist`, see [Releasing](#releasing-for-other-macs). | empty |
 | `RUSTNDRAG_KEYCHAIN` | path of another keychain, for testing | login keychain, or the search list for `bundle.sh` |
 
 If the identity is missing or its name is ambiguous, `bundle.sh` stops. It never falls back to another one.
@@ -80,6 +80,8 @@ RUSTNDRAG_NOTARY_PROFILE=<profile> \
 RUSTNDRAG_NOTES=<notes.md> \
 scripts/release.sh
 ```
+
+Releases are built with the Cargo profile `dist`, which optimizes across all crates and removes the symbols. The app is little more than half the size of a development build, but a full build takes several minutes, and macOS crash reports show addresses instead of function names for Rustndrag’s own code.
 
 All three variables are required. The notes are a Markdown file that the update window shows. If Apple rejects the app, the script shows Apple's log and writes no zip.
 
