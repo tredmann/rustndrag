@@ -20,7 +20,12 @@ Rustndrag is inspired by SnapNDrag but is an independent project, not affiliated
 
 You need a Mac with Apple Silicon and macOS 14 or later.
 
-There is no ready-made download yet, so you have to build the app yourself. [DEVELOPMENT.md](DEVELOPMENT.md) explains how.
+1. Download the zip file from the [latest release](https://github.com/tredmann/rustndrag/releases/latest) and open it.
+2. Move `Rustndrag.app` to your Applications folder and start it.
+
+The app is signed and notarized by Apple. It doesn’t update itself; new versions appear on the release page.
+
+To build it yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Allowing screen recording
 
@@ -68,4 +73,4 @@ The name and the time of the capture come back too, because they are stored in `
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The licenses of the open-source packages built into the app are in [THIRD-PARTY-LICENSES](THIRD-PARTY-LICENSES).

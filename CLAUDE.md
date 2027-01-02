@@ -35,12 +35,12 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 | Part | State | Spec |
 |---|---|---|
 | Stage 0: overlay and drag spike | done, findings in `docs/superpowers/notes/etappe-0.md` | main design |
-| Stage 1: capture, hotkeys, library, search, drag, copy, app bundle | done, except distribution | `2026-12-30-rustndrag-design.md` (main design) |
+| Stage 1: capture, hotkeys, library, search, drag, copy, app bundle | done | `2026-12-30-rustndrag-design.md` (main design) |
 | Quick preview with the space bar (Quick Look) | done | `2026-12-31-schnellvorschau-design.md` |
 | Stage 2a: editor with crop, rectangle, arrow, text, undo, copy and drag | done | `2026-12-31-editor-design.md` |
 | German and English UI, chosen from the language of the Mac | done | `2027-01-01-mehrsprachigkeit-design.md` |
 | Integrated title bar and floating bars in the library | done | `2027-01-01-integrierte-titelleiste-design.md` |
-| Distribution with the user's own Developer ID and notarisation | on hold until the user says otherwise | main design |
+| Distribution with the user's own Developer ID and notarisation, releases on GitHub | done, steps in `DEVELOPMENT.md` | main design |
 | Stage 2b: oval, highlighter, blur, emoji tool, PNG/JPEG export | on hold, the user is happy with the current features | none yet |
 | Stage 3: folders, own trash, list view, batch rename, timer, last selection, scaling, sharing, printing, menu bar icon, floating window, login item | not started | main design |
 
@@ -59,6 +59,8 @@ cargo test --lib editor       # one area
 cargo +stable fmt
 cargo clippy --all-targets    # three known hints: capture/macos.rs (2), geometry.rs (1); add none
 scripts/bundle.sh             # builds, signs and verifies dist/Rustndrag.app
+scripts/licenses.sh           # after every change to Cargo.lock: renews THIRD-PARTY-LICENSES
+scripts/release.sh            # Developer ID, notarisation, zip; uploads to Apple, ask first
 ```
 
 Try the app with a separate library, never with the user's real one:
@@ -130,7 +132,7 @@ On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.jso
 
 ## Signing and the user's Mac
 
-- Sign only with the self-signed certificate "Rustndrag Dev". Never use the company certificates in the keychain, and never let a script choose an identity on its own. Blocked names are listed in the git-ignored `scripts/identity.local`; keep that file.
+- Sign only with the self-signed certificate "Rustndrag Dev", releases with the user's own Developer ID. Never use the company certificates in the keychain, and never let a script choose an identity on its own. Blocked names are listed in the git-ignored `scripts/identity.local`; keep that file.
 - Do not delete or recreate "Rustndrag Dev": macOS ties the screen recording permission to it.
 - Ask before changing the keychain, before uploading anything to Apple and before pushing anywhere.
 - Work on a branch; merge into `main` only when the user says so.
