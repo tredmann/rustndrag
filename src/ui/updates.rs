@@ -2,6 +2,8 @@
 //! `platform::sparkle`.
 
 use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::jobs::{Job, Jobs};
 
@@ -23,7 +25,9 @@ pub trait Updater {
 pub struct UpdateGate {
     jobs: Jobs,
     postponed: Cell<bool>,
-    alert_open: Cell<bool>,
+    searching: Cell<bool>,
+    /// Geteilt, weil die Tastenkürzel ihn außerhalb von GPUI lesen.
+    alert_open: Arc<AtomicBool>,
 }
 
 impl UpdateGate {
@@ -31,7 +35,8 @@ impl UpdateGate {
         UpdateGate {
             jobs,
             postponed: Cell::new(false),
-            alert_open: Cell::new(false),
+            searching: Cell::new(false),
+            alert_open: Arc::default(),
         }
     }
 
@@ -51,13 +56,31 @@ impl UpdateGate {
     }
 
     /// Meldet einen modalen Hinweis von Sparkle. Solange er offen ist, bekäme eine
-    /// Auswahl über dem Bildschirm weder Maus noch Tasten, auch kein Esc.
+    /// Auswahl über dem Bildschirm weder Maus noch Tasten, auch kein Esc. Mit ihm
+    /// endet auch eine Suche.
     pub fn set_alert_open(&self, open: bool) {
-        self.alert_open.set(open);
+        self.alert_open.store(open, Ordering::Relaxed);
+        if !open {
+            self.search_ended();
+        }
     }
 
-    pub(super) fn is_alert_open(&self) -> bool {
-        self.alert_open.get()
+    /// Eine Suche von Hand zeigt jeden Augenblick ihr Ergebnis, auch mitten in einer
+    /// Aufnahme.
+    pub fn search_started(&self) {
+        self.searching.set(true);
+    }
+
+    pub fn search_ended(&self) {
+        self.searching.set(false);
+    }
+
+    pub(super) fn blocks_capture(&self) -> bool {
+        self.searching.get() || self.alert_open.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn alert_flag(&self) -> Arc<AtomicBool> {
+        self.alert_open.clone()
     }
 }
 
@@ -83,6 +106,16 @@ mod tests {
         drop(capture);
         assert!(gate.take_postponed());
         assert!(!gate.take_postponed());
+    }
+
+    #[test]
+    fn closing_the_alert_also_ends_the_search() {
+        let gate = UpdateGate::new(Jobs::default());
+        gate.search_started();
+        gate.set_alert_open(true);
+        assert!(gate.blocks_capture());
+        gate.set_alert_open(false);
+        assert!(!gate.blocks_capture());
     }
 
     #[test]

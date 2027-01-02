@@ -37,7 +37,7 @@ Der Nutzer entwickelt Rustndrag auf einem Mac und benutzt es auch auf anderen. B
 - **Von Hand:** Menüpunkt „Nach Updates suchen …“ im App-Menü über „Einstellungen…“ [V]. Hier wird jedes Ergebnis gezeigt, auch „Sie haben die neueste Version“ und Fehler [E].
 - **Neue Version:** Das Standardfenster von Sparkle zeigt Version und Neuerungen und bietet Installieren, Später und Überspringen an [V].
 - **Ganz automatisch:** auf Wunsch, ab Werk aus [V]. Das Update wird dann im Hintergrund geladen und beim nächsten Beenden eingespielt [E].
-- **Aufnahme:** Solange eine Aufnahme läuft, erscheint kein Update-Fenster. Es kommt danach, beim Beenden gar nicht [E]. Umgekehrt startet keine Aufnahme, solange ein modaler Hinweis von Sparkle offen ist [E].
+- **Aufnahme:** Solange eine Aufnahme läuft, erscheint kein Update-Fenster. Es kommt danach, beim Beenden gar nicht [E]. Umgekehrt startet keine Aufnahme, solange eine Suche von Hand läuft oder ein modaler Hinweis von Sparkle offen ist; Tastenkürzel verfallen dann und wirken nicht nach. Scheitert ein vom Nutzer gestarteter Download mitten in einer Auswahl, bricht der Hinweis sie ab [E].
 - **Letztes Fenster:** Schließt der Nutzer das letzte Fenster der App, endet sie wie bisher, auch bei offenem Update-Fenster oder laufendem Download. Das Update wird beim nächsten Mal wieder angeboten [E].
 
 ### Einstellungen
@@ -58,7 +58,7 @@ Updates
 
 ### Beenden und Neustart
 
-Das Update benutzt den vorhandenen Weg `AppState::quit`: Offene Namen, Texte und Bearbeitungen werden erst gespeichert [V]. Lässt sich etwas nicht speichern, bleibt die App offen und sagt warum, wie heute. Das Update wird dann nicht erzwungen, sondern beim nächsten Beenden eingespielt oder erneut angeboten. Wie bei ⌘Q gilt: Löst der Nutzer es nach der Meldung selbst noch einmal aus, endet die App in jedem Fall, und die nicht speicherbare Änderung ist verloren. Von allein versucht das Update es nie ein zweites Mal [E].
+Das Update benutzt den vorhandenen Weg `AppState::quit`: Offene Namen, Texte und Bearbeitungen werden erst gespeichert [V]. Lässt sich etwas nicht speichern, bleibt die App offen und sagt warum, wie heute. Das Update wird dann nicht erzwungen, sondern beim nächsten Beenden eingespielt oder erneut angeboten. Wie bei ⌘Q gilt: Löst der Nutzer es nach der Meldung selbst noch einmal aus, endet die App in jedem Fall, und die nicht speicherbare Änderung ist verloren. Von allein versucht das Update es nie ein zweites Mal. Nach einem abgelehnten Neustart startet Sparkle die App auch beim nächsten normalen Beenden wieder [E].
 
 ### Sprache
 

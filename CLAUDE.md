@@ -145,7 +145,7 @@ On disk: `~/Pictures/Rustndrag Library/<entry>/` holds `original.png`, `meta.jso
 ## Known gaps
 
 - Not checked in the real app: settings and editor in English, the per-app language in System Settings, the translated permission prompt, several displays, time until the overlay appears, revoked permission, restoring an entry from the Trash.
-- Updates: a real update between two releases, whether the screen recording permission survives it, and an update while an edit cannot be saved. No capture starts while a modal Sparkle alert is open.
+- Updates: a real update between two releases, whether the screen recording permission survives it, and an update while an edit cannot be saved. No capture starts during a manual search or while a modal Sparkle alert is open, and such an alert ends a running selection; not seen in the real app.
 - No log file; technical causes only go to stderr.
 - Two running instances on the same library are not protected against each other.
 - Changing the display arrangement during a selection is not noticed.

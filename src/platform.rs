@@ -47,6 +47,19 @@ pub fn match_language(available: &[&str], preferred: &[String]) -> Option<String
 /// Fenster fest, damit `cover_screen` ohne geliehene `App` laufen kann.
 pub struct CoverWindow(Retained<NSWindow>);
 
+/// Ebene der Auswahlfenster, GPUI gibt sie allen Fenstern der Art `PopUp`.
+const COVER_LEVEL: isize = 101;
+
+/// Nimmt alle Auswahlfenster sofort vom Bildschirm. Die Auswahl endet danach selbst,
+/// weil sie die Tastatur verloren hat.
+fn hide_covering_windows(mtm: MainThreadMarker) {
+    for window in NSApplication::sharedApplication(mtm).windows() {
+        if window.level() == COVER_LEVEL && window.isVisible() {
+            window.orderOut(None);
+        }
+    }
+}
+
 pub fn cover_window(window: &Window) -> Result<CoverWindow, String> {
     native_window(window).map(CoverWindow)
 }

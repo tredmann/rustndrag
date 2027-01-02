@@ -55,21 +55,34 @@ define_class!(
             self.ivars().may_show()
         }
 
+        #[unsafe(method(standardUserDriverWillHandleShowingUpdate:forUpdate:state:))]
+        fn update_is_shown(&self, _handled: Bool, _update: &AnyObject, _state: &AnyObject) {
+            self.ivars().search_ended();
+        }
+
+        /// Auch ein Download kann mitten in einer Aufnahme scheitern. Der Hinweis läge
+        /// dann unsichtbar unter der Auswahl, und die bekäme keine Tasten mehr.
         #[unsafe(method(standardUserDriverWillShowModalAlert))]
         fn alert_opens(&self) {
             self.ivars().set_alert_open(true);
+            super::hide_covering_windows(self.mtm());
         }
 
         #[unsafe(method(standardUserDriverDidShowModalAlert))]
         fn alert_closed(&self) {
             self.ivars().set_alert_open(false);
         }
+
+        #[unsafe(method(standardUserDriverWillFinishUpdateSession))]
+        fn session_ends(&self) {
+            self.ivars().search_ended();
+        }
     }
 );
 
 pub struct Sparkle {
     /// Sparkle hält ihn nicht fest.
-    _delegate: Retained<DriverDelegate>,
+    delegate: Retained<DriverDelegate>,
     /// Hält `updater` am Leben und stellt dessen Fenster.
     _controller: Retained<AnyObject>,
     updater: Retained<AnyObject>,
@@ -105,7 +118,7 @@ impl Sparkle {
             unsafe { msg_send![&*updater, startUpdater: _] };
         started.map_err(|err| err.localizedDescription().to_string())?;
         Ok(Sparkle {
-            _delegate: delegate,
+            delegate,
             _controller: controller,
             updater,
         })
@@ -128,7 +141,14 @@ impl Updater for Sparkle {
     fn check(&self) {
         // SAFETY: wie alle Aufrufe hier Signatur aus `SPUUpdater.h`. `Sparkle` ist
         // nicht `Send` und bleibt auf dem Hauptthread, auf dem `start` lief.
-        unsafe { msg_send![&*self.updater, checkForUpdates] }
+        unsafe {
+            let busy: Bool = msg_send![&*self.updater, sessionInProgress];
+            // Sonst beginnt keine neue Suche, und niemand meldete ihr Ende.
+            if !busy.as_bool() {
+                self.delegate.ivars().search_started();
+            }
+            msg_send![&*self.updater, checkForUpdates]
+        }
     }
 
     fn checks_automatically(&self) -> bool {

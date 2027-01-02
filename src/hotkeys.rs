@@ -1,7 +1,10 @@
 //! Systemweite Tastenkürzel: Schreibweise, Belegung der Aufnahmemodi und die
 //! Anmeldung beim System.
 
-use futures::channel::mpsc::{UnboundedReceiver, unbounded};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 pub use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
@@ -334,16 +337,36 @@ impl Registrar for SystemRegistrar {
 }
 
 /// Die Nummern der gedrückten Kombinationen. Nur der erste Aufruf im Programm
-/// bekommt welche.
-pub fn presses() -> UnboundedReceiver<u32> {
-    let (sender, receiver) = unbounded();
+/// bekommt welche. Solange `muted` gilt, verfallen sie.
+pub fn presses(muted: Arc<AtomicBool>) -> UnboundedReceiver<u32> {
+    let (forwarder, receiver) = forwarder(muted);
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         if event.state() == HotKeyState::Pressed {
-            // Scheitert nur, wenn die App schon endet.
-            sender.unbounded_send(event.id()).ok();
+            forwarder.pressed(event.id());
         }
     }));
     receiver
+}
+
+/// Entscheidet schon beim Drücken. Der Empfänger läuft als Aufgabe von GPUI, und die
+/// ruhen während eines modalen Hinweises: Er sähe `muted` erst, wenn es vorbei ist.
+struct Forwarder {
+    sender: UnboundedSender<u32>,
+    muted: Arc<AtomicBool>,
+}
+
+fn forwarder(muted: Arc<AtomicBool>) -> (Forwarder, UnboundedReceiver<u32>) {
+    let (sender, receiver) = unbounded();
+    (Forwarder { sender, muted }, receiver)
+}
+
+impl Forwarder {
+    fn pressed(&self, id: u32) {
+        if !self.muted.load(Ordering::Relaxed) {
+            // Scheitert nur, wenn die App schon endet.
+            self.sender.unbounded_send(id).ok();
+        }
+    }
 }
 
 /// Für Tests ohne Hotkeys.
@@ -366,6 +389,20 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
+
+    /// Die Aufgaben von GPUI ruhen, solange ein modaler Hinweis offen ist. Was dann
+    /// gedrückt wird, darf nicht danach noch eine Aufnahme starten.
+    #[test]
+    fn press_during_a_modal_alert_is_dropped_for_good() {
+        let muted = Arc::new(AtomicBool::new(true));
+        let (forwarder, mut presses) = forwarder(muted.clone());
+        forwarder.pressed(1);
+        muted.store(false, Ordering::Relaxed);
+        forwarder.pressed(2);
+        drop(forwarder);
+        assert_eq!(presses.try_recv().unwrap(), 2);
+        assert!(presses.try_recv().is_err());
+    }
 
     /// Führt Buch, statt beim System etwas anzumelden.
     #[derive(Default)]

@@ -313,11 +313,11 @@ impl AppState {
     }
 
     /// Der einzige Einstieg für Knöpfe, Menü und Hotkeys. Läuft schon eine
-    /// Aufnahme, wird die App beendet oder ist ein Hinweis zu einem Update offen,
-    /// passiert nichts.
+    /// Aufnahme, wird die App beendet oder zeigt Sparkle gerade das Ergebnis einer
+    /// Suche, passiert nichts.
     pub fn start_capture(mode: CaptureMode, cx: &mut App) {
         let state = cx.global::<AppState>();
-        if state.update_gate.is_alert_open() {
+        if state.update_gate.blocks_capture() {
             return;
         }
         let settings = state.settings.clone();

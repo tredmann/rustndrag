@@ -153,7 +153,7 @@ impl AppState {
 
     /// Startet ab jetzt bei jedem Hotkey die passende Aufnahme.
     pub(super) fn listen_for_hotkeys(cx: &mut App) {
-        let mut presses = hotkeys::presses();
+        let mut presses = hotkeys::presses(AppState::update_gate(cx).alert_flag());
         cx.spawn(async move |cx| {
             while let Some(id) = presses.next().await {
                 cx.update(|cx| AppState::hotkey_pressed(id, cx));

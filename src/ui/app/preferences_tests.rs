@@ -878,3 +878,16 @@ fn returning_to_the_window_shows_the_current_value(cx: &mut TestAppContext) {
     window.run_until_parked();
     assert!(!updater.checks_automatically.get());
 }
+
+#[gpui::test]
+fn no_capture_starts_while_a_search_may_show_its_result(cx: &mut TestAppContext) {
+    let _app = Harness::new(Settings::default(), &[], cx);
+    let (jobs, gate) = cx.read(|cx| (AppState::jobs(cx), AppState::update_gate(cx)));
+    gate.search_started();
+    cx.update(|cx| AppState::start_capture(CaptureMode::Screen, cx));
+    assert!(jobs.pending().is_empty());
+    gate.search_ended();
+    cx.update(|cx| AppState::start_capture(CaptureMode::Screen, cx));
+    assert_eq!(jobs.pending(), [Job::Capture]);
+    cx.run_until_parked();
+}
