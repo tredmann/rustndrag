@@ -31,7 +31,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 - Decisions made during implementation are added to the spec before the work is finished.
 - If a spec replaces an earlier decision, the old passage gets a pointer to the new spec. Old specs are never deleted.
 
-## Status (2027-01-02, latest release 1.4.0)
+## Status (2027-01-02, latest release 1.4.1)
 
 | Part | State | Spec |
 |---|---|---|
@@ -51,7 +51,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 | Animation for copying and dragging out, in the library and the editor | done, released with 1.2.0 | `2027-01-02-animation-kopieren-ziehen-design.md` |
 | Animation for deleting in the library | done, released with 1.3.0 | `2027-01-02-animation-loeschen-design.md` |
 | Deselecting in the library, tiles without a frame unless selected | done, released with 1.4.0 | `2027-01-02-auswahl-und-kacheln-design.md` |
-| Chosen buttons in a group have their edge on the left too | done, not released yet | `2027-01-02-kante-aktiver-knopf-design.md` |
+| Chosen buttons in a group have their edge on the left too | done, released with 1.4.1 | `2027-01-02-kante-aktiver-knopf-design.md` |
 | Stage 2b: oval, highlighter, blur, emoji tool, PNG/JPEG export | on hold, the user is happy with the current features | none yet |
 | Stage 3: folders, own trash, list view, batch rename, timer, last selection, scaling, sharing, printing, menu bar icon, floating window, login item | not started | main design |
 
