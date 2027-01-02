@@ -4,6 +4,9 @@
 #   RUSTNDRAG_SIGN_IDENTITY   genauer Name der Identität (Vorgabe: Rustndrag Dev)
 #   RUSTNDRAG_CODESIGN_FLAGS  weitere Optionen für codesign, durch Leerzeichen getrennt
 #   RUSTNDRAG_KEYCHAIN        nur dieser Schlüsselbund (Vorgabe: die Suchliste)
+#   RUSTNDRAG_UPDATES         1 legt Sparkle und die Update-Adresse dazu, nur für
+#                             Releases: Ein Entwicklungs-Build ersetzte sich sonst
+#                             durch das veröffentlichte.
 #
 # Fehlt die Identität, bricht das Skript ab. Es weicht nie auf eine andere aus.
 # Ein vorhandenes Paket wird erst ersetzt, wenn das neue signiert und geprüft ist.
@@ -21,6 +24,7 @@ plist=$root/resources/Info.plist
 app=$root/dist/Rustndrag.app
 name=${RUSTNDRAG_SIGN_IDENTITY:-Rustndrag Dev}
 keychain=${RUSTNDRAG_KEYCHAIN:-}
+updates=${RUSTNDRAG_UPDATES:-}
 
 plist_value() {
     /usr/bin/plutil -extract "$1" raw -o - "$plist"
@@ -30,6 +34,10 @@ plist_value() {
 
 reject_foreign_identity "$name"
 
+case $updates in
+    "" | 1) ;;
+    *) fail "RUSTNDRAG_UPDATES darf nur 1 sein oder fehlen, nicht „${updates}“." ;;
+esac
 [[ ${RUSTNDRAG_CODESIGN_FLAGS:-} != *$'\n'* ]] ||
     fail "RUSTNDRAG_CODESIGN_FLAGS darf keinen Zeilenumbruch enthalten."
 flags=()
@@ -42,7 +50,7 @@ for flag in ${flags[@]+"${flags[@]}"}; do
         fail "Die Identität kommt nur aus RUSTNDRAG_SIGN_IDENTITY, nicht aus RUSTNDRAG_CODESIGN_FLAGS (${flag})."
 done
 
-/usr/bin/plutil -lint -s "$plist" "$root"/resources/*.lproj/InfoPlist.strings
+/usr/bin/plutil -lint -s "$plist" "$root/resources/updates.plist" "$root"/resources/*.lproj/InfoPlist.strings
 version=$(/usr/bin/awk -F'"' '
     /^\[/ { package = ($0 == "[package]") }
     package && /^version *=/ { print $2; exit }' "$root/Cargo.toml")
@@ -64,6 +72,10 @@ esac
 subject=$(certificate_subject "$hashes" "$keychain") ||
     fail "Der Inhaber des Zertifikats „${name}“ lässt sich nicht lesen."
 reject_foreign_identity "$subject"
+
+if [ -n "$updates" ]; then
+    sparkle=$("$root/scripts/sparkle.sh")
+fi
 
 # --- Bauen -------------------------------------------------------------------
 
@@ -111,10 +123,32 @@ cp -RX "$root"/resources/*.lproj "$new/Contents/Resources/"
 cp -X "$binary" "$new/Contents/MacOS/$(plist_value CFBundleExecutable)"
 
 # Über den SHA-1-Wert, weil codesign bei Namen auch Teiltreffer nimmt.
-/usr/bin/codesign --force --options runtime ${keychain:+--keychain "$keychain"} \
-    ${flags[@]+"${flags[@]}"} --sign "$hashes" "$new"
+sign() {
+    /usr/bin/codesign --force --options runtime ${keychain:+--keychain "$keychain"} \
+        ${flags[@]+"${flags[@]}"} --sign "$hashes" "$1"
+}
 
-/usr/bin/codesign --verify --strict --verbose=2 "$new"
+if [ -n "$updates" ]; then
+    framework=$new/Contents/Frameworks/Sparkle.framework
+    mkdir "$new/Contents/Frameworks"
+    /usr/bin/ditto "$sparkle/Sparkle.framework" "$framework"
+    # Die XPC-Dienste braucht nur eine App in der Sandbox, den Rest nur ein Compiler.
+    for part in XPCServices Headers PrivateHeaders Modules; do
+        rm -rf "${framework:?}/$part" "${framework:?}/Versions/B/$part"
+    done
+    # Sparkle soll nur Sprachen kennen, die auch die App hat. „Base“ ist Englisch.
+    find "$framework/Versions/B/Resources" -maxdepth 1 -name '*.lproj' \
+        ! -name Base.lproj ! -name de.lproj -exec rm -rf {} +
+    /usr/libexec/PlistBuddy -c "Merge $root/resources/updates.plist" \
+        "$new/Contents/Info.plist" > /dev/null
+    # Von innen nach außen, jede Signatur schließt die inneren ein.
+    sign "$framework/Versions/B/Autoupdate"
+    sign "$framework/Versions/B/Updater.app"
+    sign "$framework"
+fi
+sign "$new"
+
+/usr/bin/codesign --verify --strict --deep --verbose=2 "$new"
 /usr/bin/codesign --display --extract-certificates="$work/cert" "$new" 2> "$work/log" ||
     fail "Das Zertifikat des fertigen Pakets lässt sich nicht lesen: $(cat "$work/log")"
 [ -f "$work/cert0" ] || fail "Das fertige Paket enthält kein Zertifikat."
