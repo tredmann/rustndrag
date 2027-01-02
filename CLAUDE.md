@@ -48,6 +48,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 | Lighter dark mode, floating bars with their own colours | done, released with 1.1.2 | `2027-01-02-hellerer-hintergrund-design.md` |
 | README picture on a coloured background, made with `scripts/readme-picture/` | done | `2027-01-02-readme-bild-design.md` |
 | Animation for copying and dragging out, in the library and the editor | done, released with 1.2.0 | `2027-01-02-animation-kopieren-ziehen-design.md` |
+| Animation for deleting in the library | done, not released yet | `2027-01-02-animation-loeschen-design.md` |
 | Stage 2b: oval, highlighter, blur, emoji tool, PNG/JPEG export | on hold, the user is happy with the current features | none yet |
 | Stage 3: folders, own trash, list view, batch rename, timer, last selection, scaling, sharing, printing, menu bar icon, floating window, login item | not started | main design |
 
@@ -100,7 +101,8 @@ Library, settings and cache then all live in that folder. Start the app with `op
 | `src/ui/theme.rs` | the colours that differ from `gpui-component`: dark mode, selection, floating bars; call its `init` instead of `gpui_component::init` |
 | `src/ui/updates.rs`, `src/ui/app/updates.rs` | `Updater` trait, when it runs, keeping captures and update windows apart |
 | `src/ui/handout.rs` | copy and drag, shared by library and editor |
-| `src/ui/motion.rs`, `src/ui/flights.rs` | animation for copy and drag: paths, times and sizes; the layer that draws flying pictures and the check mark |
+| `src/ui/motion.rs` | paths, times and sizes of all animations, without windows |
+| `src/ui/flights.rs`, `src/ui/debris.rs`, `src/ui/grid/glide.rs` | flying pictures and the check mark for copy and drag; deleted pictures falling apart; the remaining tiles closing the gap |
 | `src/ui/jobs.rs` | accepted work that must finish before the app quits |
 | `locales/*.yml` | all visible texts, one file per language |
 | `src/ui/strings.rs` | the only access to these texts; which message belongs to which error |

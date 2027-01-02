@@ -1,6 +1,6 @@
 # Animation beim Löschen: Design
 
-Stand: 2027-01-02. Status: vom Nutzer freigegeben, noch nicht umgesetzt.
+Stand: 2027-01-02. Status: vom Nutzer freigegeben und umgesetzt, Prüfung von Hand in der echten App offen.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** Vorschlag, **[E]** Entscheidung des Autors. Baut auf der [Animation beim Kopieren und Herausziehen](2027-01-02-animation-kopieren-ziehen-design.md) auf.
 
@@ -51,6 +51,13 @@ Gezeichnet wird mit GPUI im eigenen Fenster, wie beim Kopieren [E]: Jedes Stück
 - Nach dem Ende fordert die App keine weiteren Bilder an. Das Vorschaubild eines gelöschten Bildes lebt, bis es zerfallen ist, und wird dann mit `drop_image` freigegeben [E].
 - Keine neue Abhängigkeit, kein neuer nativer Code [E].
 - Tests prüfen: Beginn erst nach dem Erfolg, Scheitern, mehrere Bilder, schnelles Weiterlöschen, Löschen am Ende einer gescrollten Library, Löschen des letzten Bildes, den reduzierten Ablauf und das Freigeben der Bilder. Wie flüssig es wirkt, prüft der Nutzer in der echten App, auch mit vielen Bildern auf einmal [E].
+
+## Bei der Umsetzung entschieden
+
+- Zusammen sind es höchstens 480 Stücke je Löschen, ein Bild hat mindestens 2 nebeneinander [E].
+- Die Stücke blenden ab gut einem Drittel ihres Wegs aus, nicht ihrer Zeit, so wie im Prototyp [E].
+- Rutscht eine Kachel beim Nachrücken nach oben aus dem sichtbaren Bereich, verschwindet sie sofort statt hinauszugleiten. Dem Nutzer vor der Umsetzung gesagt [V].
+- Die Stücke liegen über dem Raster, aber unter oberer Zeile und Leisten [E].
 
 ## Nicht enthalten
 
