@@ -69,11 +69,17 @@ reject_foreign_identity "$subject"
 
 minimum=$(plist_value LSMinimumSystemVersion)
 export MACOSX_DEPLOYMENT_TARGET=$minimum
+# Ohne das stünden die Pfade dieses Macs samt Benutzername im Programm. Getrennt wird
+# mit dem Zeichen 0x1f, damit auch Pfade mit Leerzeichen gehen.
+export CARGO_ENCODED_RUSTFLAGS=--remap-path-prefix=$HOME=/home$'\x1f'--remap-path-prefix=$root=/rustndrag
 (cd "$root" && cargo build --release --target "$target" --target-dir "$root/target")
 binary=$root/target/$target/release/rustndrag
 built_for=$(vtool -show-build "$binary" | /usr/bin/awk '$1 == "minos" { print $2 }')
 [ "$built_for" = "$minimum" ] ||
     fail "Das Programm verlangt macOS ${built_for}, in Info.plist steht ${minimum}. Vermutlich stammt es aus einem Build ohne MACOSX_DEPLOYMENT_TARGET. Abhilfe: „rm -r ${root}/target/${target}“ und noch einmal bauen."
+
+! LC_ALL=C /usr/bin/grep -qaF "$HOME/" "$binary" ||
+    fail "Im Programm stehen noch Pfade aus ${HOME}."
 
 # --- Zusammenstellen und signieren -------------------------------------------
 
@@ -99,6 +105,7 @@ new=$work/Rustndrag.app
 mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
 cp -X "$plist" "$new/Contents/Info.plist"
 cp -X "$root/resources/icon.icns" "$new/Contents/Resources/icon.icns"
+cp -X "$root/LICENSE" "$root/THIRD-PARTY-LICENSES" "$new/Contents/Resources/"
 # Die Abfrage zur Bildschirmaufnahme in jeder Sprache.
 cp -RX "$root"/resources/*.lproj "$new/Contents/Resources/"
 cp -X "$binary" "$new/Contents/MacOS/$(plist_value CFBundleExecutable)"

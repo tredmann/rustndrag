@@ -80,6 +80,8 @@ scripts/release.sh
 
 Both variables are required. If Apple rejects the app, the script shows Apple's log and writes no zip.
 
+The app contains `THIRD-PARTY-LICENSES`, the licenses of everything built into it. After every change to `Cargo.lock`, run `scripts/licenses.sh` (needs `cargo install cargo-about --locked --features cli`) and check the differences. Packages without a license text of their own are covered by hand in `licenses/additional.txt`.
+
 Afterwards `dist/Rustndrag.app` carries the Developer ID. Run `bundle.sh` again before you go on developing, because macOS ties the screen recording permission to the signature.
 
 ## Controls in the title row
