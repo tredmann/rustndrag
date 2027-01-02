@@ -40,7 +40,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 | Stage 2a: editor with crop, rectangle, arrow, text, undo, copy and drag | done | `2026-12-31-editor-design.md` |
 | German and English UI, chosen from the language of the Mac | done | `2027-01-01-mehrsprachigkeit-design.md` |
 | Integrated title bar and floating bars in the library | done | `2027-01-01-integrierte-titelleiste-design.md` |
-| Distribution with the user's own Developer ID and notarisation, releases on GitHub | done, steps in `DEVELOPMENT.md` | main design |
+| Distribution with the user's own Developer ID and notarisation, releases on GitHub | done, follow “Checklist for a new version” in `DEVELOPMENT.md` | main design |
 | Stage 2b: oval, highlighter, blur, emoji tool, PNG/JPEG export | on hold, the user is happy with the current features | none yet |
 | Stage 3: folders, own trash, list view, batch rename, timer, last selection, scaling, sharing, printing, menu bar icon, floating window, login item | not started | main design |
 

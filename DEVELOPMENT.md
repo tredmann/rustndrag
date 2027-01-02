@@ -84,6 +84,32 @@ The app contains `THIRD-PARTY-LICENSES`, the licenses of everything built into i
 
 Afterwards `dist/Rustndrag.app` carries the Developer ID. Run `bundle.sh` again before you go on developing, because macOS ties the screen recording permission to the signature.
 
+### Checklist for a new version
+
+Uploading to Apple, pushing and publishing each need the maintainer's consent. `X.Y.Z` stands for the new version.
+
+1. Set the version in `Cargo.toml` and twice in `resources/Info.plist` (`CFBundleShortVersionString` and `CFBundleVersion`), then run `cargo update -p rustndrag --offline` to carry it into `Cargo.lock`. `bundle.sh` stops if `Cargo.toml` and `Info.plist` differ.
+2. If dependencies changed since the last release, run `scripts/licenses.sh` and check the differences.
+3. Run `cargo test` and `cargo clippy --all-targets`.
+4. Commit everything and merge it into `main`. Build from exactly this commit, with a clean working tree.
+5. Run `scripts/release.sh` as shown above. It must end with `source=Notarized Developer ID` and the path of the zip.
+6. Push `main`, then create the release as a draft, which only maintainers can see:
+
+   ```sh
+   (cd dist && shasum -a 256 Rustndrag-X.Y.Z.zip > Rustndrag-X.Y.Z.zip.sha256)
+   gh release create vX.Y.Z --draft --target "$(git rev-parse HEAD)" \
+       --title "Rustndrag X.Y.Z" --notes-file <notes.md> \
+       dist/Rustndrag-X.Y.Z.zip dist/Rustndrag-X.Y.Z.zip.sha256
+   ```
+
+7. Download the zip from the draft on another Mac, so that macOS checks it like any download. Start the app, capture a region, a window and the screen, edit an image and drag it into another app.
+8. Publish with `gh release edit vX.Y.Z --draft=false --latest`. Only now does GitHub create the tag `vX.Y.Z`, on the commit given in step 6.
+9. Check the result: `git fetch --tags`, `git rev-parse 'vX.Y.Z^{commit}'` must give the commit you built, and the zip downloaded from the release page must match its checksum.
+
+If a problem turns up before step 8, delete the draft, fix it and start again at step 4. Never replace the zip of a published release; publish a new version instead.
+
+The README links to the latest release and needs no change.
+
 ## Controls in the title row
 
 The windows have no separate title bar; free space in the top row moves the window. Wrap every control you put there in `title_row::control` (`src/ui/title_row.rs`). Without it, pressing the control moves the window and a double click zooms it.
