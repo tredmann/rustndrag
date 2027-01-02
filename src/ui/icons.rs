@@ -26,3 +26,8 @@ pub fn copy() -> Icon {
         "M6 5 H13 A1 1 0 0 1 14 6 V13 A1 1 0 0 1 13 14 H6 A1 1 0 0 1 5 13 V6 A1 1 0 0 1 6 5 Z M3 11 A1 1 0 0 1 2 10 V3 A1 1 0 0 1 3 2 H10 A1 1 0 0 1 11 3",
     )
 }
+
+/// Häkchen, nach dem Kopieren.
+pub fn check() -> Icon {
+    line_icon("M3 8.5 L6.5 12 L13 4.5")
+}

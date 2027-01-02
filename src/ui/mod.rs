@@ -2,6 +2,7 @@
 
 mod app;
 mod editor;
+mod flights;
 mod grid;
 mod handout;
 mod icons;
