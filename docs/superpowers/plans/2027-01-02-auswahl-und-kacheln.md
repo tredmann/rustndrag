@@ -29,9 +29,9 @@
 
 **Produces:** `LibraryModel::clear_selection(&mut self, cx)`, `Preview::is_wanted(&self) -> bool` für `grid`.
 
-- [ ] Tests schreiben: Lücke, Rand, unter der letzten Zeile, ⌘ und ⇧, Platz neben einem schmalen Bild, Leiste, Rollbalken, Esc mit und ohne Vorschau und in den Feldern, unfertiger Name, Pfeiltaste danach. Sie scheitern.
-- [ ] Umsetzen, Tests laufen durch, `a_short_last_row_at_the_edge_takes_clicks` erwartet neben dem Bild jetzt keine Auswahl.
-- [ ] Commit.
+- [x] Tests schreiben: Lücke, Rand, unter der letzten Zeile, ⌘ und ⇧, Platz neben einem schmalen Bild, Leiste, Rollbalken, Esc mit und ohne Vorschau und in den Feldern, unfertiger Name, Pfeiltaste danach. Sie scheitern.
+- [x] Umsetzen, Tests laufen durch, `a_short_last_row_at_the_edge_takes_clicks` erwartet neben dem Bild jetzt keine Auswahl.
+- [x] Commit.
 
 ### Task 2: Kacheln
 
@@ -39,12 +39,12 @@
 
 **Produces:** `enum TileLook { Bare, Framed, Selected }`, `tile_frame(thumb_size: f32, look: TileLook, cx: &App) -> Div`, `Remains::look`.
 
-- [ ] Tests schreiben: Fläche und Linie je Zustand in beiden Modi, gleiche Maße beim Markieren, ohne Vorschau. Sie scheitern.
-- [ ] Umsetzen, Tests laufen durch.
-- [ ] Commit.
+- [x] Tests schreiben: Fläche und Linie je Zustand in beiden Modi, gleiche Maße beim Markieren, ohne Vorschau. Sie scheitern.
+- [x] Umsetzen, Tests laufen durch.
+- [x] Commit.
 
 ### Task 3: Design und Dokumentation
 
-- [ ] Komponenten in `design/rustndrag.figcraft`, `DESIGN.md`, `CLAUDE.md`, Spec nachziehen.
-- [ ] `cargo test`, `cargo clippy --all-targets`, `cargo +stable fmt --check`, `scripts/bundle.sh`, Prüfung in der App mit Test-Library.
-- [ ] Commit, Review des ganzen Branches.
+- [x] Komponenten in `design/rustndrag.figcraft`, `DESIGN.md`, `CLAUDE.md`, Spec nachziehen.
+- [x] `cargo test`, `cargo clippy --all-targets`, `cargo +stable fmt --check`, `scripts/bundle.sh`, Prüfung in der App mit Test-Library.
+- [x] Commit, Review des ganzen Branches.

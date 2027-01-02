@@ -13,7 +13,7 @@ In SnapNDrag vergrößert die Leertaste den markierten Screenshot in einem eigen
 - Leertaste in der Library öffnet das markierte Bild groß in einem eigenen Fenster, erneute Leertaste schließt es [N].
 - Bei offener Vorschau bewegen die Pfeiltasten die Markierung in der Library, und die Vorschau zeigt das neu markierte Bild [N]. Links und rechts gehen ein Bild weiter, hoch und runter eine Zeile, wie heute im Raster. Das Raster scrollt mit [E].
 - Die Tasten wirken gleich, egal ob gerade die Vorschau oder die Library vorn ist [E].
-- Auch Esc schließt die Vorschau [E].
+- Auch Esc schließt die Vorschau [E]. Ist keine offen, hebt Esc seit 2027-01-02 die Markierung auf ([Spec](2027-01-02-auswahl-und-kacheln-design.md)).
 - Die Vorschau folgt der Markierung auch sonst: bei einem Klick auf ein anderes Bild, nach dem Löschen und nach einer neuen Aufnahme. Ist nichts mehr markiert, schließt sie sich [E].
 - Sind mehrere Bilder markiert, zeigt sie das zuletzt angesteuerte. Eine Pfeiltaste markiert danach wie bisher nur noch ein Bild [E].
 - Ist nichts markiert, passiert bei der Leertaste nichts [E].

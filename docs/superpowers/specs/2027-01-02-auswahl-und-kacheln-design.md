@@ -1,6 +1,6 @@
 # Markierung aufheben und Kacheln ohne Rahmen: Design
 
-Stand: 2027-01-02. Status: vom Nutzer freigegeben.
+Stand: 2027-01-02. Status: vom Nutzer freigegeben, umgesetzt.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** unwidersprochener Vorschlag, **[E]** Entscheidung des Autors.
 
@@ -45,7 +45,7 @@ Entwurf in FigCraft, hell und dunkel, vom Nutzer freigegeben [N].
 
 - `LibraryModel` bekommt eine Funktion, die die Auswahl leert und den Ausgangspunkt für die Pfeiltasten behält.
 - `grid.rs`: Klick ins Leere und Esc; `tile_frame` kennt Kacheln mit und ohne Fläche, auch für `debris.rs`.
-- `design/rustndrag.figcraft`: Komponente „Kachel“ nach dem Entwurf, dazu die einzelne Komponente „Kachel, gezogen“ prüfen.
+- `design/rustndrag.figcraft`: Komponente „Kachel“ nach dem Entwurf, die Ansichten folgen ihr. „Kachel, gezogen“ ist markiert und bleibt, wie sie ist.
 - `DESIGN.md`: Abschnitte zu Kachel, Linien und Tiefe. Die Statustabelle in `CLAUDE.md` bekommt eine Zeile.
 
 ## Prüfung

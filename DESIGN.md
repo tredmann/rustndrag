@@ -139,7 +139,7 @@ This file describes the look as built and the rules behind it. The code is the s
 
 **Creative North Star: "The Light Table"**
 
-Rustndrag is a neutral surface on which pictures lie. Screenshots bring every colour with them, so the interface brings almost none: dark grey or white ground, grey tiles, grey text. What is bright or coloured is either a picture or something the user must notice.
+Rustndrag is a neutral surface on which pictures lie. Screenshots bring every colour with them, so the interface brings almost none: dark grey or white ground, grey text, a grey tile only behind a selected picture. What is bright or coloured is either a picture or something the user must notice.
 
 The controls sit at the edges and step back. The library has no separate title bar and no footer: the traffic lights, the capture buttons and the search share one row, pictures scroll visibly beneath it, and the bar at the bottom left appears only when something is selected or searched.
 
@@ -175,9 +175,9 @@ An almost colourless palette: neutral greys carry the interface, and colour alwa
 ### Neutral
 
 - **Table** (`background`): the ground of every window, the fade at the top of the library, and the opaque backing of the controls in its top row.
-- **Tile** (`muted`): the frame around each picture and the working area of the editor.
+- **Tile** (`muted`): the ground behind a selected picture or one that cannot be shown, and the working area of the editor.
 - **Quiet Text** (`muted-foreground`): file sizes, counts, hints, empty states.
-- **Line** (`border`, `input`): separators, tile outlines, outlines of buttons and fields.
+- **Line** (`border`, `input`): separators, outlines of buttons and fields, the outline of pictures in the library (`input`) and of tiles that cannot show one (`border`).
 - **Bar** (`theme::bar`, #454545 dark, #f5f5f5 light): the floating bars, in dark mode clearly lighter than a tile.
 - **Bar Line** (#6b6b6b dark, #d4d4d4 light): the outline and dividers of the floating bars, and the hover of their icon buttons.
 - **Switch** (`switch`): the track of a switch that is off.
@@ -267,7 +267,7 @@ Only what happens to a picture moves: copying, dragging out and deleting. Motion
 - **Floating bars** are full pills, and what sits inside them is round too: the name field and the 32-point icon buttons.
 - **Colour swatches** are circles.
 - **Handles** on the picture are white squares of 8 with a line of 1 in Handle Blue. Crop frame, object frame and the capture selection have square corners, because they mark exact pixels.
-- **Lines** are 1 wide; the frame of a tile is 2.
+- **Lines** are 1 wide; the frame of a tile is 2. The line around a picture has square corners, like the picture.
 - **Icons** are line drawings on a 16 × 16 grid with a 1.3 stroke, round ends and round joins, in the text colour (`src/ui/icons.rs`).
 
 ## Components
@@ -293,7 +293,7 @@ Search is 240 wide with a magnifier. The name field in the selection bar is a pi
 
 ### Tiles
 
-The picture is the component. It lies fully visible on a grey frame, never cropped to fill it. Name below at 14, file size at 12 in quiet grey, both centred. Selected: a frame of 2 in Selection Blue and the name white on the same blue. A picture that cannot be shown keeps its tile, with a short text and the cause as tooltip.
+The picture is the component. It lies directly on the table with a line of 1 in `input` just outside it, so that dark pictures stay apart from the dark table and white ones from the white. It is always fully visible, never cropped to fill its tile. The tile keeps its size without being drawn, so selecting moves nothing, and all of it takes clicks. Name below at 14, file size at 12 in quiet grey, both centred. Selected: the grey tile with a frame of 2 in Selection Blue instead of the line, and the name white on the same blue. A click beside the tiles or Esc deselects. A picture that cannot be shown keeps a grey tile with a frame of 2 in `border`, with a short text and the cause as tooltip.
 
 ### Floating Bars
 

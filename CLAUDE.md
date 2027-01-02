@@ -50,6 +50,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 | README picture on a coloured background, made with `scripts/readme-picture/` | done | `2027-01-02-readme-bild-design.md` |
 | Animation for copying and dragging out, in the library and the editor | done, released with 1.2.0 | `2027-01-02-animation-kopieren-ziehen-design.md` |
 | Animation for deleting in the library | done, released with 1.3.0 | `2027-01-02-animation-loeschen-design.md` |
+| Deselecting in the library, tiles without a frame unless selected | done, not released yet; renew the README picture before the release | `2027-01-02-auswahl-und-kacheln-design.md` |
 | Stage 2b: oval, highlighter, blur, emoji tool, PNG/JPEG export | on hold, the user is happy with the current features | none yet |
 | Stage 3: folders, own trash, list view, batch rename, timer, last selection, scaling, sharing, printing, menu bar icon, floating window, login item | not started | main design |
 
