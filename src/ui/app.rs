@@ -23,7 +23,7 @@ use super::model::LibraryModel;
 use super::preview::{Preview, Viewer};
 use super::strings;
 use super::title_row;
-use super::updates::Updater;
+use super::updates::{UpdateGate, Updater};
 use crate::capture::{CaptureBackend, CaptureError, CaptureFlow, Captured, Frozen, Selection};
 use crate::hotkeys::{HotkeyError, Hotkeys, SystemRegistrar};
 use crate::library::{CaptureMode, Store, StoreError};
@@ -157,6 +157,7 @@ pub struct AppState {
     view: WeakEntity<LibraryWindow>,
     /// Nur in Releases, siehe `start_updater`.
     updater: Option<Rc<dyn Updater>>,
+    update_gate: Rc<UpdateGate>,
     /// Fehlt in Tests, dann gibt es keine Vorschau.
     preview: Option<Rc<Preview>>,
     /// Ob die Kopien fehlender Einträge schon aufgeräumt sind.
@@ -242,6 +243,7 @@ impl AppState {
             let reason = reason.clone();
             model.update(cx, |model, cx| model.report(reason, cx));
         }
+        let update_gate = Rc::new(UpdateGate::new(model.read(cx).jobs().clone()));
         cx.set_global(AppState {
             model,
             store,
@@ -262,6 +264,7 @@ impl AppState {
             mouse_pressed: platform::is_left_mouse_pressed,
             view: WeakEntity::new_invalid(),
             updater: None,
+            update_gate,
             preview: None,
             swept: false,
             keeps_settings: true,
@@ -310,9 +313,13 @@ impl AppState {
     }
 
     /// Der einzige Einstieg für Knöpfe, Menü und Hotkeys. Läuft schon eine
-    /// Aufnahme oder wird die App beendet, passiert nichts.
+    /// Aufnahme, wird die App beendet oder ist ein Hinweis zu einem Update offen,
+    /// passiert nichts.
     pub fn start_capture(mode: CaptureMode, cx: &mut App) {
         let state = cx.global::<AppState>();
+        if state.update_gate.is_alert_open() {
+            return;
+        }
         let settings = state.settings.clone();
         let flow = match &state.flow {
             Ok(flow) => flow.clone(),
@@ -391,6 +398,8 @@ impl AppState {
         }
         if leaving && last {
             AppState::quit(cx);
+        } else if last {
+            AppState::show_postponed_update(cx);
         }
     }
 

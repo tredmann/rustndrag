@@ -22,4 +22,4 @@ pub use jobs::{Job, Jobs};
 pub use library_window::LibraryWindow;
 pub use model::{Direction, LibraryEvent, LibraryModel};
 pub use preview::Viewer;
-pub use updates::Updater;
+pub use updates::{UpdateGate, Updater};

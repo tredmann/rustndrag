@@ -4,12 +4,14 @@
 //! kommt der Build ohne es aus. Zum Neustart schickt Sparkle der App dieselbe Bitte
 //! wie „Beenden“ im Dock; sie läuft über `quit_requests`.
 
+use std::rc::Rc;
+
 use objc2::rc::{Allocated, Retained};
-use objc2::runtime::{AnyClass, AnyObject, Bool};
-use objc2::{MainThreadMarker, msg_send};
+use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_foundation::{NSBundle, NSError, NSNumber, NSString};
 
-use crate::ui::Updater;
+use crate::ui::{UpdateGate, Updater};
 
 const FRAMEWORK: &str = "Sparkle.framework";
 
@@ -30,7 +32,44 @@ fn info(key: &str) -> Option<Retained<AnyObject>> {
     NSBundle::mainBundle().objectForInfoDictionaryKey(&NSString::from_str(key))
 }
 
+define_class!(
+    // SAFETY: `NSObject` stellt keine Bedingungen an Unterklassen, und
+    // `DriverDelegate` implementiert `Drop` nicht.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "RustndragUpdateDelegate"]
+    #[ivars = Rc<UpdateGate>]
+    struct DriverDelegate;
+
+    // SAFETY: Die Signaturen sind die aus `SPUStandardUserDriverDelegate.h`. Sparkle
+    // ruft sie auf dem Hauptthread auf.
+    impl DriverDelegate {
+        /// Nur dann fragt Sparkle vor einem Fenster, das niemand verlangt hat.
+        #[unsafe(method(supportsGentleScheduledUpdateReminders))]
+        fn supports_reminders(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(standardUserDriverShouldHandleShowingScheduledUpdate:andInImmediateFocus:))]
+        fn should_show(&self, _update: &AnyObject, _focus: Bool) -> bool {
+            self.ivars().may_show()
+        }
+
+        #[unsafe(method(standardUserDriverWillShowModalAlert))]
+        fn alert_opens(&self) {
+            self.ivars().set_alert_open(true);
+        }
+
+        #[unsafe(method(standardUserDriverDidShowModalAlert))]
+        fn alert_closed(&self) {
+            self.ivars().set_alert_open(false);
+        }
+    }
+);
+
 pub struct Sparkle {
+    /// Sparkle hält ihn nicht fest.
+    _delegate: Retained<DriverDelegate>,
     /// Hält `updater` am Leben und stellt dessen Fenster.
     _controller: Retained<AnyObject>,
     updater: Retained<AnyObject>,
@@ -38,22 +77,24 @@ pub struct Sparkle {
 
 impl Sparkle {
     /// Lädt das Framework und beginnt mit der täglichen Suche.
-    pub fn start() -> Result<Sparkle, String> {
-        MainThreadMarker::new().ok_or("not on the main thread")?;
+    pub fn start(gate: Rc<UpdateGate>) -> Result<Sparkle, String> {
+        let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
         load()?;
         let class = AnyClass::get(c"SPUStandardUpdaterController")
             .ok_or_else(|| format!("{FRAMEWORK}: SPUStandardUpdaterController"))?;
-        let nothing = None::<&AnyObject>;
+        let delegate = DriverDelegate::alloc(mtm).set_ivars(gate);
+        // SAFETY: `init` von `NSObject` hat diese Signatur, die Ivars sind gesetzt.
+        let delegate: Retained<DriverDelegate> = unsafe { msg_send![super(delegate), init] };
         // SAFETY: Klasse und Signaturen stammen aus `SPUStandardUpdaterController.h`
-        // der festgelegten Version, und dies ist der Hauptthread. Beide Delegates
-        // dürfen fehlen.
+        // der festgelegten Version, und dies ist der Hauptthread. Der erste Delegate
+        // darf fehlen, der zweite lebt so lange wie `Sparkle`.
         let (controller, updater) = unsafe {
             let controller: Allocated<AnyObject> = msg_send![class, alloc];
             let controller: Retained<AnyObject> = msg_send![
                 controller,
                 initWithStartingUpdater: false,
-                updaterDelegate: nothing,
-                userDriverDelegate: nothing,
+                updaterDelegate: None::<&AnyObject>,
+                userDriverDelegate: &*delegate,
             ];
             let updater: Retained<AnyObject> = msg_send![&*controller, updater];
             (controller, updater)
@@ -64,6 +105,7 @@ impl Sparkle {
             unsafe { msg_send![&*updater, startUpdater: _] };
         started.map_err(|err| err.localizedDescription().to_string())?;
         Ok(Sparkle {
+            _delegate: delegate,
             _controller: controller,
             updater,
         })

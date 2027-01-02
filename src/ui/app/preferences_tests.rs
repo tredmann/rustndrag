@@ -746,3 +746,62 @@ fn updater_that_fails_to_start_is_reported(cx: &mut TestAppContext) {
         );
     });
 }
+
+fn end_capture(job: JobGuard, cx: &mut TestAppContext) {
+    cx.update(|cx| AppState::capture_ended(Ok(Captured::default()), job, cx));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn postponed_update_is_shown_after_the_last_capture(cx: &mut TestAppContext) {
+    let _app = Harness::new(Settings::default(), &[], cx);
+    let updater = with_updater(cx);
+    let (jobs, gate) = cx.read(|cx| (AppState::jobs(cx), AppState::update_gate(cx)));
+    let first = jobs.start(Job::Capture).unwrap();
+    let second = jobs.start(Job::Capture).unwrap();
+    assert!(!gate.may_show());
+    end_capture(first, cx);
+    assert_eq!(updater.checks.get(), 0);
+    end_capture(second, cx);
+    assert_eq!(updater.checks.get(), 1);
+    let third = jobs.start(Job::Capture).unwrap();
+    end_capture(third, cx);
+    assert_eq!(updater.checks.get(), 1);
+}
+
+#[gpui::test]
+fn postponed_update_does_not_disturb_quitting(cx: &mut TestAppContext) {
+    let _app = Harness::new(Settings::default(), &[], cx);
+    let updater = with_updater(cx);
+    let (jobs, gate) = cx.read(|cx| (AppState::jobs(cx), AppState::update_gate(cx)));
+    let capture = jobs.start(Job::Capture).unwrap();
+    assert!(!gate.may_show());
+    jobs.close();
+    end_capture(capture, cx);
+    assert_eq!(updater.checks.get(), 0);
+}
+
+#[gpui::test]
+fn search_during_a_capture_waits_for_its_end(cx: &mut TestAppContext) {
+    let _app = Harness::new(Settings::default(), &[], cx);
+    let updater = with_updater(cx);
+    let capture = cx.read(AppState::jobs).start(Job::Capture).unwrap();
+    cx.update(AppState::check_for_updates);
+    cx.run_until_parked();
+    assert_eq!(updater.checks.get(), 0);
+    end_capture(capture, cx);
+    assert_eq!(updater.checks.get(), 1);
+}
+
+#[gpui::test]
+fn no_capture_starts_beside_a_modal_alert(cx: &mut TestAppContext) {
+    let _app = Harness::new(Settings::default(), &[], cx);
+    let (jobs, gate) = cx.read(|cx| (AppState::jobs(cx), AppState::update_gate(cx)));
+    gate.set_alert_open(true);
+    cx.update(|cx| AppState::start_capture(CaptureMode::Screen, cx));
+    assert!(jobs.pending().is_empty());
+    gate.set_alert_open(false);
+    cx.update(|cx| AppState::start_capture(CaptureMode::Screen, cx));
+    assert_eq!(jobs.pending(), [Job::Capture]);
+    cx.run_until_parked();
+}
