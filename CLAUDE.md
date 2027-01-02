@@ -20,6 +20,7 @@ For a bug, the cause may be investigated first. The fix itself needs a spec; for
 - Change components and variables, not single copies in the views.
 - Drive it with `/Applications/FigCraft.app/Contents/MacOS/figcraft-cli mcp`, with `design/` as automation read and write root; use `--headless`. The open window refuses this folder until it is set as agent folder in FigCraft (Preferences › AI agents). Save or close the file there before editing it headless, and reload it afterwards. Port 7100 is not needed.
 - The file is public like the rest of the repository: placeholder images only, no real screenshots.
+- `DESIGN.md` describes the look and its rules, `PRODUCT.md` users, purpose and principles (both English). Read them before design work, and update `DESIGN.md` when a rule or value changes.
 
 ## Specs are committed
 
