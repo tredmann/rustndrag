@@ -45,6 +45,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 | Automatic updates with Sparkle from the GitHub releases, from 1.1.0 | done, first real update still to come | `2027-01-02-automatische-updates-design.md` |
 | Smaller releases with the Cargo profile `dist` | done, released with 1.1.1 | `2027-01-02-kleinere-app-design.md` |
 | New app icon | done, released with 1.1.1 | `2027-01-02-app-icon-design.md` |
+| Lighter dark mode, floating bars with their own colours | done, not released yet | `2027-01-02-hellerer-hintergrund-design.md` |
 | Stage 2b: oval, highlighter, blur, emoji tool, PNG/JPEG export | on hold, the user is happy with the current features | none yet |
 | Stage 3: folders, own trash, list view, batch rename, timer, last selection, scaling, sharing, printing, menu bar icon, floating window, login item | not started | main design |
 
@@ -94,6 +95,7 @@ Library, settings and cache then all live in that folder. Start the app with `op
 | `src/ui/title_row.rs`, `src/ui/icons.rs` | top row that replaces the title bar in all windows (wrap its controls in `control`), line icons |
 | `src/ui/library_window/bars.rs` | title row, fade, selection bar, hits and zoom of the library |
 | `src/ui/editor/` | editor window: `canvas` (view and layers), `tools`, `typing`, `cropping`, `passing` (copy and drag), `toolbar` |
+| `src/ui/theme.rs` | the colours that differ from `gpui-component`: dark mode, selection, floating bars; call its `init` instead of `gpui_component::init` |
 | `src/ui/updates.rs`, `src/ui/app/updates.rs` | `Updater` trait, when it runs, keeping captures and update windows apart |
 | `src/ui/handout.rs` | copy and drag, shared by library and editor |
 | `src/ui/jobs.rs` | accepted work that must finish before the app quits |

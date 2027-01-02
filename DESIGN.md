@@ -2,24 +2,33 @@
 name: Rustndrag
 description: A neutral light table for screenshots, in a native Mac window
 colors:
-  background-dark: "#0a0a0a"
+  background-dark: "#1e1e1e"
   background-light: "#ffffff"
   foreground-dark: "#fafafa"
   foreground-light: "#0a0a0a"
-  muted-dark: "#262626"
+  muted-dark: "#2c2c2c"
   muted-light: "#f5f5f5"
-  muted-foreground-dark: "#a3a3a3"
+  muted-foreground-dark: "#a8a8a8"
   muted-foreground-light: "#737373"
-  border-dark: "#262626"
+  border-dark: "#363636"
   border-light: "#e5e5e5"
-  input-dark: "#2f2f2f"
+  input-dark: "#454545"
   input-light: "#e5e5e5"
-  switch-dark: "#404040"
+  switch-dark: "#545454"
   switch-light: "#d4d4d4"
   primary-dark: "#fafafa"
   primary-light: "#171717"
-  selected: "#0a5fd8"
+  selected-dark: "#1f6fe5"
+  selected-light: "#0a5fd8"
   on-selected: "#ffffff"
+  bar-dark: "#454545"
+  bar-light: "#f5f5f5"
+  bar-border-dark: "#6b6b6b"
+  bar-border-light: "#d4d4d4"
+  bar-field-dark: "#2c2c2c"
+  bar-field-light: "#ffffff"
+  bar-count-dark: "#c8c8c8"
+  bar-count-light: "#666666"
   accent-blue-dark: "#60a5fa"
   accent-blue-light: "#2563eb"
   danger-dark: "#f87171"
@@ -81,18 +90,24 @@ components:
     backgroundColor: "{colors.muted-light}"
     rounded: "{rounded.radius}"
     padding: "4px"
-  tile-label-selected:
-    backgroundColor: "{colors.selected}"
+  tile-label-selected-dark:
+    backgroundColor: "{colors.selected-dark}"
+    textColor: "{colors.on-selected}"
+    typography: "{typography.body}"
+    rounded: "{rounded.label}"
+    padding: "0 4px"
+  tile-label-selected-light:
+    backgroundColor: "{colors.selected-light}"
     textColor: "{colors.on-selected}"
     typography: "{typography.body}"
     rounded: "{rounded.label}"
     padding: "0 4px"
   selection-bar-dark:
-    backgroundColor: "{colors.muted-dark}"
+    backgroundColor: "{colors.bar-dark}"
     rounded: "{rounded.full}"
     height: "44px"
   selection-bar-light:
-    backgroundColor: "{colors.muted-light}"
+    backgroundColor: "{colors.bar-light}"
     rounded: "{rounded.full}"
     height: "44px"
   small-bar:
@@ -102,8 +117,14 @@ components:
   icon-button:
     rounded: "{rounded.full}"
     size: "32px"
-  drag-label:
-    backgroundColor: "{colors.selected}"
+  drag-label-dark:
+    backgroundColor: "{colors.selected-dark}"
+    textColor: "{colors.on-selected}"
+    typography: "{typography.body}"
+    rounded: "{rounded.radius}"
+    padding: "4px 8px"
+  drag-label-light:
+    backgroundColor: "{colors.selected-light}"
     textColor: "{colors.on-selected}"
     typography: "{typography.body}"
     rounded: "{rounded.radius}"
@@ -112,13 +133,13 @@ components:
 
 # Design System: Rustndrag
 
-This file describes the look as built and the rules behind it. The code is the source of truth for values, and `design/rustndrag.figcraft` holds the editable views and components. Colour names follow the code (`theme.*` of `gpui-component`); `-dark` and `-light` are the two modes. `px` in this file means points on the Mac.
+This file describes the look as built and the rules behind it. The code is the source of truth for values, and `design/rustndrag.figcraft` holds the editable views and components. Colour names follow the code (`theme.*` of `gpui-component`, and `src/ui/theme.rs`, which changes some dark colours and adds those for selection and bars); `-dark` and `-light` are the two modes. `px` in this file means points on the Mac.
 
 ## Overview
 
 **Creative North Star: "The Light Table"**
 
-Rustndrag is a neutral surface on which pictures lie. Screenshots bring every colour with them, so the interface brings almost none: near-black or white ground, grey tiles, grey text. What is bright or coloured is either a picture or something the user must notice.
+Rustndrag is a neutral surface on which pictures lie. Screenshots bring every colour with them, so the interface brings almost none: dark grey or white ground, grey tiles, grey text. What is bright or coloured is either a picture or something the user must notice.
 
 The controls sit at the edges and step back. The library has no separate title bar and no footer: the traffic lights, the capture buttons and the search share one row, pictures scroll visibly beneath it, and the bar at the bottom left appears only when something is selected or searched.
 
@@ -142,7 +163,7 @@ An almost colourless palette: neutral greys carry the interface, and colour alwa
 
 ### Secondary
 
-- **Selection Blue** (`selected`, #0a5fd8 in both modes): the frame around a selected picture, the fill behind its name, and the label that follows the pointer while dragging. Text on it is white.
+- **Selection Blue** (`theme::selected`, #1f6fe5 dark, #0a5fd8 light): the frame around a selected picture, the fill behind its name, and the label that follows the pointer while dragging. Text on it is white.
 - **Handle Blue** (`accent-blue`, `theme.blue`, #60a5fa dark, #2563eb light): frames, handles, caret and text selection in the editor. Never part of the saved image.
 
 ### Tertiary
@@ -154,20 +175,24 @@ An almost colourless palette: neutral greys carry the interface, and colour alwa
 ### Neutral
 
 - **Table** (`background`): the ground of every window, the fade at the top of the library, and the opaque backing of the controls in its top row.
-- **Tile** (`muted`): the frame around each picture, the floating bars and the working area of the editor.
+- **Tile** (`muted`): the frame around each picture and the working area of the editor.
 - **Quiet Text** (`muted-foreground`): file sizes, counts, hints, empty states.
 - **Line** (`border`, `input`): separators, tile outlines, outlines of buttons and fields.
-- **Bar Line** (`switch`): the outline and dividers of the floating bars, and the hover of their icon buttons. It is also the track of a switch that is off.
+- **Bar** (`theme::bar`, #454545 dark, #f5f5f5 light): the floating bars, in dark mode clearly lighter than a tile.
+- **Bar Line** (#6b6b6b dark, #d4d4d4 light): the outline and dividers of the floating bars, and the hover of their icon buttons.
+- **Switch** (`switch`): the track of a switch that is off.
 
 ### Named Rules
 
 **The Pictures Own the Colour Rule.** A new control is neutral. Colour is allowed for selection, for editor handles, for errors and warnings, and for the annotation swatches. The lagoon blue of the app icon (#00A3C4) stays in the icon.
 
-**The Theme First Rule.** Colours come from `cx.theme()`, so both modes work. Selection Blue, the annotation colours and the black and white of the capture overlay are the fixed exceptions.
+**The Theme First Rule.** Colours come from `cx.theme()`, or from `src/ui/theme.rs` for selection and bars, so both modes work. The annotation colours and the black and white of the capture overlay are the fixed exceptions.
+
+**The Bar Is Not a Tile Rule.** In dark mode a bar never has the colour of a tile, because it lies over tiles. Line and shadow alone do not separate them.
 
 ### Known Gaps
 
-In light mode two pairings fall below 4.5:1, calculated from the values above: Quiet Text on a bar (`#737373` on `#f5f5f5`, about 4.35:1) and Danger as small text (`#ef4444` on white, about 3.8:1). Do not copy them into new places.
+In light mode Danger as small text (`#ef4444` on white) reaches only about 3.8:1, calculated from the values above. Do not copy it into new places.
 
 ## Typography
 
@@ -203,7 +228,7 @@ German labels are often longer than English ones. A layout is finished only when
 
 ## Elevation & Depth
 
-Depth comes from tone: tiles are one step lighter than the table in dark mode and one step darker in light mode. Only what floats above the pictures casts a shadow.
+Depth comes from tone: in dark mode tiles are one step lighter than the table and bars clearly lighter than tiles; in light mode tiles are one step darker than the table. Only what floats above the pictures casts a shadow.
 
 ### Shadow Vocabulary
 
@@ -253,7 +278,7 @@ The picture is the component. It lies fully visible on a grey frame, never cropp
 
 ### Floating Bars
 
-The signature component. A pill in the tile colour with a line and a shadow: 44 high for the selection, 36 for hits and zoom. With one picture selected it shows name, count, edit and copy; with several, the count and copy; during a search without a selection, the hits. Otherwise the left side is empty. Clicks stop at the bar, scrolling passes through.
+The signature component. A pill in its own colour with a line and a shadow: 44 high for the selection, 36 for hits and zoom. With one picture selected it shows name, count, edit and copy; with several, the count and copy; during a search without a selection, the hits. Otherwise the left side is empty. Clicks stop at the bar, scrolling passes through.
 
 ### Message Strips
 
@@ -272,7 +297,7 @@ Always black and white, whatever the mode, because it lies on any picture. The s
 ### Do:
 
 - **Do** keep controls neutral and leave colour to the pictures.
-- **Do** mark selection in the library with #0a5fd8 and white text, in both modes.
+- **Do** mark selection in the library with `theme::selected` and white text.
 - **Do** show a control only when it applies, or keep it in place at half opacity if its disappearance would move other things.
 - **Do** wrap every control in the title row in `title_row::control`, so that dragging it does not move the window.
 - **Do** give every control without a word a tooltip and an accessibility label.
