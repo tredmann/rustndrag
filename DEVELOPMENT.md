@@ -63,7 +63,24 @@ If the identity is missing or its name is ambiguous, `bundle.sh` stops. It never
 
 To make sure Rustndrag is never signed with certain certificates, list them in `scripts/identity.local`, one name per line. They are compared with the name and the subject of the certificate. Git ignores this file.
 
-The certificate is only valid on your own Mac. Distribution to other Macs, with a Developer ID and notarization, is still to be done.
+The certificate is only valid on your own Mac. For other Macs, use `release.sh`.
+
+## Releasing for other Macs
+
+`release.sh` signs the app with a Developer ID, has Apple notarize it and writes `dist/Rustndrag-<version>.zip`. This uploads the app to Apple. You need a paid Apple Developer membership and, once:
+
+1. a “Developer ID Application” certificate with its private key in your login keychain,
+2. an app-specific password for your Apple Account, stored as a profile in your keychain: `xcrun notarytool store-credentials <profile>`.
+
+```sh
+RUSTNDRAG_SIGN_IDENTITY="Developer ID Application: <name> (<team id>)" \
+RUSTNDRAG_NOTARY_PROFILE=<profile> \
+scripts/release.sh
+```
+
+Both variables are required. If Apple rejects the app, the script shows Apple's log and writes no zip.
+
+Afterwards `dist/Rustndrag.app` carries the Developer ID. Run `bundle.sh` again before you go on developing, because macOS ties the screen recording permission to the signature.
 
 ## Controls in the title row
 
