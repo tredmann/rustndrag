@@ -1,5 +1,6 @@
 #!/bin/bash
-# Erzeugt THIRD-PARTY-LICENSES neu, nötig nach jeder Änderung an Cargo.lock.
+# Erzeugt THIRD-PARTY-LICENSES neu, nötig nach jeder Änderung an Cargo.lock oder an
+# der Version von Sparkle.
 # Braucht cargo-about: cargo install cargo-about --locked --features cli
 set -euo pipefail
 
@@ -30,6 +31,15 @@ sed -E 's/^Copyright \(c\) <year> <(owner|copyright holders)>\.? *$/Copyright (c
 cat licenses/additional.txt >> "$work/result"
 
 cargo metadata --locked --format-version 1 --filter-platform aarch64-apple-darwin > "$work/metadata"
+# Trennlinie, Name und Lizenztext ans Ende.
+append() {
+    {
+        printf '\n%s\n%s\n\n' "$(printf '%.0s-' {1..80})" "$1"
+        cat "$2"
+        echo
+    } >> "$work/result"
+}
+
 for entry in "${own_texts[@]}"; do
     package=${entry%%/*}
     manifest=$(/usr/bin/python3 -c '
@@ -39,12 +49,12 @@ if len(found) == 1: print(found[0])' "$work/metadata" "$package")
     [ -n "$manifest" ] || fail "Das Paket ${package} fehlt oder kommt mehrfach vor."
     text=$(dirname "$manifest")/${entry#*/}
     [ -f "$text" ] || fail "${entry} fehlt."
-    {
-        printf '\n%s\n%s\n\n' "$(printf '%.0s-' {1..80})" "$package"
-        cat "$text"
-        echo
-    } >> "$work/result"
+    append "$package" "$text"
 done
+
+# Nennt auch die Lizenzen dessen, was in Sparkle steckt.
+sparkle=$(scripts/sparkle.sh)
+append Sparkle "$sparkle/LICENSE"
 
 mv "$work/result" THIRD-PARTY-LICENSES
 echo "Fertig: THIRD-PARTY-LICENSES"
