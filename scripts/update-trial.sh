@@ -7,7 +7,7 @@
 #   RUSTNDRAG_SIGN_IDENTITY   genauer Name, „Developer ID Application: …“ (Pflicht)
 #
 # Die App hat eine eigene Kennung, damit sie weder die Berechtigung noch die
-# Vorgaben der echten berührt. Danach trägt dist/Rustndrag.app die Developer ID.
+# Vorgaben der echten berührt, und eine eigene Library im Zielordner. Danach trägt dist/Rustndrag.app die Developer ID.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -53,6 +53,12 @@ make_app() {
     /usr/bin/plutil -replace CFBundleShortVersionString -string "$1" "$plist"
     /usr/bin/plutil -replace CFBundleVersion -string "$1" "$plist"
     /usr/bin/plutil -replace CFBundleIdentifier -string app.rustndrag.Rustndrag.UpdateTrial "$plist"
+    /usr/bin/plutil -replace CFBundleName -string "Rustndrag Versuch" "$plist"
+    /usr/bin/plutil -replace CFBundleDisplayName -string "Rustndrag Versuch" "$plist"
+    # Nicht über „open --env“: Nach dem Update startet Sparkle die App ohne diese
+    # Angabe, und sie öffnete dann die echte Library.
+    /usr/libexec/PlistBuddy -c "Add :LSEnvironment dict" \
+        -c "Add :LSEnvironment:RUSTNDRAG_LIBRARY string $target/library" "$plist"
     /usr/bin/plutil -replace SUFeedURL -string "http://localhost:$port/appcast.xml" "$plist"
     /usr/bin/plutil -replace SUPublicEDKey -string "$public" "$plist"
     /usr/bin/plutil -replace RustndragUpdateTrial -bool true "$plist"
@@ -61,6 +67,7 @@ make_app() {
     /usr/bin/codesign --verify --strict --deep "$app"
 }
 
+mkdir "$target/library"
 make_app "$old" "$target/app"
 make_app "$new" "$target/new"
 mkdir "$target/feed"
@@ -72,5 +79,5 @@ printf '## Trial\n\n- Only for testing updates\n' > "$target/feed/Rustndrag-$new
 cat <<END
 Fertig. So geht es weiter:
   (cd "$target/feed" && python3 -m http.server $port --bind 127.0.0.1)
-  open --env RUSTNDRAG_LIBRARY=<Testordner> "$target/app/Rustndrag.app"
+  open "$target/app/Rustndrag.app"
 END

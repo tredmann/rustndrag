@@ -103,6 +103,15 @@ Vor allem anderen klärt ein Versuch mit zwei lokalen Versionen, signiert mit de
 
 Der Versuch läuft mit eigener Library und ersetzt nicht `/Applications/Rustndrag.app`. Weil der Updater dabei an sein muss, darf der Versuchsbau die Sperre durch `RUSTNDRAG_LIBRARY` umgehen; im Release geht das nicht. Scheitert einer der Punkte, wird vor dem Weiterbauen neu entschieden.
 
+**Ergebnis vom 2027-01-02** mit `scripts/update-trial.sh`:
+
+- Sparkle lädt aus dem Rust-Programm, das Update-Fenster erscheint auf Deutsch, Update und Neustart gelingen.
+- Ein im Editor noch offener Text war nach dem Update gespeichert. Sparkle schickt je Klick genau eine Bitte zu beenden; sie läuft über denselben Weg wie „Beenden“ im Dock. Ein eigener Weg für Updates ist deshalb nicht nötig [E].
+- Automatisch geladen, wird das Update beim Beenden eingespielt. Ein Zip mit einem veränderten Byte wird abgelehnt, die alte Version bleibt.
+- **Nicht geprüft:** ob die Berechtigung zur Bildschirmaufnahme ein Update übersteht. Der Versuch kam nicht so weit, und der Nutzer hat entschieden, trotzdem weiterzumachen [N]. Dafür spricht, dass beide Versionen für macOS dieselbe Signaturanforderung haben. Das erste echte Update zeigt es.
+- **Nicht geprüft:** eine Aufnahme per Hotkey, während ein Hinweis von Sparkle wie „neueste Version“ offen ist. Solche Hinweise sind modal, und macOS gäbe der Auswahl dann weder Maus noch Tasten. Solange einer offen ist, startet deshalb keine Aufnahme [E].
+- Der Versuch hat eine eigene Kennung und trägt den Ordner seiner Library fest in sich: Sparkle startet die App ohne die Umgebungsvariablen neu, und sie öffnete sonst die echte Library [E].
+
 ## Prüfung
 
 **Automatisch:** Menüpunkt und Abschnitt erscheinen nur mit Updater; die Schalter lesen und setzen den Wert des Updaters; kein Update-Fenster während einer Aufnahme; Neustart mit offener und mit nicht speicherbarer Bearbeitung; alle Texte in beiden Sprachen.
