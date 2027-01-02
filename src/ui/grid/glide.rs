@@ -2,6 +2,7 @@
 //! Raster verschiebt sie beim Zeichnen.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::time::Instant;
 
 use gpui::{Pixels, Point, point, px};
@@ -20,6 +21,9 @@ pub(super) struct Glide {
     /// Scrollposition danach. Fest steht sie erst nach dem ersten Zeichnen.
     scrolled_after: Option<Pixels>,
     drawn: bool,
+    /// Zu viele Kacheln kämen von außerhalb. Dann gleitet keine, sonst wäre das
+    /// Fenster erst einmal leer.
+    too_far: bool,
 }
 
 impl Glide {
@@ -38,6 +42,7 @@ impl Glide {
             scrolled_before: scrolled,
             scrolled_after: None,
             drawn: false,
+            too_far: false,
         }
     }
 
@@ -48,10 +53,34 @@ impl Glide {
 
     /// Die Liste begrenzt die Scrollposition erst beim Zeichnen und fragt vorher schon
     /// einmal zum Messen. Deshalb gilt im ersten Bild die letzte Meldung.
-    pub fn scrolled(&mut self, scrolled: Pixels) {
-        if !self.drawn {
-            self.scrolled_after = Some(scrolled);
+    ///
+    /// `columns` Kacheln, also eine Zeile, müssen schon vorher zu sehen gewesen sein.
+    /// `rows` sind die gezeichneten Stellen, `is_visible` beurteilt einen Platz im
+    /// ungescrollten Raster.
+    pub fn scrolled(
+        &mut self,
+        scrolled: Pixels,
+        columns: usize,
+        rows: Range<usize>,
+        place: impl Fn(usize) -> Point<Pixels>,
+        is_visible: impl Fn(Point<Pixels>) -> bool,
+    ) {
+        if self.drawn {
+            return;
         }
+        self.scrolled_after = Some(scrolled);
+        self.too_far = false;
+        let visible = rows.filter(|&position| is_visible(place(position)));
+        let (mut all, mut seen) = (0, 0);
+        for position in visible {
+            let Some(id) = self.order.get(position) else {
+                break;
+            };
+            let start = place(position) + self.offset(id, position, &place, self.started);
+            all += 1;
+            seen += usize::from(is_visible(start));
+        }
+        self.too_far = seen < columns.min(all);
     }
 
     pub fn is_for<'a>(&self, order: impl Iterator<Item = &'a str>) -> bool {
@@ -68,7 +97,7 @@ impl Glide {
         now: Instant,
     ) -> Point<Pixels> {
         let left = motion::glide_left(now - self.started);
-        if left == 0. {
+        if left == 0. || self.too_far {
             return Point::default();
         }
         let moved = self
@@ -137,11 +166,12 @@ mod tests {
     fn scrolling_and_an_earlier_glide_add_up() {
         let mut glide = glide(&[5], &[("b", point(px(3.), px(4.)))]);
         glide.begin_frame();
-        glide.scrolled(px(-50.));
-        glide.scrolled(px(-20.));
+        let scrolled = |glide: &mut Glide, to| glide.scrolled(px(to), 4, 0..3, place, |_| true);
+        scrolled(&mut glide, -50.);
+        scrolled(&mut glide, -20.);
         glide.begin_frame();
         // Späteres Scrollen nimmt die Kacheln einfach mit.
-        glide.scrolled(px(-10.));
+        scrolled(&mut glide, -10.);
         let now = glide.started;
         assert_eq!(glide.offset("a", 0, place, now), point(px(0.), px(-30.)));
         assert_eq!(glide.offset("b", 1, place, now), point(px(3.), px(-26.)));

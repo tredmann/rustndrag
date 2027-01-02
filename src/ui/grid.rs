@@ -659,8 +659,18 @@ impl Grid {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let columns = self.layout.columns;
+        let height = self.below_inset().viewport_bounds().size.height;
         if let Some((glide, _)) = &mut self.glide {
-            glide.scrolled(self.scroll.offset().y);
+            let scrolled = self.scroll.offset().y;
+            let (layout, thumb_size) = (self.layout, self.thumb_size);
+            // Es zählt, wo die Mitte des Bilds liegt.
+            let is_visible = |place: Point<Pixels>| {
+                let middle = place.y + scrolled + px(thumb_size * ASPECT / 2.);
+                middle > px(0.) && middle < height
+            };
+            let drawn = rows.start * columns..(rows.end + 1) * columns;
+            let place = |position| layout.place(position, thumb_size);
+            glide.scrolled(scrolled, columns, drawn, place, is_visible);
         }
         let model = self.model.read(cx);
         let count = model.visible().len();

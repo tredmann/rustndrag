@@ -103,6 +103,47 @@ fn gliding_starts_where_the_tiles_were_seen(cx: &mut TestAppContext) {
     assert_eq!(origin(40, &mut cx), after);
 }
 
+/// So viele Kacheln sind wenigstens zur Hälfte zu sehen.
+fn in_view(cx: &mut VisualTestContext) -> usize {
+    (1..=60)
+        .filter_map(|number| cell(number, cx))
+        .filter(|tile| (px(52.)..px(680.)).contains(&tile.center().y))
+        .count()
+}
+
+/// Springt das Raster weit, wären alle Kacheln erst einmal draußen.
+#[gpui::test]
+fn the_window_is_never_empty_after_a_far_jump(cx: &mut TestAppContext) {
+    for selected in [&["01"][..], &["02", "30", "55"]] {
+        let (_dir, mut cx) = numbered_library(60, cx);
+        select(selected, &mut cx);
+        scroll(point(px(400.), px(300.)), 9000., &mut cx);
+        cx.run_until_parked();
+        assert!(cell(1, &mut cx).is_none());
+        cx.simulate_keystrokes("backspace");
+        cx.run_until_parked();
+        assert!(in_view(&mut cx) >= 12, "{}", in_view(&mut cx));
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    // Alles Sichtbare gelöscht: Was nachkommt, war vorher weit unten.
+    let (_dir, mut cx) = numbered_library(60, cx);
+    let names: Vec<String> = (1..=40).map(|number| format!("{number:02}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    delete(&names, &mut cx);
+    assert!(in_view(&mut cx) >= 12, "{}", in_view(&mut cx));
+}
+
+#[gpui::test]
+fn a_whole_row_still_closes_up(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = numbered_library(40, cx);
+    let before = origin(9, &mut cx);
+    delete(&["01", "02", "03", "04", "05", "06", "07", "08"], &mut cx);
+    assert_near(origin(9, &mut cx), before);
+    wait(280, &mut cx);
+    assert!(origin(9, &mut cx).y < before.y - px(300.));
+}
+
 #[gpui::test]
 fn other_changes_end_the_gliding(cx: &mut TestAppContext) {
     type Change = fn(&mut VisualTestContext);

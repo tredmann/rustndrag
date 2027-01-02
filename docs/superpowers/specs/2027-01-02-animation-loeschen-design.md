@@ -1,6 +1,6 @@
 # Animation beim Löschen: Design
 
-Stand: 2027-01-02. Status: vom Nutzer freigegeben und umgesetzt, Prüfung von Hand in der echten App offen.
+Stand: 2027-01-02. Status: umgesetzt, vom Nutzer in der echten App ausprobiert und für gut befunden.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** Vorschlag, **[E]** Entscheidung des Autors. Baut auf der [Animation beim Kopieren und Herausziehen](2027-01-02-animation-kopieren-ziehen-design.md) auf.
 
@@ -54,7 +54,11 @@ Gezeichnet wird mit GPUI im eigenen Fenster, wie beim Kopieren [E]: Jedes Stück
 
 ## Bei der Umsetzung entschieden
 
-- Zusammen sind es höchstens 480 Stücke je Löschen, ein Bild hat mindestens 2 nebeneinander [E].
+- Zusammen sind es höchstens 480 Stücke je Löschen. Nur bei mehr als 240 sichtbaren Bildern werden es mehr, weil jedes mindestens 2 hat [E].
+- Springt das Raster beim Löschen weit, etwa zu einem ausgewählten Bild am anderen Ende, gleitet nichts, und die Kacheln stehen sofort an ihrem Platz. Sonst wäre das Fenster kurz leer. Es gleitet nur, wenn wenigstens eine Zeile schon vorher zu sehen war. Das kam nach dem Ausprobieren dazu [E].
+- Scheitert ein Teil des Löschens, schiebt die Meldung das Raster wie bisher sofort nach unten. Das Gleiten gleicht das nicht aus [E].
+- Von der Fenstergröße beendet nur eine andere Breite das Gleiten, denn die Höhe ändert keine Plätze [E].
+- Die Animation gibt das Vorschaubild am Ende frei. Im Zwischenspeicher der Library bleibt es wie bisher, bis es dort verdrängt wird oder das Fenster schließt [E].
 - Die Stücke blenden ab gut einem Drittel ihres Wegs aus, nicht ihrer Zeit, so wie im Prototyp [E].
 - Rutscht eine Kachel beim Nachrücken nach oben aus dem sichtbaren Bereich, verschwindet sie sofort statt hinauszugleiten. Dem Nutzer vor der Umsetzung gesagt [V].
 - Die Stücke liegen über dem Raster, aber unter oberer Zeile und Leisten [E].

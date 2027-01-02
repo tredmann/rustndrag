@@ -251,7 +251,7 @@ Only what happens to a picture moves: copying, dragging out and deleting. Motion
 - **Lift (260 ms):** a dragged picture leaves its tile, or grows out of the grip, and shrinks to a longer side of 110 beside the pointer, above the blue label. Several pictures form a stack of at most three. The originals stay in the grid at 35 % opacity.
 - **Home (220 ms):** released inside the window, the pictures return to their place or to the grip. Outside the window macOS shows its own icon.
 - **Fall apart (450 ms):** a deleted picture breaks into small squares that drift apart, sink a little, shrink to half and fade. Its tile fades in 120 ms. Several pictures start up to 160 ms apart, and the more there are, the coarser the pieces.
-- **Close the gap (220 ms, after 60 ms):** the remaining tiles glide to their new places, also across rows. Only deleting does this; search, zoom and new captures change the grid at once.
+- **Close the gap (220 ms, after 60 ms):** the remaining tiles glide to their new places, also across rows. If the grid jumps so far that less than a row of them was in view before, they take their places at once. Only deleting does this; search, zoom and new captures change the grid at once.
 
 ### Named Rules
 
