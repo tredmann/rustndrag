@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2240" height="1720" viewBox="0 0 2240 1720">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#eefafc"/><stop offset="0.45" stop-color="#bfe8f0"/><stop offset="1" stop-color="#6fcadd"/></linearGradient>
+    <linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b4e4ee"/><stop offset="1" stop-color="#4fbdd3"/></linearGradient>
+    <linearGradient id="b" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8ad6e5"/><stop offset="1" stop-color="#1fafcb"/></linearGradient>
+    <linearGradient id="c" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5cc6da"/><stop offset="1" stop-color="#00a3c4"/></linearGradient>
+    <linearGradient id="d" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#16acca"/><stop offset="1" stop-color="#0089a8"/></linearGradient>
+    <linearGradient id="e" x1="0" y1="0" x2="1" y2="0.6"><stop offset="0" stop-color="#0091b0"/><stop offset="1" stop-color="#00708c"/></linearGradient>
+    <linearGradient id="f" x1="0" y1="0" x2="1" y2="0.6"><stop offset="0" stop-color="#00708b"/><stop offset="1" stop-color="#00566e"/></linearGradient>
+  </defs>
+  <rect width="2240" height="1720" fill="url(#sky)"/>
+  <path d="M2240 90 C2060 130 1980 330 1830 420 C1650 530 1600 760 1420 900 C1240 1040 1000 1010 760 1180 L760 1720 H2240 Z" fill="url(#a)"/>
+  <path d="M2240 420 C2130 450 2100 640 1980 760 C1840 900 1700 930 1560 1090 C1400 1270 1200 1260 1000 1390 L1000 1720 H2240 Z" fill="url(#b)"/>
+  <path d="M0 210 C170 220 290 330 400 470 C520 620 640 660 740 830 C860 1030 1020 1130 1240 1240 C1420 1330 1500 1480 1560 1720 H0 Z" fill="url(#c)"/>
+  <path d="M0 620 C200 640 330 760 480 880 C660 1020 800 1060 980 1200 C1200 1370 1500 1380 1760 1330 C1960 1290 2100 1180 2240 1150 V1720 H0 Z" fill="url(#d)"/>
+  <path d="M0 980 C220 1000 400 1110 620 1230 C860 1360 1100 1480 1420 1500 C1740 1520 2000 1420 2240 1440 V1720 H0 Z" fill="url(#e)"/>
+  <path d="M0 1330 C260 1340 480 1430 760 1540 C960 1620 1180 1660 1400 1720 H0 Z" fill="url(#f)"/>
+</svg>

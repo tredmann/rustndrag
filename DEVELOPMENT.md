@@ -105,13 +105,29 @@ Updates are signed with a key of their own, stored in the login keychain under t
 
 To try updates on your Mac without uploading anything, run `scripts/update-trial.sh <empty folder>` with `RUSTNDRAG_SIGN_IDENTITY` set to a Developer ID. It builds two versions of a trial app with its own identifier, library and key, and prints how to go on. Afterwards run `bundle.sh` again.
 
+### README picture
+
+`docs/images/library.png` shows the library in dark mode and in English, scrolled a little so that the pictures shine through the fade at the top, with one picture selected, on a background in the colours of the app icon. All pictures in it are made up; never use real screenshots. You need a Retina display and Python 3.10 or newer with Pillow.
+
+```sh
+scripts/bundle.sh
+scripts/readme-picture/picture.py library /path/to/new-folder
+open -n --env RUSTNDRAG_LIBRARY=/path/to/new-folder dist/Rustndrag.app --args -AppleLanguages '(en)'
+```
+
+Keep the window at its initial size. Scroll until the top row is about half hidden, select a picture in the middle, then photograph the window without its shadow: run `screencapture -o -w window.png` and click the window. The traffic lights must be coloured, so the window has to be in front. Then put it on the background:
+
+```sh
+scripts/readme-picture/picture.py compose window.png
+```
+
 ### Checklist for a new version
 
 Uploading to Apple, pushing and publishing each need the maintainer's consent. `X.Y.Z` stands for the new version.
 
 1. Set the version in `Cargo.toml` and twice in `resources/Info.plist` (`CFBundleShortVersionString` and `CFBundleVersion`), then run `cargo update -p rustndrag --offline` to carry it into `Cargo.lock`. `bundle.sh` stops if `Cargo.toml` and `Info.plist` differ.
 2. If dependencies or Sparkle changed since the last release, run `scripts/licenses.sh` and check the differences.
-3. Run `cargo test` and `cargo clippy --all-targets`.
+3. Run `cargo test` and `cargo clippy --all-targets`. If the library looks different from the last release, renew the [README picture](#readme-picture).
 4. Commit everything and merge it into `main`. Build from exactly this commit, with a clean working tree.
 5. Write the release notes and run `scripts/release.sh` as shown above. It must report `source=Notarized Developer ID` and end with the paths of the zip and the appcast.
 6. Push `main`, then create the release as a draft, which only maintainers can see:

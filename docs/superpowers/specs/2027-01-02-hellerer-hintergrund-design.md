@@ -1,6 +1,6 @@
 # Hellerer dunkler Modus und deutlichere Leisten: Design
 
-Stand: 2027-01-02. Status: vom Nutzer freigegeben, umgesetzt, noch nicht in der echten App geprüft.
+Stand: 2027-01-02. Status: vom Nutzer freigegeben, umgesetzt, vom Nutzer in der echten App gesehen.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** unwidersprochener Vorschlag, **[E]** Entscheidung des Autors.
 
@@ -57,7 +57,7 @@ Gerechnete Kontraste: Linie der Leiste zur Kachel 2,6:1 statt 1,5:1, Text in der
 
 - FigCraft: Die Werte von A werden zum Modus „Dunkel“, die Modi A, B und C und die Vergleichsseite entfallen, die festen Farben des Verlaufs werden nachgezogen.
 - `DESIGN.md` mit neuen Werten und der geschlossenen Lücke. `CLAUDE.md` bekommt die Statuszeile und `src/ui/theme.rs` in der Architektur.
-- `docs/images/library.png` zeigt noch das alte Aussehen und wird vor dem nächsten Release erneuert.
+- `docs/images/library.png` zeigte noch das alte Aussehen und ist mit [Bild für die README](2027-01-02-readme-bild-design.md) erneuert.
 
 ## Prüfung
 

@@ -46,6 +46,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 | Smaller releases with the Cargo profile `dist` | done, released with 1.1.1 | `2027-01-02-kleinere-app-design.md` |
 | New app icon | done, released with 1.1.1 | `2027-01-02-app-icon-design.md` |
 | Lighter dark mode, floating bars with their own colours | done, not released yet | `2027-01-02-hellerer-hintergrund-design.md` |
+| README picture on a coloured background, made with `scripts/readme-picture/` | done | `2027-01-02-readme-bild-design.md` |
 | Stage 2b: oval, highlighter, blur, emoji tool, PNG/JPEG export | on hold, the user is happy with the current features | none yet |
 | Stage 3: folders, own trash, list view, batch rename, timer, last selection, scaling, sharing, printing, menu bar icon, floating window, login item | not started | main design |
 
