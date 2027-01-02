@@ -52,6 +52,8 @@ const ASPECT: f32 = 0.7;
 /// Rand zwischen Rahmen und Bild, samt der Linie von `BORDER`.
 const FRAME: f32 = 6.;
 const BORDER: f32 = 2.;
+/// Stärke der Linie um ein Bild ohne Rahmen.
+const OUTLINE: Pixels = px(1.);
 /// Platz für Name und Dateigröße unter dem Bild.
 const LABEL_HEIGHT: f32 = 46.;
 /// So viele Zeilen ober- und unterhalb der sichtbaren werden vorgeladen.
@@ -303,9 +305,29 @@ impl Grid {
         }
     }
 
-    fn close_preview(&self, cx: &mut Context<Self>) {
-        if let Some(preview) = AppState::preview(cx) {
-            cx.spawn(async move |_, _| preview.close()).detach();
+    /// Schließt die Vorschau. Ist keine offen, hebt es die Auswahl auf.
+    fn cancel(&self, cx: &mut Context<Self>) {
+        match AppState::preview(cx).filter(|preview| preview.is_wanted()) {
+            Some(preview) => cx.spawn(async move |_, _| preview.close()).detach(),
+            None => self.deselect(cx),
+        }
+    }
+
+    fn deselect(&self, cx: &mut Context<Self>) {
+        self.model.update(cx, |model, cx| model.clear_selection(cx));
+    }
+
+    /// Ein Druck, den keine Leiste und kein Rollbalken behalten hat. Neben den Bildern
+    /// hebt er die Auswahl auf, außer es soll gerade eine erweitert werden.
+    fn press_background(&self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let over_tile = self
+            .tiles
+            .borrow()
+            .values()
+            .filter_map(|place| place.get())
+            .any(|tile| tile.contains(&event.position));
+        if !over_tile && !event.modifiers.platform && !event.modifiers.shift {
+            self.deselect(cx);
         }
     }
 
@@ -341,7 +363,7 @@ impl Grid {
                 tile,
                 name: entry.meta.name.clone().into(),
                 size: strings::file_size(entry.file_size).into(),
-                selected: *selected,
+                look: self.tile_look(&entry.id, *selected, cx),
                 picture: self
                     .thumbnail(&entry.id, cx)
                     .zip(self.shown_picture(&entry.id)),
@@ -486,7 +508,7 @@ impl Grid {
         match event.keystroke.key.as_str() {
             "backspace" | "delete" => self.delete_selected(cx),
             "space" if !event.keystroke.modifiers.modified() => self.toggle_preview(cx),
-            "escape" => self.close_preview(cx),
+            "escape" => self.cancel(cx),
             _ => {}
         }
     }
@@ -759,6 +781,10 @@ impl Grid {
             }
             Some(Slot::Loading) | None => div().size_full().into_any_element(),
         };
+        let look = self.tile_look(&entry.id, selected, cx);
+        let outline = (look == TileLook::Bare)
+            .then(|| self.outline(entry, cx))
+            .flatten();
         let on_mouse_down = {
             let id = entry.id.clone();
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -796,7 +822,9 @@ impl Grid {
             .on_click(on_click);
         handout::draggable(cell, cx.weak_entity(), begin)
             .child(
-                tile_frame(self.thumb_size, selected, cx)
+                tile_frame(self.thumb_size, look, cx)
+                    // Unter dem Bild, damit sie nichts davon verdeckt.
+                    .children(outline)
                     .child(picture)
                     .children(self.mark_place(entry, cx))
                     .children(self.reduced_check(&entry.id, cx)),
@@ -816,9 +844,38 @@ impl Grid {
 const BADGE: f32 = 26.;
 
 impl Grid {
-    /// Merkt sich, wo das Bild in seinem Rahmen liegt. Zu sehen ist davon nichts.
-    fn mark_place(&self, entry: &Entry, cx: &App) -> Option<Div> {
-        let image = self.thumbnail(&entry.id, cx)?;
+    fn tile_look(&self, id: &str, selected: bool, cx: &App) -> TileLook {
+        match self.thumbs.read(cx).slot(id) {
+            _ if selected => TileLook::Selected,
+            Some(Slot::Failed { .. }) => TileLook::Framed,
+            _ => TileLook::Bare,
+        }
+    }
+
+    /// Dünne Linie außen um das Bild. Ohne sie verschwimmen dunkle Bilder mit dem
+    /// dunklen und weiße mit dem hellen Hintergrund.
+    fn outline(&self, entry: &Entry, cx: &App) -> Option<Div> {
+        let bounds = self.picture_bounds(&entry.id, cx)?;
+        let name = entry.meta.name.clone();
+        Some(
+            div()
+                .debug_selector(move || format!("outline-{name}"))
+                .absolute()
+                .left(bounds.origin.x - OUTLINE)
+                .top(bounds.origin.y - OUTLINE)
+                .w(bounds.size.width + 2. * OUTLINE)
+                .h(bounds.size.height + 2. * OUTLINE)
+                .border(OUTLINE)
+                .border_color(cx.theme().input)
+                .when(self.drag_out.is_dragging(&entry.id), |line| {
+                    line.opacity(motion::DRAGGED_OPACITY)
+                }),
+        )
+    }
+
+    /// Wo das Bild in seinem Rahmen liegt.
+    fn picture_bounds(&self, id: &str, cx: &App) -> Option<Bounds<Pixels>> {
+        let image = self.thumbnail(id, cx)?;
         let inner = Bounds {
             origin: Point::new(px(FRAME - BORDER), px(FRAME - BORDER)),
             size: Size::new(
@@ -826,7 +883,12 @@ impl Grid {
                 px(self.thumb_size * ASPECT - 2. * FRAME),
             ),
         };
-        let bounds = ObjectFit::Contain.get_bounds(inner, image.size(0));
+        Some(ObjectFit::Contain.get_bounds(inner, image.size(0)))
+    }
+
+    /// Merkt sich, wo das Bild in seinem Rahmen liegt. Zu sehen ist davon nichts.
+    fn mark_place(&self, entry: &Entry, cx: &App) -> Option<Div> {
+        let bounds = self.picture_bounds(&entry.id, cx)?;
         let place = Place::default();
         self.places
             .borrow_mut()
@@ -871,12 +933,22 @@ impl Grid {
     }
 }
 
-/// Der Rahmen einer Kachel, darin liegt das Bild.
-pub(super) fn tile_frame(thumb_size: f32, selected: bool, cx: &App) -> Div {
-    let border = if selected {
-        theme::selected(cx)
-    } else {
-        cx.theme().border
+/// Was von einer Kachel um das Bild herum zu sehen ist.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum TileLook {
+    /// Nur das Bild.
+    Bare,
+    /// Graue Fläche, für den Hinweis statt eines Bilds.
+    Framed,
+    Selected,
+}
+
+/// Der Platz einer Kachel, darin liegt das Bild. Er ist immer gleich groß.
+pub(super) fn tile_frame(thumb_size: f32, look: TileLook, cx: &App) -> Div {
+    let border = match look {
+        TileLook::Bare => None,
+        TileLook::Framed => Some(cx.theme().border),
+        TileLook::Selected => Some(theme::selected(cx)),
     };
     div()
         .w_full()
@@ -885,8 +957,9 @@ pub(super) fn tile_frame(thumb_size: f32, selected: bool, cx: &App) -> Div {
         .rounded(px(6.))
         .border(px(BORDER))
         .relative()
-        .border_color(border)
-        .bg(cx.theme().muted)
+        .when_some(border, |frame, border| {
+            frame.border_color(border).bg(cx.theme().muted)
+        })
 }
 
 /// Name und Dateigröße unter dem Rahmen.
@@ -956,14 +1029,17 @@ impl Render for Grid {
             .visible()
             .len()
             .div_ceil(self.layout.columns);
-        let focus = self.focus.clone();
         div()
             .id("grid")
             .key_context(CONTEXT)
             .track_focus(&self.focus)
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                focus.focus(window, cx)
-            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event, window, cx| {
+                    this.focus.focus(window, cx);
+                    this.press_background(event, cx);
+                }),
+            )
             .on_key_down(cx.listener(Self::on_key_down))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| {

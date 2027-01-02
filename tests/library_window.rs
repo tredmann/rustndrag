@@ -1108,11 +1108,15 @@ fn space_opens_and_closes_the_preview(cx: &mut TestAppContext) {
     window.simulate_keystrokes("space");
     assert_eq!(viewer.shown(), None);
 
-    // Esc schließt nur.
+    // Esc schließt zuerst nur die Vorschau.
+    window.simulate_keystrokes("space");
+    assert_eq!(viewer.shown().as_deref(), Some("b"));
     window.simulate_keystrokes("escape");
     assert_eq!(viewer.shown(), None);
-    window.simulate_keystrokes("space escape");
+    assert_eq!(selected(cx), ["b"]);
+    window.simulate_keystrokes("escape");
     assert_eq!(viewer.shown(), None);
+    assert_eq!(selected(cx), [""; 0]);
 }
 
 #[gpui::test]

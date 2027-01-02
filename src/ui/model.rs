@@ -325,6 +325,15 @@ impl LibraryModel {
         cx.notify();
     }
 
+    /// Leert die Auswahl. Die Pfeiltasten gehen trotzdem vom zuletzt angesteuerten
+    /// Eintrag weiter.
+    pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        if !self.selected.is_empty() {
+            self.selected.clear();
+            cx.notify();
+        }
+    }
+
     /// Bewegt die Auswahl im Raster mit `columns` Spalten. Ohne Ausgangspunkt
     /// wird der erste Eintrag ausgewählt.
     pub fn move_selection(&mut self, direction: Direction, columns: usize, cx: &mut Context<Self>) {

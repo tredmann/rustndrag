@@ -9,7 +9,7 @@ use gpui::{
     prelude::*,
 };
 
-use super::grid::{tile_frame, tile_labels};
+use super::grid::{TileLook, tile_frame, tile_labels};
 use super::motion::{self, Shard};
 
 #[cfg(test)]
@@ -21,7 +21,7 @@ pub(super) struct Remains {
     pub tile: Bounds<Pixels>,
     pub name: SharedString,
     pub size: SharedString,
-    pub selected: bool,
+    pub look: TileLook,
     /// Fehlt ohne Vorschaubild.
     pub picture: Option<(Arc<RenderImage>, Bounds<Pixels>)>,
 }
@@ -147,9 +147,10 @@ impl Piece {
             tile,
             name,
             size,
-            selected,
+            look,
             picture,
         } = &self.remains;
+        let selected = *look == TileLook::Selected;
         let number = self.number;
         let picture = picture.as_ref().filter(|_| self.shards.is_empty());
         let picture = picture.map(|(image, bounds)| {
@@ -165,8 +166,8 @@ impl Piece {
                 .flex()
                 .flex_col()
                 .items_center()
-                .child(tile_frame(f32::from(tile.size.width), *selected, cx))
-                .children(tile_labels(name.clone(), size.clone(), *selected, cx))
+                .child(tile_frame(f32::from(tile.size.width), *look, cx))
+                .children(tile_labels(name.clone(), size.clone(), selected, cx))
                 .children(picture),
         )
     }

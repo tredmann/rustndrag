@@ -71,7 +71,8 @@ impl Preview {
         self.viewer.attach(window)
     }
 
-    fn is_wanted(&self) -> bool {
+    /// Sie ist offen oder geht gerade auf.
+    pub(super) fn is_wanted(&self) -> bool {
         self.opening.get() || self.viewer.is_open()
     }
 

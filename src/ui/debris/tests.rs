@@ -18,7 +18,7 @@ fn remains(image: Arc<RenderImage>) -> Remains {
         tile: place(20., 20., 180., 172.),
         name: "a".into(),
         size: "1 KB".into(),
-        selected: true,
+        look: TileLook::Selected,
         picture: Some((image, place(26., 26., 152., 114.))),
     }
 }

@@ -19,6 +19,8 @@ use crate::ui::language::{Language, with_language};
 use crate::ui::theme;
 
 mod deleting;
+mod deselecting;
+mod tiles;
 
 /// Das offene Library-Fenster mit den Einträgen `names`.
 pub(super) fn library(names: &[&str], cx: &mut TestAppContext) -> (TempDir, VisualTestContext) {
@@ -176,7 +178,7 @@ fn a_short_last_row_at_the_edge_takes_clicks(cx: &mut TestAppContext) {
     // Daneben ist kein Bild mehr.
     let beside = last.origin + point(px(90.) + last.size.width + px(69.), px(10.));
     cx.simulate_click(beside, Modifiers::none());
-    assert_eq!(selected(&mut cx), ["14"]);
+    assert!(selected(&mut cx).is_empty());
 }
 
 #[gpui::test]
