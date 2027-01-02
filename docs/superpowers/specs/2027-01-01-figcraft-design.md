@@ -21,6 +21,7 @@ Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom 
 - **Ablauf** [V]: erst in FigCraft besprechen, dann Spec, dann Code. Danach wird die Datei nachgezogen. Die Regel steht in `CLAUDE.md`.
 - **Steuerung über `figcraft-cli mcp`**, beschränkt auf den Ordner `design/` [E]. Sie arbeitet ohne Fenster: Das offene Fenster lehnt `design/` ab, solange in FigCraft ein anderer Agentenordner eingestellt ist. Der Port 7100 verlangt eine Anmeldung und wird nicht gebraucht.
 - **Schrift SF Pro mit `opsz` 17 und −0,25 Punkt Zeichenabstand bei 14 Punkt** [E]. Damit sind Texte so breit wie in der App.
+- **App-Icon als Komponente** auf der Seite „Bausteine“, seit dem [neuen App-Icon](2027-01-02-app-icon-design.md) [N].
 
 ## Genauigkeit
 

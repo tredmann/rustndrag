@@ -154,4 +154,4 @@ Using French as an example:
 
 ## Icon
 
-`scripts/icon.sh` creates `resources/icon.icns` from `scripts/icon.swift`.
+`scripts/icon.sh` creates `resources/icon.icns` from the PNGs in `resources/icon/`. They are finished files with margin and shadow; the symbol is slightly larger at 16 and 32 pixels. `icon-macos-1024.svg` in the same folder is the vector source without the shadow. After a change, replace the PNGs, run the script and update the component “App-Icon” in `design/rustndrag.figcraft`.
