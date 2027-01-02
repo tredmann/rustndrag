@@ -121,7 +121,7 @@ mod tests {
     /// nicht zoomen.
     #[gpui::test]
     fn only_clicks_beside_a_control_reach_the_row(cx: &mut TestAppContext) {
-        cx.update(gpui_component::init);
+        cx.update(crate::ui::theme::init);
         let clicks = Rc::new(Cell::new(0));
         let (_, cx) = cx.add_window_view(|_, _| Row(clicks.clone()));
         for (x, expected) in [(CONTENT_START + 50., 0), (CONTENT_START + 150., 2)] {

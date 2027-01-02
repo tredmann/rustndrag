@@ -8,20 +8,21 @@ use std::slice;
 use futures::StreamExt as _;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, DispatchPhase, Div, Entity, FocusHandle,
-    Focusable, Hsla, KeyBinding, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Size,
-    Subscription, UniformListScrollHandle, WeakEntity, Window, actions, canvas, div, img,
-    prelude::*, px, rgb, uniform_list, white,
+    Focusable, KeyBinding, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, Pixels, Point, ScrollStrategy, SharedString, Size, Subscription,
+    UniformListScrollHandle, WeakEntity, Window, actions, canvas, div, img, prelude::*, px,
+    uniform_list, white,
 };
 use gpui_component::ActiveTheme as _;
 use gpui_component::scroll::{ScrollableElement as _, ScrollbarHandle};
 use gpui_component::tooltip::Tooltip;
 
 use super::app::AppState;
-use super::handout::{self, DragOut, DragSource, SELECTED};
+use super::handout::{self, DragOut, DragSource};
 use super::model::{Direction, LibraryEvent, LibraryModel};
 use super::preview::Target;
 use super::strings;
+use super::theme;
 use super::thumb_cache::{Slot, Thumbs};
 use crate::library::Entry;
 use crate::settings::THUMB_SIZES;
@@ -509,8 +510,8 @@ impl Grid {
     }
 
     fn cell(&self, entry: &Entry, selected: bool, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let (accent, muted) = (Hsla::from(rgb(SELECTED)), theme.muted_foreground);
+        let (theme, accent) = (cx.theme(), theme::selected(cx));
+        let muted = theme.muted_foreground;
         let border = if selected { accent } else { theme.border };
         let background = theme.muted;
         let picture = match self.thumbs.read(cx).slot(&entry.id) {

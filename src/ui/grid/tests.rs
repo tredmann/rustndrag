@@ -70,7 +70,7 @@ pub(in crate::ui) fn start(names: &[&str], cx: &mut TestAppContext) -> TempDir {
             .unwrap();
     }
     cx.update(|cx| {
-        gpui_component::init(cx);
+        crate::ui::theme::init(cx);
         AppState::init(
             paths,
             Ok(store),

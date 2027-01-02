@@ -16,6 +16,7 @@ use super::*;
 use crate::library::LoadResult;
 use crate::ui::grid::tests::start;
 use crate::ui::language::{Language, with_language};
+use crate::ui::theme;
 
 /// Das offene Library-Fenster mit den Einträgen `names`.
 pub(super) fn library(names: &[&str], cx: &mut TestAppContext) -> (TempDir, VisualTestContext) {
@@ -528,7 +529,7 @@ fn icons_light_up_under_the_mouse(cx: &mut TestAppContext) {
             cx.simulate_mouse_move(outside, None, Modifiers::none());
             assert_eq!(fill(icon, &mut cx), None, "{icon}, {mode:?}");
             cx.simulate_mouse_move(center, None, Modifiers::none());
-            let bar: Background = cx.update(|_, cx| cx.theme().muted).into();
+            let bar: Background = cx.update(|_, cx| theme::bar(cx).fill).into();
             let hovered = fill(icon, &mut cx).expect("keine Fläche");
             assert_ne!(hovered, bar, "{icon}, {mode:?}");
             cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
@@ -537,6 +538,42 @@ fn icons_light_up_under_the_mouse(cx: &mut TestAppContext) {
             // Woanders losgelassen, löst der Knopf nicht aus.
             cx.simulate_mouse_up(outside, MouseButton::Left, Modifiers::none());
         }
+    }
+}
+
+/// Über einer Kachel trennten Leiste und Kachel sonst nur Linie und Schatten.
+#[gpui::test]
+fn bar_stands_out_from_the_tiles(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a"], cx);
+    cx.simulate_keystrokes("right");
+    for mode in [ThemeMode::Dark, ThemeMode::Light, ThemeMode::Dark] {
+        cx.update(|window, cx| Theme::change(mode, Some(window), cx));
+        cx.run_until_parked();
+        let (bar, tile) = cx.update(|_, cx| (theme::bar(cx).fill, cx.theme().muted));
+        for name in ["selection-bar", "zoom-bar"] {
+            assert_eq!(fill(name, &mut cx), Some(bar.into()), "{name}, {mode:?}");
+        }
+        assert!(!mode.is_dark() || bar != tile);
+    }
+}
+
+#[gpui::test]
+fn selection_follows_the_mode(cx: &mut TestAppContext) {
+    let (_dir, mut cx) = library(&["a"], cx);
+    cx.simulate_keystrokes("right");
+    for mode in [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Light] {
+        cx.update(|window, cx| Theme::change(mode, Some(window), cx));
+        cx.run_until_parked();
+        let (selected, framed, filled) = cx.update(|window, cx| {
+            let selected = theme::selected(cx);
+            let quads = window.painted_quads();
+            (
+                selected,
+                quads.iter().any(|quad| quad.border_color == selected),
+                quads.iter().any(|quad| quad.background == selected.into()),
+            )
+        });
+        assert!(framed && filled, "{mode:?}: {selected:?}");
     }
 }
 

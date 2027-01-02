@@ -74,7 +74,7 @@ fn start(captures: &[(&str, u32, u32)], cx: &mut TestAppContext) -> Library {
     }
     let exits = Rc::new(Cell::new(0));
     cx.update(|cx| {
-        gpui_component::init(cx);
+        crate::ui::theme::init(cx);
         let hotkeys = Hotkeys::new(Box::new(Accepting));
         let (settings, backend) = (Settings::default(), Arc::new(NoCapture));
         AppState::init(paths, Ok(store.clone()), settings, backend, hotkeys, cx);

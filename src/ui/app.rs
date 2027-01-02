@@ -22,6 +22,7 @@ use super::library_window::LibraryWindow;
 use super::model::LibraryModel;
 use super::preview::{Preview, Viewer};
 use super::strings;
+use super::theme;
 use super::title_row;
 use super::updates::{UpdateGate, Updater};
 use crate::capture::{CaptureBackend, CaptureError, CaptureFlow, Captured, Frozen, Selection};
@@ -175,7 +176,7 @@ impl Global for AppState {}
 /// Startet die Oberfläche: Einstellungen und Library öffnen, Fenster zeigen,
 /// dann die Einträge laden.
 pub fn launch(paths: Paths, backend: Arc<dyn CaptureBackend>, cx: &mut App) {
-    gpui_component::init(cx);
+    theme::init(cx);
     cx.activate(true);
     let mut requests = platform::quit_requests();
     cx.spawn(async move |cx| {

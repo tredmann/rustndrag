@@ -16,7 +16,7 @@ use crate::library::CaptureMode;
 use crate::ui::app::AppState;
 use crate::ui::model::LibraryModel;
 use crate::ui::title_row::{self, control, title_row};
-use crate::ui::{icons, strings};
+use crate::ui::{icons, strings, theme};
 
 /// Der Verlauf endet, wo ungescrollt die ersten Bilder beginnen.
 const FADE_HEIGHT: f32 = 68.;
@@ -139,7 +139,7 @@ impl LibraryWindow {
                 .on_click(cx.listener(|this, _, window, cx| this.edit_selected(window, cx)));
                 let count = div()
                     .flex_none()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(theme::bar(cx).count)
                     .child(strings::selection_count(1, total));
                 Some(
                     selection()
@@ -179,6 +179,7 @@ impl LibraryWindow {
     }
 
     fn name_field(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
+        let colors = theme::bar(cx);
         div()
             .debug_selector(|| "name-field".to_string())
             .flex_none()
@@ -191,6 +192,8 @@ impl LibraryWindow {
                     .min_h(px(28.))
                     .px(px(10.))
                     .rounded_full()
+                    .bg(colors.field)
+                    .border_color(colors.field_border)
                     .aria_label(strings::name())
                     .context_menu(text_menu),
             )
@@ -222,7 +225,7 @@ pub(super) fn left_bar(model: &LibraryModel) -> LeftBar {
 
 /// Die Fläche einer schwebenden Leiste. Klicks gehen nicht hindurch, Scrollen schon.
 fn bar(name: &'static str, height: f32, cx: &App) -> Div {
-    let theme = cx.theme();
+    let colors = theme::bar(cx);
     div()
         .debug_selector(move || name.to_string())
         .block_mouse_except_scroll()
@@ -234,8 +237,8 @@ fn bar(name: &'static str, height: f32, cx: &App) -> Div {
         .px(px(14.))
         .rounded_full()
         .border_1()
-        .border_color(theme.switch)
-        .bg(theme.muted)
+        .border_color(colors.border)
+        .bg(colors.fill)
         .shadow(vec![BoxShadow {
             color: black().opacity(0.4),
             offset: point(px(0.), px(6.)),
@@ -247,7 +250,7 @@ fn bar(name: &'static str, height: f32, cx: &App) -> Div {
 }
 
 fn divider(cx: &App) -> Div {
-    let color = cx.theme().switch;
+    let color = theme::bar(cx).border;
     div().flex_none().w(px(1.)).h(px(18.)).bg(color)
 }
 
@@ -260,7 +263,7 @@ fn icon_button(
     cx: &App,
 ) -> Button {
     // `ghost` leuchtet in der Farbe der Leiste auf, das sähe man nicht.
-    let hover = cx.theme().switch;
+    let hover = theme::bar(cx).border;
     let colors = ButtonCustomVariant::new(cx)
         .hover(hover)
         .active(hover.opacity(0.7));

@@ -9,18 +9,16 @@ use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, AsyncApp, Context, Div, ExternalDragPayload, FileDragPaths, SharedString,
-    Stateful, Task, WeakEntity, Window, div, prelude::*, px, rgb, white,
+    Stateful, Task, WeakEntity, Window, div, prelude::*, px, white,
 };
 
 use super::app::AppState;
 use super::jobs::Job;
 use super::strings;
+use super::theme;
 use crate::library::{Entry, Output, OutputError};
 use crate::output;
 
-/// Grund der Beschriftung am Mauszeiger und Markierung der Auswahl im Raster. Weiße
-/// Schrift bleibt darauf hell wie dunkel lesbar.
-pub(super) const SELECTED: u32 = 0x0a5fd8;
 /// Reicht zum Klonen der Dateien auf demselben Volume mit großem Abstand. Der
 /// Zeiger hat das Fenster dann schon verlassen, länger soll die App nicht stehen.
 const DRAG_WAIT: Duration = Duration::from_secs(2);
@@ -379,13 +377,13 @@ pub(super) fn drag_payload<S: DragSource>(
 struct DragLabel(SharedString);
 
 impl Render for DragLabel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .max_w(px(240.))
             .px_2()
             .py_1()
             .rounded(px(6.))
-            .bg(rgb(SELECTED))
+            .bg(theme::selected(cx))
             .text_color(white())
             .text_sm()
             .truncate()

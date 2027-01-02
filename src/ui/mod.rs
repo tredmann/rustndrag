@@ -12,6 +12,7 @@ mod model;
 mod preview;
 mod settings_window;
 pub mod strings;
+mod theme;
 mod thumb_cache;
 mod title_row;
 mod updates;

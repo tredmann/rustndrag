@@ -104,7 +104,7 @@ impl Harness {
         let hotkeys = Hotkeys::new(Box::new(Fake(system.clone())));
         let (file, at_exit, seen) = (paths.settings.clone(), store.clone(), exits.clone());
         cx.update(|cx| {
-            gpui_component::init(cx);
+            crate::ui::theme::init(cx);
             let backend = Arc::new(OneDisplay);
             AppState::init(paths, Ok(store.clone()), settings, backend, hotkeys, cx);
             AppState::set_exit(
