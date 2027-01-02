@@ -1,10 +1,11 @@
 //! Das Editor-Fenster einer Aufnahme.
 
 use std::rc::Weak;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, KeyBinding, MouseButton,
-    ScrollEvent, SharedString, Subscription, Window, actions, div, prelude::*, px,
+    RenderImage, ScrollEvent, SharedString, Subscription, Window, actions, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{ActiveTheme as _, Sizable as _, Theme};
@@ -16,11 +17,13 @@ use self::passing::{CopyImage, DragFile};
 use self::tools::{Cancel, DeleteObject, Drag, Redo, Tool, Undo, UseTool};
 use self::typing::Typing;
 use super::app::AppState;
+use super::flights::{Flights, Place};
 use super::handout::{DragOut, DragSource as _};
 use super::library_window::strip;
 use super::model::{LibraryEvent, LibraryModel};
 use super::strings;
 use crate::edit::{Edits, History};
+use crate::library::Stamp;
 
 mod canvas;
 mod cropping;
@@ -112,8 +115,13 @@ pub struct EditorWindow {
     gripped: bool,
     /// Lebt so lange wie ein Ziehen am Griff.
     dragging: Weak<()>,
+    flights: Entity<Flights>,
+    /// Wo der Griff liegt, dorthin kehrt ein Bild zurück.
+    grip_place: Place,
+    /// Das kleine Bild zum Ziehen und der gespeicherte Stand, den es zeigt.
+    sheet: Option<(Stamp, Arc<RenderImage>)>,
     focus: FocusHandle,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 7],
 }
 
 impl EditorWindow {
@@ -122,7 +130,9 @@ impl EditorWindow {
     pub fn new(id: &str, window: &mut Window, cx: &mut Context<Self>) -> EditorWindow {
         Theme::sync_system_appearance(Some(window), cx);
         let model = AppState::model(cx);
+        let flights = cx.new(Flights::new);
         let _subscriptions = [
+            cx.observe(&flights, |_, _, cx| cx.notify()),
             cx.observe_in(&model, window, |this, _, window, cx| {
                 this.model_changed(window, cx)
             }),
@@ -141,7 +151,8 @@ impl EditorWindow {
             cx.on_release(|this, cx| {
                 let original = this.original().into_iter().flat_map(Original::images);
                 let layers = this.layers.sprites().map(|(_, image)| image);
-                for image in original.chain(layers) {
+                let sheet = this.sheet.iter().map(|(_, image)| image.clone());
+                for image in original.chain(layers).chain(sheet) {
                     cx.drop_image(image, None);
                 }
             }),
@@ -177,6 +188,9 @@ impl EditorWindow {
             drag_out: DragOut::default(),
             gripped: false,
             dragging: Weak::new(),
+            flights,
+            grip_place: Place::default(),
+            sheet: None,
             focus,
             _subscriptions,
         };
@@ -487,6 +501,7 @@ fn hide_button(id: &'static str) -> Button {
 
 impl Render for EditorWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.flights.read(cx).target().set(None);
         let notices: Vec<_> = [self.notice(cx), self.messages(cx)]
             .into_iter()
             .flatten()
@@ -529,6 +544,7 @@ impl Render for EditorWindow {
                 cx.listener(|this, event, _, cx| this.modifiers_changed(event, cx)),
             )
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(cx.theme().background)
@@ -552,5 +568,6 @@ impl Render for EditorWindow {
                             .children(notices)
                     })),
             )
+            .child(self.flights.clone())
     }
 }

@@ -1,16 +1,25 @@
 //! Weitergeben aus dem Editor: „Kopieren“ und der Griff zum Herausziehen.
 
+use std::path::Path;
 use std::rc::Weak;
+use std::sync::Arc;
 
-use gpui::{App, Context, KeyBinding, MouseButton, SharedString, Window, actions, div, prelude::*};
+use gpui::{
+    App, Context, KeyBinding, MouseButton, MouseUpEvent, Pixels, Point, RenderImage, SharedString,
+    Window, actions, div, prelude::*, px,
+};
 use gpui_component::ActiveTheme as _;
 use gpui_component::tooltip::Tooltip;
 
 use super::{EditorWindow, NOT_TYPING};
-use crate::library::{OutputError, Stamp};
+use crate::library::{Entry, OutputError, Stamp};
+use crate::thumbs;
 use crate::ui::app::AppState;
-use crate::ui::handout::{self, Copied, DragLook, DragOut, DragSource};
+use crate::ui::flights::{self, CopyFrom};
+use crate::ui::handout::{self, Copied, DragLook, DragOut, DragPicture, DragSource, Start};
+use crate::ui::motion::Track;
 use crate::ui::strings;
+use crate::ui::thumb_cache::to_render;
 
 actions!(editor, [CopyImage]);
 
@@ -41,7 +50,29 @@ impl DragSource for EditorWindow {
         &mut self.drag_out
     }
 
-    fn copied(&mut self, _: Copied, _: &mut Context<Self>) {}
+    fn copied(&mut self, copied: Copied, cx: &mut Context<Self>) {
+        let cache = AppState::cache_dir(cx).to_path_buf();
+        let Copied {
+            entry,
+            path,
+            number,
+        } = copied;
+        cx.spawn(async move |this, cx| {
+            let id = entry.id.clone();
+            let sheet = cx
+                .background_spawn(async move { load_sheet(&id, &path, &cache) })
+                .await;
+            // Scheitert nur, wenn das Fenster inzwischen geschlossen ist.
+            this.update(cx, |this, cx| {
+                // Ein neueres Kopieren zeigt sich selbst.
+                if this.model.read(cx).is_newest_copy(number) {
+                    this.show_copied(sheet, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
 
     fn show_message(&mut self, message: SharedString, cx: &mut Context<Self>) {
         if self.closed {
@@ -64,7 +95,95 @@ impl DragSource for EditorWindow {
     }
 }
 
+/// Das kleine Bild, das beim Kopieren und Ziehen fliegt. Ohne fliegt eben nichts.
+fn load_sheet(id: &str, path: &Path, cache: &Path) -> Option<Arc<RenderImage>> {
+    match thumbs::load_thumbnail(id, path, cache) {
+        Ok(image) => Some(to_render(image)),
+        Err(err) => {
+            eprintln!("Kein Bild für die Animation von {id}: {err}");
+            None
+        }
+    }
+}
+
 impl EditorWindow {
+    fn show_copied(&mut self, sheet: Option<Arc<RenderImage>>, cx: &mut Context<Self>) {
+        let start = sheet
+            .zip(self.view.picture_center())
+            .map(|(image, center)| {
+                let size = image.size(0).map(|side| px(i32::from(side) as f32));
+                (image, CopyFrom::Picture { center, size })
+            });
+        let id = self.id.clone();
+        self.flights
+            .update(cx, |flights, cx| flights.copied(&id, start, cx));
+    }
+
+    /// Lädt das kleine Bild zum gespeicherten Stand dieser Aufnahme.
+    fn prepare_sheet(&mut self, entry: &Entry, cx: &mut Context<Self>) {
+        if self
+            .sheet
+            .as_ref()
+            .is_some_and(|(of, _)| *of == entry.stamp)
+        {
+            return;
+        }
+        let Some(store) = self.model.read(cx).store().cloned() else {
+            return;
+        };
+        let cache = AppState::cache_dir(cx).to_path_buf();
+        let (entry, stamp) = (entry.clone(), entry.stamp);
+        cx.spawn(async move |this, cx| {
+            let sheet = cx
+                .background_spawn(async move {
+                    // Was hier scheitert, meldet schon die Ziehdatei.
+                    let output = store.output(&entry).await.ok()?;
+                    load_sheet(&entry.id, &output.path, &cache)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                let now = this.model.read(cx).entry(&this.id).map(|entry| entry.stamp);
+                if now != Some(stamp) {
+                    // Inzwischen gibt es einen neueren Stand, der lädt selbst.
+                    return;
+                }
+                let old = match sheet {
+                    Some(image) => this.sheet.replace((stamp, image)),
+                    None => this.sheet.take(),
+                };
+                if let Some((_, old)) = old {
+                    cx.drop_image(old, None);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Das kleine Bild, aber nur, wenn es den neuesten Stand zeigt.
+    fn current_sheet(&self, cx: &App) -> Option<Arc<RenderImage>> {
+        let model = self.model.read(cx);
+        let (stamp, image) = self.sheet.as_ref()?;
+        let is_current = model.entry(&self.id)?.stamp == *stamp
+            && !model.edits_pending(&self.id)
+            && model.edits_error(&self.id).is_none();
+        is_current.then(|| image.clone())
+    }
+
+    /// Losgelassen: Ein gezogenes Bild schrumpft in den Griff zurück.
+    fn release_grip(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+        self.gripped = false;
+        let Some(grip) = self.grip_place.get() else {
+            return;
+        };
+        let pictures = self.drag_out.at_pointer(pointer, cx).into_iter();
+        let sheets = pictures
+            .map(|(_, image, from)| (image, Track::into_grip(from, grip.center())))
+            .collect();
+        self.flights
+            .update(cx, |flights, cx| flights.send_home(sheets, cx));
+    }
+
     /// Kopiert das ganze bearbeitete Bild samt allem, was noch offen ist.
     pub(super) fn copy_image(&mut self, cx: &mut Context<Self>) {
         if self.drag.is_some() {
@@ -109,6 +228,7 @@ impl EditorWindow {
             return;
         }
         let is_out = model.is_out(&self.id);
+        self.prepare_sheet(&entry, cx);
         self.drag_file.of = wanted.clone();
         cx.notify();
         if is_out {
@@ -175,13 +295,20 @@ impl EditorWindow {
     ) -> DragLook {
         self.gripped = false;
         self.dragging = running.clone();
+        let start = self.grip_place.get().map(|grip| Start::Grip(grip.center()));
+        let picture = self.current_sheet(cx).map(|image| DragPicture {
+            id: self.id.clone(),
+            image,
+            start: start.unwrap_or(Start::Pointer),
+        });
+        let pictures = picture.into_iter().collect();
         // Ohne Eintrag ist die Aufnahme gelöscht, und das Fenster schließt sich gleich.
         if let Some(entry) = self.model.read(cx).entry(&self.id).cloned() {
             handout::begin_drag(self, vec![entry], running, window, cx);
         }
         DragLook {
             label: self.name.clone(),
-            pictures: Vec::new(),
+            pictures,
         }
     }
 
@@ -204,7 +331,6 @@ impl EditorWindow {
         } else {
             strings::drag_out_waits()
         };
-        let release = |this: &mut Self| this.gripped = false;
         let theme = cx.theme();
         let grip = div()
             .id("grip")
@@ -232,12 +358,17 @@ impl EditorWindow {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(move |this, _, _, _| release(this)),
+                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    this.release_grip(event.position, cx)
+                }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(move |this, _, _, _| release(this)),
+                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    this.release_grip(event.position, cx)
+                }),
             )
+            .child(flights::record(&self.grip_place))
             .child("⠿");
         if is_free || self.gripped {
             handout::draggable(grip, cx.weak_entity(), Self::begin_drag_out)

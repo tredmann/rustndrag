@@ -47,7 +47,7 @@ Auf einer eigenen Seite des Prototyps gezeigt, weil der Nutzer es vor der Freiga
 
 - **Kopieren:** Ein Abzug, an der längeren Seite 180 Punkt, erscheint über der Mitte des Bildes und fliegt in den Knopf „Kopieren“. Dauer 560 ms. Der zeigt dann etwa eine Sekunde lang ein Häkchen und bleibt dabei gleich breit.
 - **Ziehen am Griff ⠿:** Das Bild wächst aus dem Griff an den Zeiger, mit demselben Maß und Schild wie in der Library. Im Fenster losgelassen, schrumpft es in den Griff zurück.
-- Der Abzug zeigt den bearbeiteten Stand, nie einen älteren und nie das unbeschnittene Original. Ist dafür noch kein Vorschaubild da, erscheint beim Kopieren nur das Häkchen und beim Ziehen nur das Schild.
+- Der Abzug zeigt den bearbeiteten Stand, nie einen älteren und nie das unbeschnittene Original. Beim Kopieren wartet der Abzug kurz auf sein Vorschaubild, statt gleich wegzufallen [E]. Lässt es sich nicht laden, erscheint nur das Häkchen. Fehlt es beim Ziehen noch, erscheint nur das Schild.
 
 ## Bewegung reduzieren
 

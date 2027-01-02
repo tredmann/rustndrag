@@ -273,6 +273,12 @@ impl View {
         surface.intersect(&Area::rounded(self.shown, self.zoom()))
     }
 
+    /// Die Mitte des sichtbaren Bildteils im Fenster, `None` vor dem ersten Zeichnen.
+    pub(super) fn picture_center(&self) -> Option<Point<Pixels>> {
+        let visible = self.visible(0);
+        (!visible.is_empty()).then(|| self.area_in_window(visible).center())
+    }
+
     /// Ob dieser Bildpunkt zum gezeigten Ausschnitt gehört.
     pub(super) fn shows(&self, at: edit::Point) -> bool {
         let within = |at: f64, start: u32, length: u32| {

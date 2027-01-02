@@ -1022,11 +1022,13 @@ fn replaced_and_closed_images_are_released(cx: &mut TestAppContext) {
         editor.read_with(cx, |editor, _| {
             let layers = editor.layers.sprites().map(|(_, image)| image);
             let original = editor.original().into_iter().flat_map(Original::images);
-            layers.chain(original).map(|i| Arc::downgrade(&i)).collect()
+            let sheet = editor.sheet.iter().map(|(_, image)| image.clone());
+            let all = layers.chain(original).chain(sheet);
+            all.map(|i| Arc::downgrade(&i)).collect()
         })
     };
     let first = images(cx);
-    assert_eq!(first.len(), 2);
+    assert_eq!(first.len(), 3);
     window.simulate_keystrokes("cmd-+ cmd-+");
     assert!(first[0].upgrade().is_none());
     assert!(first[1].upgrade().is_some());

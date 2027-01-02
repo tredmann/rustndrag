@@ -9,6 +9,7 @@ use super::tools::Tool;
 use crate::edit::{Color, LINES, Shape, TEXT_SIZES};
 use crate::platform::draw;
 use crate::ui::app::AppState;
+use crate::ui::flights;
 use crate::ui::strings;
 use crate::ui::title_row::{self, control, title_row, with_title};
 
@@ -67,7 +68,9 @@ impl EditorWindow {
                             Button::new("copy")
                                 .debug_selector(|| "copy".to_string())
                                 .outline()
-                                .label(strings::copy())
+                                .accessibility_label(strings::copy())
+                                .child(self.copy_label(cx))
+                                .child(flights::record(self.flights.read(cx).target()))
                                 .tooltip(strings::tool(&strings::copy(), "⌘C"))
                                 .on_click(cx.listener(|this, _, _, cx| this.copy_image(cx))),
                         ),
@@ -92,6 +95,28 @@ impl EditorWindow {
                     .child(self.colors(cx))
                     .children(self.measures(cx)),
             )
+    }
+
+    /// Nach dem Kopieren liegt das Häkchen über der Beschriftung. Sie bleibt unsichtbar
+    /// stehen, damit der Knopf gleich breit bleibt.
+    fn copy_label(&self, cx: &App) -> Div {
+        let mark = self.flights.read(cx).mark();
+        let label = div()
+            .whitespace_nowrap()
+            .when(mark.is_some(), |label| label.opacity(0.))
+            .child(strings::copy());
+        let check = mark.map(|mark| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(flights::copy_sign(Some(mark), cx))
+        });
+        div().relative().child(label).children(check)
     }
 
     /// Der Name des Bildes, ohne eigene Reaktion auf die Maus.

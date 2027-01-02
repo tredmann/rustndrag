@@ -12,6 +12,7 @@ use super::tools::{Bench, LEFT, bench};
 use super::*;
 use crate::library::{OutputError, Ticket};
 use crate::ui::handout;
+use crate::ui::language::{Language, with_language};
 use crate::ui::strings::{copy_failed, crop_dropped, drag_failed, quit_after_failure};
 
 const UNSAVED: &str =
@@ -950,4 +951,136 @@ fn failed_drag_after_closing_shows_up_in_the_library(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let unsaved = drag_failed("a", &OutputError::Unsaved(None));
     assert_eq!(library_errors(cx), [unsaved]);
+}
+
+// ---- Animation
+
+impl Bench {
+    /// Lässt die Uhr weiterlaufen und zeichnet neu.
+    fn wait(&mut self, ms: u64) {
+        let window = &mut self.window;
+        window.executor().advance_clock(Duration::from_millis(ms));
+        window.run_until_parked();
+        window.update(|window, _| window.refresh());
+        window.run_until_parked();
+    }
+
+    fn bounds(&mut self, selector: &'static str) -> Option<Bounds<Pixels>> {
+        self.window.debug_bounds(selector)
+    }
+}
+
+#[gpui::test]
+fn a_copy_flies_from_the_picture_to_the_button(cx: &mut TestAppContext) {
+    copy_flies(cx);
+}
+
+#[gpui::test]
+fn a_copy_flies_to_the_button_in_english(cx: &mut TestAppContext) {
+    with_language(Language::English, || copy_flies(cx));
+}
+
+fn copy_flies(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    let button = bench.bounds("copy").expect("copy");
+    bench.keys("cmd-c");
+    cx.run_until_parked();
+    bench.wait(180);
+    let middle = bench.place((200., 150.));
+    let sheet = bench.bounds("flight-0").expect("flight-0");
+    assert!((sheet.center() - middle).magnitude() < 1., "{sheet:?}");
+    assert!((sheet.size.width - px(180.)).abs() < px(1.), "{sheet:?}");
+    bench.wait(345);
+    let sheet = bench.bounds("flight-0").expect("flight-0");
+    assert!(button.contains(&sheet.center()));
+    assert!(bench.bounds("copy-check").is_none());
+    bench.wait(35);
+    assert!(bench.bounds("flight-0").is_none());
+    let check = bench.bounds("copy-check").expect("copy-check");
+    assert!((check.center() - button.center()).magnitude() < 1.);
+    assert_eq!(bench.bounds("copy"), Some(button));
+    bench.wait(1240);
+    assert!(bench.bounds("copy-check").is_none());
+    assert_eq!(bench.bounds("copy"), Some(button));
+}
+
+#[gpui::test]
+fn the_flying_picture_shows_the_edited_state(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.open_frame();
+    bench.keys("cmd-c");
+    cx.run_until_parked();
+    bench.wait(0);
+    let size = bench.bounds("flight-0").expect("flight-0").size;
+    // Der Zuschnitt ist 100 × 80, das Original 400 × 300.
+    assert!((size.width / size.height - 1.25).abs() < 0.01, "{size:?}");
+}
+
+#[gpui::test]
+fn a_failed_copy_shows_nothing(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    block_saving(cx);
+    bench.start_text((110., 90.), "a");
+    bench.press("copy");
+    cx.run_until_parked();
+    bench.wait(0);
+    assert_eq!(copied(cx), None);
+    assert!(bench.bounds("flight-0").is_none());
+    assert!(bench.bounds("copy-check").is_none());
+}
+
+#[gpui::test]
+fn a_picture_grows_out_of_the_grip_and_goes_back(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    let grip = bench.bounds("grip").expect("grip");
+    bench.pull_grip();
+    let small = bench.bounds("drag-picture-0").expect("drag-picture-0");
+    assert!((small.center() - grip.center()).magnitude() < 1.);
+    assert!((small.size.width - px(22.)).abs() < px(0.1), "{small:?}");
+    bench.wait(260);
+    let grown = bench.bounds("drag-picture-0").expect("drag-picture-0");
+    assert_eq!(grown.size.width, px(110.));
+    assert_eq!(grown.left(), grip.center().x - px(20.) + px(12.));
+    assert!(bench.bounds("drag-label").is_some());
+
+    bench.let_go();
+    assert!(bench.bounds("drag-picture-0").is_none());
+    let start = bench.bounds("flight-0").expect("flight-0");
+    assert_eq!(start.origin, point(px(17.), px(17.)));
+    bench.wait(219);
+    let end = bench.bounds("flight-0").expect("flight-0");
+    assert!((end.center() - grip.center()).magnitude() < 2., "{end:?}");
+    bench.wait(1);
+    assert!(bench.bounds("flight-0").is_none());
+    assert!(bench.bounds("copy-check").is_none());
+}
+
+#[gpui::test]
+fn an_outdated_sheet_is_not_dragged(cx: &mut TestAppContext) {
+    let mut bench = bench(vec![], cx);
+    bench.open_frame();
+    let grip = bench.bounds("grip").unwrap().center();
+    // Beides, bevor das Speichern an die Reihe kommt.
+    bench.window.update(|window, cx| {
+        let down = MouseDownEvent {
+            position: grip,
+            button: LEFT,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        window.dispatch_event(down.to_platform_input(), cx);
+        window.draw(cx).clear(cx);
+        let moved = gpui::MouseMoveEvent {
+            position: grip + point(px(-20.), px(10.)),
+            pressed_button: Some(LEFT),
+            modifiers: Modifiers::none(),
+        };
+        window.dispatch_event(moved.to_platform_input(), cx);
+        assert!(cx.has_active_drag());
+    });
+    cx.run_until_parked();
+    bench.wait(0);
+    assert!(bench.bounds("drag-label").is_some());
+    assert!(bench.bounds("drag-picture-0").is_none());
 }
