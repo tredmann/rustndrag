@@ -1,6 +1,6 @@
 # Neues App-Icon: Design
 
-Stand: 2027-01-02. Status: vom Nutzer freigegeben, umgesetzt, kommt mit der Version nach 1.1.0.
+Stand: 2027-01-02. Status: vom Nutzer freigegeben, umgesetzt, veröffentlicht mit 1.1.1.
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** unwidersprochener Vorschlag, **[E]** Entscheidung des Autors.
 

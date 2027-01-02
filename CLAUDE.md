@@ -30,7 +30,7 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 - Decisions made during implementation are added to the spec before the work is finished.
 - If a spec replaces an earlier decision, the old passage gets a pointer to the new spec. Old specs are never deleted.
 
-## Status (2027-01-02, latest release 1.1.0)
+## Status (2027-01-02, latest release 1.1.1)
 
 | Part | State | Spec |
 |---|---|---|
@@ -42,8 +42,8 @@ The specs in `docs/superpowers/specs/` together are the complete list of all fea
 | Integrated title bar and floating bars in the library | done | `2027-01-01-integrierte-titelleiste-design.md` |
 | Distribution with the user's own Developer ID and notarisation, releases on GitHub | done, follow “Checklist for a new version” in `DEVELOPMENT.md` | main design |
 | Automatic updates with Sparkle from the GitHub releases, from 1.1.0 | done, first real update still to come | `2027-01-02-automatische-updates-design.md` |
-| Smaller releases with the Cargo profile `dist` | done, not released yet, comes with the version after 1.1.0 | `2027-01-02-kleinere-app-design.md` |
-| New app icon | done, not released yet, comes with the version after 1.1.0 | `2027-01-02-app-icon-design.md` |
+| Smaller releases with the Cargo profile `dist` | done, released with 1.1.1 | `2027-01-02-kleinere-app-design.md` |
+| New app icon | done, released with 1.1.1 | `2027-01-02-app-icon-design.md` |
 | Stage 2b: oval, highlighter, blur, emoji tool, PNG/JPEG export | on hold, the user is happy with the current features | none yet |
 | Stage 3: folders, own trash, list view, batch rename, timer, last selection, scaling, sharing, printing, menu bar icon, floating window, login item | not started | main design |
 
