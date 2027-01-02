@@ -1,6 +1,7 @@
 //! Oberfläche: App-Zustand, die Fenster und Texte.
 
 mod app;
+mod debris;
 mod editor;
 mod flights;
 mod grid;

@@ -25,6 +25,8 @@ const GLIDE_WAIT: Duration = Duration::from_millis(60);
 /// Das ganze Nachrücken, samt Warten.
 pub(super) const GLIDE: Duration = Duration::from_millis(280);
 const FADE: Duration = Duration::from_millis(120);
+/// So lange verblasst die Kachel einer gelöschten Aufnahme.
+pub(super) const TILE_FADE: Duration = FADE;
 /// So lange steht das Häkchen, das Zeichnen am Anfang eingeschlossen.
 pub(super) const CHECK: Duration = Duration::from_millis(1240);
 pub(super) const CHECK_DRAWN: Duration = Duration::from_millis(200);
@@ -320,7 +322,7 @@ pub(super) fn shatter_delay(index: usize, pictures: usize) -> Duration {
 
 /// Deckkraft der Kachel, aus der ein Bild gelöscht ist.
 pub(super) fn tile_opacity(elapsed: Duration) -> f32 {
-    (1. - elapsed.as_secs_f32() / FADE.as_secs_f32()).max(0.)
+    (1. - elapsed.as_secs_f32() / TILE_FADE.as_secs_f32()).max(0.)
 }
 
 /// Anteil des Wegs in die Lücke, der einer Kachel noch fehlt.

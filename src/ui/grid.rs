@@ -23,6 +23,7 @@ use gpui_component::tooltip::Tooltip;
 
 use self::glide::Glide;
 use super::app::AppState;
+use super::debris::{Debris, Remains};
 use super::flights::{self, CopyFrom, Flights, Place};
 use super::handout::{self, Copied, DragLook, DragOut, DragPicture, DragSource, Start};
 use super::icons;
@@ -169,6 +170,9 @@ pub struct Grid {
     flights: Entity<Flights>,
     /// Wo die zuletzt gezeichneten Bilder liegen, auch die unter den Leisten.
     places: RefCell<HashMap<String, Place>>,
+    /// Dasselbe für die ganzen Kacheln.
+    tiles: RefCell<HashMap<String, Place>>,
+    debris: Entity<Debris>,
     /// Die übrigen Kacheln rücken nach dem Löschen nach, der Zeitgeber beendet das.
     glide: Option<(Glide, Task<()>)>,
     press: Option<Press>,
@@ -227,7 +231,10 @@ impl Grid {
                 LibraryEvent::RenameFailed
                 | LibraryEvent::EditsChanged(_)
                 | LibraryEvent::CropDropped(_) => {}
-                LibraryEvent::Deleted(gone) => this.close_gap(gone, cx),
+                LibraryEvent::Deleted(gone) => {
+                    this.fall_apart(gone, cx);
+                    this.close_gap(gone, cx);
+                }
             }),
         ];
         let target = Target::of(model.read(cx));
@@ -242,6 +249,8 @@ impl Grid {
             drag_out: DragOut::default(),
             flights: cx.new(Flights::new),
             places: RefCell::default(),
+            tiles: RefCell::default(),
+            debris: cx.new(Debris::new),
             glide: None,
             press: None,
             target,
@@ -320,6 +329,28 @@ impl Grid {
         self.glide.is_some()
     }
 
+    /// Was von den gelöschten Aufnahmen zu sehen war, zerfällt an seinem Platz.
+    fn fall_apart(&self, gone: &[Gone], cx: &mut Context<Self>) {
+        let visible = self.below_inset().viewport_bounds();
+        let remains = gone.iter().filter_map(|gone| {
+            let Gone {
+                entry, selected, ..
+            } = gone;
+            let tile = self.tiles.borrow().get(&entry.id)?.get()?;
+            visible.intersects(&tile).then(|| Remains {
+                tile,
+                name: entry.meta.name.clone().into(),
+                size: strings::file_size(entry.file_size).into(),
+                selected: *selected,
+                picture: self
+                    .thumbnail(&entry.id, cx)
+                    .zip(self.shown_picture(&entry.id)),
+            })
+        });
+        let remains = remains.collect();
+        self.debris.update(cx, |debris, cx| debris.add(remains, cx));
+    }
+
     /// Die übrigen Kacheln gleiten von dort los, wo sie gerade zu sehen sind.
     fn close_gap(&mut self, gone: &[Gone], cx: &mut Context<Self>) {
         if cx.reduce_motion() {
@@ -369,6 +400,10 @@ impl Grid {
         };
         let place = |position| self.layout.place(position, self.thumb_size);
         glide.offset(id, position, place, cx.background_executor().now())
+    }
+
+    pub(super) fn debris(&self) -> &Entity<Debris> {
+        &self.debris
     }
 
     pub(super) fn flights(&self) -> &Entity<Flights> {
@@ -682,10 +717,7 @@ impl Grid {
         offset: Point<Pixels>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (theme, accent) = (cx.theme(), theme::selected(cx));
-        let muted = theme.muted_foreground;
-        let border = if selected { accent } else { theme.border };
-        let background = theme.muted;
+        let muted = cx.theme().muted_foreground;
         let picture = match self.thumbs.read(cx).slot(&entry.id) {
             // Das Seitenverhältnis ist das des Rahmens. Ohne Angabe nimmt `img` das
             // des Bildes, und hohe Bilder ragen dann über den Rahmen.
@@ -735,6 +767,10 @@ impl Grid {
                 grid.begin_drag(&id, running, window, cx)
             }
         };
+        let tile_place = Place::default();
+        self.tiles
+            .borrow_mut()
+            .insert(entry.id.clone(), tile_place.clone());
         let cell = div()
             .id(SharedString::from(entry.id.clone()))
             .debug_selector(|| format!("cell-{}", entry.meta.name))
@@ -750,36 +786,18 @@ impl Grid {
             .on_click(on_click);
         handout::draggable(cell, cx.weak_entity(), begin)
             .child(
-                div()
-                    .w_full()
-                    .h(px(self.thumb_size * ASPECT))
-                    .p(px(FRAME - BORDER))
-                    .rounded(px(6.))
-                    .border(px(BORDER))
-                    .relative()
-                    .border_color(border)
-                    .bg(background)
+                tile_frame(self.thumb_size, selected, cx)
                     .child(picture)
                     .children(self.mark_place(entry, cx))
                     .children(self.reduced_check(&entry.id, cx)),
             )
-            .child(
-                div()
-                    .mt_1()
-                    .max_w_full()
-                    .px_1()
-                    .rounded(px(4.))
-                    .when(selected, |label| label.bg(accent).text_color(white()))
-                    .text_sm()
-                    .truncate()
-                    .child(SharedString::from(entry.meta.name.clone())),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(strings::file_size(entry.file_size)),
-            )
+            .children(tile_labels(
+                entry.meta.name.clone().into(),
+                strings::file_size(entry.file_size).into(),
+                selected,
+                cx,
+            ))
+            .child(flights::record(&tile_place))
             .into_any_element()
     }
 }
@@ -843,6 +861,50 @@ impl Grid {
     }
 }
 
+/// Der Rahmen einer Kachel, darin liegt das Bild.
+pub(super) fn tile_frame(thumb_size: f32, selected: bool, cx: &App) -> Div {
+    let border = if selected {
+        theme::selected(cx)
+    } else {
+        cx.theme().border
+    };
+    div()
+        .w_full()
+        .h(px(thumb_size * ASPECT))
+        .p(px(FRAME - BORDER))
+        .rounded(px(6.))
+        .border(px(BORDER))
+        .relative()
+        .border_color(border)
+        .bg(cx.theme().muted)
+}
+
+/// Name und Dateigröße unter dem Rahmen.
+pub(super) fn tile_labels(
+    name: SharedString,
+    size: SharedString,
+    selected: bool,
+    cx: &App,
+) -> [Div; 2] {
+    [
+        div()
+            .mt_1()
+            .max_w_full()
+            .px_1()
+            .rounded(px(4.))
+            .when(selected, |label| {
+                label.bg(theme::selected(cx)).text_color(white())
+            })
+            .text_sm()
+            .truncate()
+            .child(name),
+        div()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(size),
+    ]
+}
+
 /// Meldet dem Raster die Maus aus dem ganzen Fenster, auch wenn sie über einer
 /// Leiste ist.
 fn watch_mouse(grid: WeakEntity<Grid>) -> impl IntoElement {
@@ -877,6 +939,7 @@ impl Render for Grid {
         self.update_layout(window);
         self.continue_gliding(window, cx);
         self.places.borrow_mut().clear();
+        self.tiles.borrow_mut().clear();
         let rows = self
             .model
             .read(cx)

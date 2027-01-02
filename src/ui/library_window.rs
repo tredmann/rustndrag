@@ -512,6 +512,7 @@ impl Render for LibraryWindow {
                     .children(notice)
                     .child(div().flex_1().min_h_0().child(self.content(cx))),
             )
+            .child(self.grid.read(cx).debris().clone())
             .children(fade)
             .child(self.top_row(window, cx))
             .child(self.bottom_bars(window, cx).tab_group().tab_index(1))
