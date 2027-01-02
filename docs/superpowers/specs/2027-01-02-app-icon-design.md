@@ -4,6 +4,8 @@ Stand: 2027-01-02. Status: vom Nutzer freigegeben, umgesetzt, veröffentlicht mi
 
 Kennzeichnung wie im [Hauptdesign](2026-12-30-rustndrag-design.md): **[N]** vom Nutzer, **[V]** unwidersprochener Vorschlag, **[E]** Entscheidung des Autors.
 
+> Die Farbe ist ersetzt: Seit [App-Icon in Kirsche](2027-01-02-icon-kirsche-design.md) ist die Fläche kirschrot mit Vignette. Alles andere gilt weiter.
+
 ## Absicht
 
 Der Nutzer hat ein fertiges Icon geliefert, das das bisherige ersetzt [N]: eine Fläche in Lagune (`#00A3C4`), darauf ein halbtransparenter weißer Bildschirm und ein weißer Ausschnitt. Bisher waren es Eckmarken mit orangem Pfeil auf Dunkelgrün.

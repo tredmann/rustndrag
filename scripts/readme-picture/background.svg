@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="2240" height="1720" viewBox="0 0 2240 1720">
   <defs>
-    <linearGradient id="sky" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#eefafc"/><stop offset="0.45" stop-color="#bfe8f0"/><stop offset="1" stop-color="#6fcadd"/></linearGradient>
-    <linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b4e4ee"/><stop offset="1" stop-color="#4fbdd3"/></linearGradient>
-    <linearGradient id="b" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8ad6e5"/><stop offset="1" stop-color="#1fafcb"/></linearGradient>
-    <linearGradient id="c" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5cc6da"/><stop offset="1" stop-color="#00a3c4"/></linearGradient>
-    <linearGradient id="d" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#16acca"/><stop offset="1" stop-color="#0089a8"/></linearGradient>
-    <linearGradient id="e" x1="0" y1="0" x2="1" y2="0.6"><stop offset="0" stop-color="#0091b0"/><stop offset="1" stop-color="#00708c"/></linearGradient>
-    <linearGradient id="f" x1="0" y1="0" x2="1" y2="0.6"><stop offset="0" stop-color="#00708b"/><stop offset="1" stop-color="#00566e"/></linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#fef1f3"/><stop offset="0.45" stop-color="#fbcad3"/><stop offset="1" stop-color="#f58ca1"/></linearGradient>
+    <linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbc0cb"/><stop offset="1" stop-color="#f46d88"/></linearGradient>
+    <linearGradient id="b" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f897a9"/><stop offset="1" stop-color="#f34565"/></linearGradient>
+    <linearGradient id="c" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f76f88"/><stop offset="1" stop-color="#f32a52"/></linearGradient>
+    <linearGradient id="d" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f53f63"/><stop offset="1" stop-color="#cf1a3f"/></linearGradient>
+    <linearGradient id="e" x1="0" y1="0" x2="1" y2="0.6"><stop offset="0" stop-color="#d81c43"/><stop offset="1" stop-color="#b50b2c"/></linearGradient>
+    <linearGradient id="f" x1="0" y1="0" x2="1" y2="0.6"><stop offset="0" stop-color="#b00a2a"/><stop offset="1" stop-color="#860620"/></linearGradient>
   </defs>
   <rect width="2240" height="1720" fill="url(#sky)"/>
   <path d="M2240 90 C2060 130 1980 330 1830 420 C1650 530 1600 760 1420 900 C1240 1040 1000 1010 760 1180 L760 1720 H2240 Z" fill="url(#a)"/>

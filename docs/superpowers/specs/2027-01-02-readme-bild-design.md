@@ -7,7 +7,7 @@ Datum: 2027-01-02. Status: vom Nutzer freigegeben.
 ## Entscheidungen
 
 - **Farbiger Hintergrund** mit Rand und Schatten um das Fenster [N], damit man es auf hellem wie dunklem GitHub erkennt.
-- **Wellen in den Farben des App-Icons** [N], rund um `#00A3C4`. Die erste Probe in den Farben des Schreibtischbilds von macOS hat der Nutzer dafür verworfen. Die Wellen sind selbst gezeichnet, denn Apples Bilder gehören nicht in ein öffentliches Repository [E].
+- **Wellen in den Farben des App-Icons** [N], rund um `#00A3C4`, seit [App-Icon in Kirsche](2027-01-02-icon-kirsche-design.md) in Kirschrot. Die erste Probe in den Farben des Schreibtischbilds von macOS hat der Nutzer dafür verworfen. Die Wellen sind selbst gezeichnet, denn Apples Bilder gehören nicht in ein öffentliches Repository [E].
 - **Etwas gescrollt** [N], sodass die oberste Reihe unter den Knöpfen liegt und durch den Verlauf scheint.
 - **Ein Bild ist ausgewählt**, damit auch die Auswahlleiste zu sehen ist. Dunkler Modus, englische Oberfläche, 960 × 680 Punkte [V].
 - **Nur erfundene Bilder** [V], 15 statt 9, sonst gäbe es kaum etwas zu scrollen. Sie entstehen im Skript und liegen nicht als Dateien im Repository [E].

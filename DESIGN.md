@@ -184,7 +184,7 @@ An almost colourless palette: neutral greys carry the interface, and colour alwa
 
 ### Named Rules
 
-**The Pictures Own the Colour Rule.** A new control is neutral. Colour is allowed for selection, for editor handles, for errors and warnings, and for the annotation swatches. The lagoon blue of the app icon (#00A3C4) stays in the icon.
+**The Pictures Own the Colour Rule.** A new control is neutral. Colour is allowed for selection, for editor handles, for errors and warnings, and for the annotation swatches. The cherry red of the app icon (#F32A52 to #B50B2C) stays in the icon.
 
 **The Theme First Rule.** Colours come from `cx.theme()`, or from `src/ui/theme.rs` for selection and bars, so both modes work. The annotation colours and the black and white of the capture overlay are the fixed exceptions.
 
@@ -325,7 +325,7 @@ Always black and white, whatever the mode, because it lies on any picture. The s
 
 ### Don't:
 
-- **Don't** bring a brand colour into the interface, not even the lagoon blue of the icon.
+- **Don't** bring a brand colour into the interface, not even the cherry red of the icon.
 - **Don't** make it look like a web app: no cards, hero areas, promotional banners or decorative gradients.
 - **Don't** build walls of icons. A rarely used function appears where it applies, not in a permanent bar.
 - **Don't** add a second font or larger headings for emphasis.
