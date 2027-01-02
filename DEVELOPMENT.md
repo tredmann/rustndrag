@@ -146,6 +146,7 @@ Using French as an example:
 1. Copy `locales/en.yml` to `locales/fr.yml` and translate the texts. Leave placeholders such as `%{name}` as they are.
 2. Create `resources/fr.lproj/InfoPlist.strings` with the reason for recording the screen.
 3. Add `fr` to `CFBundleLocalizations` in `resources/Info.plist` and to `src/ui/language.rs`, including its plural rule.
+4. If Sparkle has the language too, keep its `.lproj` folder in `scripts/bundle.sh`, which removes all others.
 
 `cargo test` reports missing texts, differing placeholders and forgotten entries.
 
