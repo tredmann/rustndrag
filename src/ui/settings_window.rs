@@ -17,6 +17,7 @@ use super::library_window::{error_strip, text_menu};
 use super::model::LibraryModel;
 use super::strings;
 use super::title_row::{self, title_row, with_title};
+use super::updates::Updater;
 use crate::hotkeys::{self, HotkeyError};
 use crate::library::{CaptureMode, next_name};
 use crate::platform;
@@ -323,6 +324,49 @@ impl SettingsWindow {
             .into_any_element()
     }
 
+    /// Nur, wenn es einen Updater gibt. Er speichert beide Werte selbst und ändert
+    /// sie auch aus seinem eigenen Fenster, deshalb immer frisch lesen.
+    fn update_section(&self, quitting: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let updater = AppState::updater(cx)?;
+        let checks = updater.checks_automatically();
+        let installs = updater.installs_automatically();
+        let toggle = |id: &'static str,
+                      label: SharedString,
+                      hint: SharedString,
+                      checked: bool,
+                      enabled: bool,
+                      set: fn(&dyn Updater, bool)| {
+            let updater = updater.clone();
+            let switch = Switch::new(id)
+                .checked(checked)
+                .disabled(!enabled)
+                .accessibility_label(label.clone())
+                .on_click(cx.listener(move |_, on: &bool, _, cx| {
+                    set(&*updater, *on);
+                    cx.notify();
+                }));
+            row(label, Some(hint), marked(id, switch), cx)
+        };
+        let section = section(strings::settings_updates(), cx)
+            .child(toggle(
+                "check-updates",
+                strings::check_updates(),
+                strings::check_updates_hint(),
+                checks,
+                !quitting,
+                |updater, on| updater.set_checks_automatically(on),
+            ))
+            .child(toggle(
+                "install-updates",
+                strings::install_updates(),
+                strings::install_updates_hint(),
+                installs,
+                checks && !quitting,
+                |updater, on| updater.set_installs_automatically(on),
+            ));
+        Some(section.into_any_element())
+    }
+
     fn hotkey_section(
         &self,
         settings: &Settings,
@@ -508,7 +552,8 @@ impl Render for SettingsWindow {
                     .overflow_y_scroll()
                     .child(self.capture_section(&settings, quitting, cx))
                     .child(self.name_section(&settings, quitting, cx))
-                    .child(self.hotkey_section(&settings, quitting, cx)),
+                    .child(self.hotkey_section(&settings, quitting, cx))
+                    .children(self.update_section(quitting, cx)),
             )
     }
 }

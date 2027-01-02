@@ -47,15 +47,14 @@ Ein neuer Abschnitt am Ende des Einstellungsfensters [E]:
 ```
 Updates
   [x] Automatisch nach Updates suchen
-      Fragt einmal am Tag bei GitHub nach. Über dich und deine Bilder
-      wird nichts übertragen.
+      Einmal am Tag bei GitHub. Über dich und deine Bilder wird nichts übertragen.
   [ ] Updates automatisch installieren
       Lädt neue Versionen im Hintergrund und installiert sie beim Beenden.
 ```
 
 - Ist die Suche aus, ist der zweite Schalter gesperrt. Der Menüpunkt geht weiterhin [E].
 - Beide Werte speichert Sparkle selbst, in den Benutzervorgaben von macOS und nicht in `settings.json`. So gibt es nur einen Stand, auch wenn der Schalter im Update-Fenster benutzt wird. Das Einstellungsfenster zeigt immer den aktuellen Wert [E].
-- Das Aussehen wird vor dem Code in `design/rustndrag.figcraft` angelegt und dem Nutzer gezeigt.
+- Das Aussehen wurde vor dem Code in `design/rustndrag.figcraft` angelegt und vom Nutzer freigegeben [N]. Mit dem Abschnitt ist das Fenster 930 statt 810 Punkt hoch, damit nichts gescrollt werden muss; auf kleineren Bildschirmen wird gescrollt [V].
 
 ### Beenden und Neustart
 

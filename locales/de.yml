@@ -181,6 +181,11 @@ hotkey_error:
   duplicate: "Schon für „%{mode}“ vergeben"
   taken: "Schon von einer anderen App belegt"
   system: "Das System hat diese Kombination nicht angenommen"
+settings_updates: "Updates"
+check_updates: "Automatisch nach Updates suchen"
+check_updates_hint: "Einmal am Tag bei GitHub. Über dich und deine Bilder wird nichts übertragen."
+install_updates: "Updates automatisch installieren"
+install_updates_hint: "Lädt neue Versionen im Hintergrund und installiert sie beim Beenden."
 key:
   numpad: "Ziffernblock %{key}"
   space: "Leertaste"

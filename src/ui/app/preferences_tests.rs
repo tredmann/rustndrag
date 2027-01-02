@@ -665,6 +665,27 @@ fn everything_fits_without_scrolling_in_english(cx: &mut TestAppContext) {
 fn nothing_to_scroll(cx: &mut TestAppContext) {
     let _app = Harness::new(Settings::default(), &[], cx);
     let mut window = open(AppState::show_settings, cx);
+    stays_in_place(&mut window);
+}
+
+#[gpui::test]
+fn updates_fit_without_scrolling(cx: &mut TestAppContext) {
+    let _app = Harness::new(Settings::default(), &[], cx);
+    with_updater(cx);
+    stays_in_place(&mut open_update_settings(cx));
+}
+
+/// Breiter als in Wirklichkeit: Die Testschrift bräche sonst Hinweise um, die in der
+/// App in eine Zeile passen.
+fn open_update_settings(cx: &mut TestAppContext) -> VisualTestContext {
+    let mut window = open(AppState::show_settings, cx);
+    let height = window.update(|window, _| window.viewport_size().height);
+    window.simulate_resize(size(px(760.), height));
+    window.run_until_parked();
+    window
+}
+
+fn stays_in_place(window: &mut VisualTestContext) {
     let before = window.debug_bounds("after-show").unwrap();
     window.simulate_event(ScrollEvent {
         position: before.center(),
@@ -804,4 +825,56 @@ fn no_capture_starts_beside_a_modal_alert(cx: &mut TestAppContext) {
     cx.update(|cx| AppState::start_capture(CaptureMode::Screen, cx));
     assert_eq!(jobs.pending(), [Job::Capture]);
     cx.run_until_parked();
+}
+
+#[gpui::test]
+fn updates_section_needs_an_updater(cx: &mut TestAppContext) {
+    let _app = Harness::new(Settings::default(), &[], cx);
+    let mut window = open(AppState::show_settings, cx);
+    assert!(window.debug_bounds("check-updates").is_none());
+    with_updater(cx);
+    window.run_until_parked();
+    assert!(window.debug_bounds("check-updates").is_some());
+}
+
+#[gpui::test]
+fn update_switches_set_the_updater(cx: &mut TestAppContext) {
+    let app = Harness::new(Settings::default(), &[], cx);
+    let updater = with_updater(cx);
+    let mut window = open_update_settings(cx);
+    click("check-updates", &mut window);
+    window.run_until_parked();
+    assert!(updater.checks_automatically.get());
+    click("install-updates", &mut window);
+    window.run_until_parked();
+    assert!(updater.installs_automatically.get());
+    click("check-updates", &mut window);
+    window.run_until_parked();
+    assert!(!updater.checks_automatically.get());
+    assert!(!app.dir.path().join(".settings.json").exists());
+}
+
+#[gpui::test]
+fn installing_needs_checking(cx: &mut TestAppContext) {
+    let _app = Harness::new(Settings::default(), &[], cx);
+    let updater = with_updater(cx);
+    let mut window = open_update_settings(cx);
+    click("install-updates", &mut window);
+    window.run_until_parked();
+    assert!(!updater.installs_automatically.get());
+}
+
+/// Das Häkchen im Update-Fenster ändert den Wert an der App vorbei.
+#[gpui::test]
+fn returning_to_the_window_shows_the_current_value(cx: &mut TestAppContext) {
+    let _app = Harness::new(Settings::default(), &[], cx);
+    let updater = with_updater(cx);
+    let mut window = open_update_settings(cx);
+    let _library = open(AppState::show_library, cx);
+    updater.checks_automatically.set(true);
+    window.update(|window, _| window.activate_window());
+    window.run_until_parked();
+    click("check-updates", &mut window);
+    window.run_until_parked();
+    assert!(!updater.checks_automatically.get());
 }

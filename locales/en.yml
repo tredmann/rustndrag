@@ -181,6 +181,11 @@ hotkey_error:
   duplicate: "Already used for “%{mode}”"
   taken: "Already taken by another app"
   system: "The system didn’t accept this combination"
+settings_updates: "Updates"
+check_updates: "Check for updates automatically"
+check_updates_hint: "Once a day on GitHub. Nothing about you or your images is sent."
+install_updates: "Install updates automatically"
+install_updates_hint: "Downloads new versions in the background and installs them when you quit."
 key:
   numpad: "Keypad %{key}"
   space: "Space"
