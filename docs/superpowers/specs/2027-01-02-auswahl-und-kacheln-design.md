@@ -57,5 +57,5 @@ Entwurf in FigCraft, hell und dunkel, vom Nutzer freigegeben [N].
 
 - Auswahl durch Aufziehen eines Rahmens mit der Maus.
 - Ein Menüpunkt „Auswahl aufheben“.
-- Ein neues README-Bild. Es zeigt bis dahin die alten Rahmen und sollte vor dem nächsten Release erneuert werden.
-- Ein Release.
+
+Release und README-Bild waren zuerst ausgenommen. Nach der Prüfung in der App hat der Nutzer das Release beauftragt [N]. Es wird 1.4.0, weil neue Funktionen dazukommen, und das README-Bild ist dafür erneuert [E].
